@@ -664,6 +664,7 @@ int CustomMods::getOption(string sOption, int defValue) {
 		MOD_OPT_CACHE(GLOBAL_HOLY_CITY_FOUNDER_CHANGE);
 		MOD_OPT_CACHE(GLOBAL_OPTIONAL_UC);
 		MOD_OPT_CACHE(DISABLE_AI_DO_TURN_DIPLOMACY_TO_HUMAN);
+		MOD_OPT_CACHE(YFS_DB_DLL);
 		
 		m_bInit = true;
 	}

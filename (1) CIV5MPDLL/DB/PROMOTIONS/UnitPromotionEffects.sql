@@ -47,3 +47,28 @@ create table UnitPromotions_BattleEffects (
     OverflowResearchScale text not null default '',
     OverflowResearchFormula text references LuaFormula(Type)
 );
+
+-- Damaged-HP combat curves.  A promotion can point at one curve and use it
+-- for combat strength, extra battle damage, or both.  FormulaType currently
+-- supports TAN_ORIGINAL (the original 100*tan(pi/2*(lost+shift)) curve) and
+-- RATIONAL (MaxBonus * N / (N + K*(1-lost)^B), N = lost^A + C*lost^E).
+create table UnitCombat_DamagedCurves (
+    Type text primary key,
+    FormulaType text not null default 'TAN_ORIGINAL',
+    MaxBonus integer not null default 16383,
+    Shift float not null default 0.01,
+    Scale float not null default 100.0,
+    A float not null default 0.0,
+    E float not null default 0.0,
+    C float not null default 0.0,
+    B float not null default 0.0,
+    K float not null default 0.0
+);
+
+create table UnitPromotions_DamagedCombat (
+    PromotionType text primary key references UnitPromotions(Type),
+    CurveType text not null references UnitCombat_DamagedCurves(Type),
+    Combat boolean not null default 1,
+    ExtraDamage boolean not null default 0,
+    ExtraDamageCap integer not null default 0
+);

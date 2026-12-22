@@ -110,12 +110,59 @@ namespace
 		}
 	};
 
+	struct DamagedCurveDef
+	{
+		std::string sFormulaType;
+		int iMaxBonus;
+		double fShift;
+		double fScale;
+		double fA;
+		double fE;
+		double fC;
+		double fB;
+		double fK;
+
+		DamagedCurveDef()
+			: sFormulaType("TAN_ORIGINAL")
+			, iMaxBonus(16383)
+			, fShift(0.01)
+			, fScale(100.0)
+			, fA(0.0)
+			, fE(0.0)
+			, fC(0.0)
+			, fB(0.0)
+			, fK(0.0)
+		{
+		}
+	};
+
+	struct DamagedCombatDef
+	{
+		int iPromotion;
+		int iCurve;
+		bool bCombat;
+		bool bExtraDamage;
+		int iExtraDamageCap;
+
+		DamagedCombatDef()
+			: iPromotion(-1)
+			, iCurve(-1)
+			, bCombat(false)
+			, bExtraDamage(false)
+			, iExtraDamageCap(0)
+		{
+		}
+	};
+
 	struct Cache
 	{
 		bool bLoaded;
 		std::map<int, PromotionDef> mPromotions;
 		std::vector<ImprovementTurnEffectDef> vTurnEffects;
 		std::vector<BattleEffectDef> vBattleEffects;
+		std::vector<DamagedCurveDef> vDamagedCurves;
+		std::map<std::string, int> mDamagedCurveByName;
+		std::vector<DamagedCombatDef> vDamagedCombat;
 		std::vector<int> vNamePromotions;
 		std::vector<int> vUnitCreatedPromotions;
 		std::vector<int> vTeamMeetPromotions;
@@ -171,6 +218,85 @@ namespace
 		}
 		auto result = pEvaluator->Evaluate<int>(iArg1, iArg2);
 		return result.ok ? std::max(0, result.value) : 0;
+	}
+
+	static double EvaluateDamagedCurve(const DamagedCurveDef& kCurve, double dLost)
+	{
+		dLost = std::max(0.0, std::min(1.0, dLost));
+		if (kCurve.sFormulaType == "RATIONAL")
+		{
+			if (dLost <= 0.0)
+			{
+				return 0.0;
+			}
+			if (dLost >= 1.0)
+			{
+				return (double)kCurve.iMaxBonus;
+			}
+			const double dN = std::pow(dLost, (double)kCurve.fA)
+				+ (double)kCurve.fC * std::pow(dLost, (double)kCurve.fE);
+			const double dDen = dN + (double)kCurve.fK * std::pow(1.0 - dLost, (double)kCurve.fB);
+			if (dDen <= 0.0)
+			{
+				return 0.0;
+			}
+			const double dValue = (double)kCurve.iMaxBonus * dN / dDen;
+			return std::max(0.0, std::min((double)kCurve.iMaxBonus, dValue));
+		}
+
+		// TAN_ORIGINAL (the original 100 * tan(pi/2 * (lost + shift)) curve).
+		const double dFactor = dLost + (double)kCurve.fShift;
+		if (dFactor >= 1.0)
+		{
+			return (double)kCurve.iMaxBonus;
+		}
+		double dValue = (double)kCurve.fScale * std::tan(3.14159265358979323846 * dFactor / 2.0);
+		if (dValue < 0.0)
+		{
+			dValue = 0.0;
+		}
+		if (dValue > (double)kCurve.iMaxBonus)
+		{
+			dValue = (double)kCurve.iMaxBonus;
+		}
+		return dValue;
+	}
+
+	static void EnsureCache();
+
+	static double GetDamagedCombatValue(const CvUnit& kUnit, bool bExtraDamage)
+	{
+		EnsureCache();
+		if (!MOD_YFS_DB_DLL || g_cache.vDamagedCombat.empty())
+		{
+			return 0.0;
+		}
+		const int iMaxHP = kUnit.GetMaxHitPoints();
+		const int iHP = kUnit.GetCurrHitPoints();
+		if (iMaxHP <= 0 || iHP <= 0)
+		{
+			return 0.0;
+		}
+		const double dLost = 1.0 - (double)iHP / (double)iMaxHP;
+		double dTotal = 0.0;
+		for (size_t i = 0; i < g_cache.vDamagedCombat.size(); ++i)
+		{
+			const DamagedCombatDef& kDef = g_cache.vDamagedCombat[i];
+			if (bExtraDamage ? !kDef.bExtraDamage : !kDef.bCombat)
+			{
+				continue;
+			}
+			if (kDef.iCurve < 0 || kDef.iCurve >= (int)g_cache.vDamagedCurves.size())
+			{
+				continue;
+			}
+			if (!kUnit.isHasPromotion((PromotionTypes)kDef.iPromotion))
+			{
+				continue;
+			}
+			dTotal += EvaluateDamagedCurve(g_cache.vDamagedCurves[kDef.iCurve], dLost);
+		}
+		return dTotal;
 	}
 
 	static int ResolveBattleTypeEnum(int iBattleType)
@@ -295,6 +421,67 @@ namespace
 			}
 		}
 
+		Database::Results kDamagedCurves;
+		if (pDB->SelectAll(kDamagedCurves, "UnitCombat_DamagedCurves"))
+		{
+			while (kDamagedCurves.Step())
+			{
+				const std::string sType = GetTextOrEmpty(kDamagedCurves, "Type");
+				if (sType.empty())
+				{
+					continue;
+				}
+				DamagedCurveDef kCurve;
+				kCurve.sFormulaType = GetTextOrEmpty(kDamagedCurves, "FormulaType");
+				if (kCurve.sFormulaType.empty())
+				{
+					kCurve.sFormulaType = "TAN_ORIGINAL";
+				}
+				kCurve.iMaxBonus = kDamagedCurves.GetInt("MaxBonus");
+				if (kCurve.iMaxBonus <= 0)
+				{
+					kCurve.iMaxBonus = 16383;
+				}
+				kCurve.fShift = kDamagedCurves.GetDouble("Shift");
+				kCurve.fScale = kDamagedCurves.GetDouble("Scale");
+				kCurve.fA = kDamagedCurves.GetDouble("A");
+				kCurve.fE = kDamagedCurves.GetDouble("E");
+				kCurve.fC = kDamagedCurves.GetDouble("C");
+				kCurve.fB = kDamagedCurves.GetDouble("B");
+				kCurve.fK = kDamagedCurves.GetDouble("K");
+				g_cache.mDamagedCurveByName[sType] = (int)g_cache.vDamagedCurves.size();
+				g_cache.vDamagedCurves.push_back(kCurve);
+			}
+		}
+
+		Database::Results kDamagedCombat;
+		if (pDB->SelectAll(kDamagedCombat, "UnitPromotions_DamagedCombat"))
+		{
+			while (kDamagedCombat.Step())
+			{
+				DamagedCombatDef kDef;
+				kDef.iPromotion = ResolveText(kDamagedCombat, "PromotionType");
+				const std::string sCurve = GetTextOrEmpty(kDamagedCombat, "CurveType");
+				if (kDef.iPromotion < 0 || sCurve.empty())
+				{
+					continue;
+				}
+				std::map<std::string, int>::const_iterator itCurve = g_cache.mDamagedCurveByName.find(sCurve);
+				if (itCurve == g_cache.mDamagedCurveByName.end())
+				{
+					continue;
+				}
+				kDef.iCurve = itCurve->second;
+				kDef.bCombat = kDamagedCombat.GetInt("Combat") != 0;
+				kDef.bExtraDamage = kDamagedCombat.GetInt("ExtraDamage") != 0;
+				kDef.iExtraDamageCap = kDamagedCombat.GetInt("ExtraDamageCap");
+				if (kDef.bCombat || kDef.bExtraDamage)
+				{
+					g_cache.vDamagedCombat.push_back(kDef);
+				}
+			}
+		}
+
 		for (std::map<int, PromotionDef>::const_iterator it = g_cache.mPromotions.begin(); it != g_cache.mPromotions.end(); ++it)
 		{
 			const PromotionDef& kDef = it->second;
@@ -344,6 +531,100 @@ namespace
 				kPlayer.GetID(), kUnit.GetID(), iYieldType, iAmount, kUnit.getX(), kUnit.getY());
 		}
 	}
+}
+
+int UnitPromotionEffects::GetDamagedCombatBonusPercent(const CvUnit& kUnit)
+{
+	const double dValue = GetDamagedCombatValue(kUnit, false);
+	if (dValue <= 0.0)
+	{
+		return 0;
+	}
+	// The old Lua path passed the value through SPUEAddCombatBonus, which
+	// rounded the percent up with math.ceil before setting promotion bits.
+	return (int)std::ceil(dValue - 1e-9);
+}
+
+int UnitPromotionEffects::GetDamagedExtraDamage(const CvCombatInfo& kInfo, BattleUnitTypes eUnitType, int iBaseDamage)
+{
+	if (!MOD_YFS_DB_DLL || iBaseDamage <= 0)
+	{
+		return 0;
+	}
+	if (kInfo.getBattleType() != BATTLE_TYPE_MELEE)
+	{
+		return 0;
+	}
+	if (eUnitType != BATTLE_UNIT_ATTACKER && eUnitType != BATTLE_UNIT_DEFENDER)
+	{
+		return 0;
+	}
+
+	CvUnit* pSelf = kInfo.getUnit(eUnitType);
+	if (!pSelf || pSelf->IsDead())
+	{
+		return 0;
+	}
+
+	const BattleUnitTypes eOpposite = (eUnitType == BATTLE_UNIT_ATTACKER) ? BATTLE_UNIT_DEFENDER : BATTLE_UNIT_ATTACKER;
+	CvUnit* pOpponent = kInfo.getUnit(eOpposite);
+	CvCity* pOpponentCity = kInfo.getCity(eOpposite);
+	if (eUnitType == BATTLE_UNIT_ATTACKER)
+	{
+		if (pOpponent)
+		{
+			if (pOpponent->IsDead())
+			{
+				return 0;
+			}
+		}
+		else if (!pOpponentCity)
+		{
+			return 0;
+		}
+	}
+	else if (!pOpponent || pOpponent->IsDead())
+	{
+		return 0;
+	}
+
+	EnsureCache();
+	const int iMaxHP = pSelf->GetMaxHitPoints();
+	const int iHP = pSelf->GetCurrHitPoints();
+	if (iMaxHP <= 0 || iHP <= 0)
+	{
+		return 0;
+	}
+	const double dLost = 1.0 - (double)iHP / (double)iMaxHP;
+	double dTotal = 0.0;
+	for (size_t i = 0; i < g_cache.vDamagedCombat.size(); ++i)
+	{
+		const DamagedCombatDef& kDef = g_cache.vDamagedCombat[i];
+		if (!kDef.bExtraDamage)
+		{
+			continue;
+		}
+		if (kDef.iCurve < 0 || kDef.iCurve >= (int)g_cache.vDamagedCurves.size())
+		{
+			continue;
+		}
+		if (!pSelf->isHasPromotion((PromotionTypes)kDef.iPromotion))
+		{
+			continue;
+		}
+		const double dCurve = EvaluateDamagedCurve(g_cache.vDamagedCurves[kDef.iCurve], dLost);
+		if (dCurve <= 0.0)
+		{
+			continue;
+		}
+		double dExtra = (double)iBaseDamage * (dCurve / 100.0);
+		if (kDef.iExtraDamageCap > 0 && dExtra > (double)kDef.iExtraDamageCap)
+		{
+			dExtra = (double)kDef.iExtraDamageCap;
+		}
+		dTotal += dExtra;
+	}
+	return dTotal > 0.0 ? (int)dTotal : 0;
 }
 
 void UnitPromotionEffects::ResetCache()

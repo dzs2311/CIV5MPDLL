@@ -22,6 +22,9 @@ namespace UnitPromotionEffects
 	bool OnRangeAttackAt(CvUnit& kUnit, int iX, int iY);
 	bool CanRebaseInCity(const CvUnit& kUnit, const CvCity& kCity);
 	void OnRebaseTo(CvUnit& kUnit);
+
+	int GetDamagedCombatBonusPercent(const CvUnit& kUnit);
+	int GetDamagedExtraDamage(const CvCombatInfo& kInfo, BattleUnitTypes eUnitType, int iBaseDamage);
 }
 
 #endif

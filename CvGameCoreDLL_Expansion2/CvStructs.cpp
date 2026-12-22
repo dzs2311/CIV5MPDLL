@@ -11,6 +11,7 @@
 
 #include "CvGameCoreDLLPCH.h"
 #include "CvUnit.h"
+#include "CvUnitPromotionEffects.h"
 //#include "CvStructs.h"
 #include "CvGameCoreEnumSerialization.h"
 #include "CvEnumSerialization.h"
@@ -458,6 +459,13 @@ int CvCombatInfo::getDamageInflicted(BattleUnitTypes unitType) const
 	}
 #endif
 
+#if defined(MOD_YFS_DB_DLL)
+	if (MOD_YFS_DB_DLL)
+	{
+		iDamage += UnitPromotionEffects::GetDamagedExtraDamage(*this, unitType, iDamage);
+	}
+#endif
+
 	return iDamage;
 }
 void CvCombatInfo::setDamageInflicted(BattleUnitTypes unitType, int iDamage)
@@ -842,5 +850,4 @@ FDataStream& operator>>(FDataStream& loadFrom, MissionData& writeTo)
 	loadFrom >> writeTo.iPushTurn;
 	return loadFrom;
 }
-
 

@@ -118,6 +118,9 @@
 
 #define MOD_API_UNIT_CANNOT_BE_RANGED_ATTACKED      gCustomMods.isAPI_UNIT_CANNOT_BE_RANGED_ATTACKED()
 
+// Unified switch for the Yue Fei DB/DLL migration features.
+#define MOD_YFS_DB_DLL                              gCustomMods.isYFS_DB_DLL()
+
 #define MOD_API_TRADE_ROUTE_YIELD_RATE              gCustomMods.isAPI_TRADE_ROUTE_YIELD_RATE()
 
 // Push various hard-coded values controlling the game out into XML - see DB/CONFIG/GameInXml.sql for specific values -->
@@ -1915,6 +1918,8 @@ public:
 	MOD_OPT_DECL(GLOBAL_OPTIONAL_UC);
 
 	MOD_OPT_DECL(DISABLE_AI_DO_TURN_DIPLOMACY_TO_HUMAN);
+
+	MOD_OPT_DECL(YFS_DB_DLL);
 
 protected:
 	bool m_bInit;

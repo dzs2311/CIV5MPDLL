@@ -15757,6 +15757,12 @@ int CvUnit::GetGenericMaxStrengthModifier(const CvUnit* pOtherUnit, const CvPlot
 	// Generic combat bonus
 	iTempModifier = getExtraCombatPercent();
 	iModifier += iTempModifier;
+#if defined(MOD_YFS_DB_DLL)
+	if (MOD_YFS_DB_DLL)
+	{
+		iModifier += UnitPromotionEffects::GetDamagedCombatBonusPercent(*this);
+	}
+#endif
 
 	// Building combat modifier
 	iModifier += GetCombatModifierFromBuilding();
@@ -16892,6 +16898,12 @@ int CvUnit::GetMaxRangedCombatStrengthWithBase(int iBaseStrength, const CvUnit* 
 
 	// Extra combat percent
 	iModifier = getExtraCombatPercent();
+#if defined(MOD_YFS_DB_DLL)
+	if (MOD_YFS_DB_DLL)
+	{
+		iModifier += UnitPromotionEffects::GetDamagedCombatBonusPercent(*this);
+	}
+#endif
 
 	// Building combat modifier
 	iModifier += GetCombatModifierFromBuilding();
