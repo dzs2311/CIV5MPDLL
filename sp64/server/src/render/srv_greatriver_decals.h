@@ -1,0 +1,262 @@
+// srv_greatriver_decals.h - riverbank decal strips for the Great River.
+//
+// The bank is drawn with the vanilla riverbank textures as a terrain decal along
+// the same centre paths as the water ribbon and the carved channel.  The strip
+// spans from the water edge (kRibbonHalfWidth) out to the bank top
+// (kCarveOuterRadius).  V=1 at the water edge (the opaque lower part of
+// riverbank_D.dds), V=0 at the land side (its transparent top); U advances one
+// texture repeat per 64 world units.
+#pragma once
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+#include "c5r/bake/grid.h"
+#include "c5r/decal/decal.h"
+#include "srv_greatriver.h"
+
+namespace srvrender { namespace greatriver {
+
+struct BankRawVertex { float x, y, u, v; };
+
+inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
+                            const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out)
+{
+	out = c5r::decal::DecalSet();
+	out.textures.push_back("riverbank_d.dds");
+	out.textures.push_back("grey.dds");
+	std::vector<std::vector<P2>> paths;
+	BuildPaths(recs, n, w, h, g, paths);
+	if (paths.empty()) return;
+
+	auto toSample = [&g](const P2& p) -> P2 {
+		return {(p.x + g.ox) / g.sx, (p.y + g.oy) / g.sy};
+	};
+
+	for (const std::vector<P2>& path : paths) {
+		if (path.size() < 2) continue;
+		const size_t np = path.size();
+		std::vector<float> cum(np, 0.0f);
+		for (size_t i = 1; i < np; ++i) {
+			const float dx = path[i].x - path[i - 1].x, dy = path[i].y - path[i - 1].y;
+			cum[i] = cum[i - 1] + std::sqrt(dx * dx + dy * dy);
+		}
+		for (int side = -1; side <= 1; side += 2) {
+			std::vector<P2> inner(np), outer(np);
+			for (size_t i = 0; i < np; ++i) {
+				const P2& a = path[i == 0 ? i : i - 1];
+				const P2& b = path[i + 1 == np ? i : i + 1];
+				float tx = b.x - a.x, ty = b.y - a.y;
+				const float l = std::sqrt(tx * tx + ty * ty);
+				if (l > 1e-6f) { tx /= l; ty /= l; } else { tx = 1; ty = 0; }
+				const P2 nrm{-ty * side, tx * side};
+				inner[i] = toSample({path[i].x + nrm.x * kRibbonHalfWidth,
+				                     path[i].y + nrm.y * kRibbonHalfWidth});
+				outer[i] = toSample({path[i].x + nrm.x * kCarveOuterRadius,
+				                     path[i].y + nrm.y * kCarveOuterRadius});
+			}
+			std::vector<BankRawVertex> raw;
+			raw.reserve((np - 1) * 6);
+			for (size_t i = 0; i + 1 < np; ++i) {
+				const float u0 = cum[i] / 64.0f;
+				const float u1 = cum[i + 1] / 64.0f;
+				const BankRawVertex a{inner[i].x, inner[i].y, u0, 1.0f};
+				const BankRawVertex b{outer[i].x, outer[i].y, u0, 0.0f};
+				const BankRawVertex c{outer[i + 1].x, outer[i + 1].y, u1, 0.0f};
+				const BankRawVertex d{inner[i + 1].x, inner[i + 1].y, u1, 1.0f};
+				raw.push_back(a); raw.push_back(b); raw.push_back(c);
+				raw.push_back(a); raw.push_back(c); raw.push_back(d);
+			}
+			if (raw.empty()) continue;
+			float minx = raw[0].x, maxx = raw[0].x, miny = raw[0].y, maxy = raw[0].y;
+			for (const BankRawVertex& v : raw) {
+				minx = (std::min)(minx, v.x); maxx = (std::max)(maxx, v.x);
+				miny = (std::min)(miny, v.y); maxy = (std::max)(maxy, v.y);
+			}
+			if (!(maxx > minx && maxy > miny)) continue;
+			c5r::decal::Decal dec;
+			dec.rect[0] = minx; dec.rect[1] = miny; dec.rect[2] = maxx; dec.rect[3] = maxy;
+			dec.priority = 0.4f;
+			dec.pass = 0;
+			dec.texture[0] = 0; dec.texture[1] = 1; dec.texture[2] = 1;
+			dec.firstVertex = static_cast<uint32_t>(out.vertices.size());
+			dec.vertexCount = static_cast<uint32_t>(raw.size());
+			dec.listOrder = static_cast<uint32_t>(out.decals.size());
+			const float ix = 1.0f / (maxx - minx), iy = 1.0f / (maxy - miny);
+			for (const BankRawVertex& v : raw) {
+				out.vertices.push_back(c5r::decal::DecalVertex{
+					c5r::bake::floatToHalf((v.x - minx) * ix),
+					c5r::bake::floatToHalf((v.y - miny) * iy),
+					c5r::bake::floatToHalf(v.u),
+					c5r::bake::floatToHalf(v.v)});
+			}
+			out.decals.push_back(dec);
+		}
+	}
+}
+
+inline std::string LowerCopy(const std::string& s)
+{
+	std::string r = s;
+	for (char& c : r)
+		if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+	return r;
+}
+
+inline bool TileSpan(float lo, float hi, uint32_t count, uint32_t& a, uint32_t& b)
+{
+	const double t0 = std::floor(static_cast<double>(lo) / c5r::decal::kTileSamples);
+	const double t1 = std::floor(static_cast<double>(hi) / c5r::decal::kTileSamples);
+	if (count == 0 || t1 < 0 || t0 > static_cast<double>(count) - 1 || t1 < t0) return false;
+	a = static_cast<uint32_t>((std::max)(0.0, t0));
+	b = static_cast<uint32_t>((std::min)(static_cast<double>(count) - 1, t1));
+	return true;
+}
+
+// Merges the bank decals into the set the residency already uses (the tap's set,
+// after the server's own farm/forest/road additions).  The existing decals and
+// the walk order are preserved; the new decals are appended as the newest ones
+// in their cells.  Returns false and leaves out untouched on a malformed input.
+inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& tap,
+                            const std::shared_ptr<const c5r::decal::DecalSet>& bank,
+                            std::shared_ptr<const c5r::decal::DecalSet>& out)
+{
+	out = tap;
+	if (!tap || !bank || bank->decals.empty()) return true;
+	if (!bank->vertices.size() || bank->textures.empty()) return false;
+	const float* world = tap->worldRect;
+	if (!(world[2] > world[0] && world[3] > world[1])) return false;
+
+	std::shared_ptr<c5r::decal::DecalSet> m = std::make_shared<c5r::decal::DecalSet>();
+	m->generation = tap->generation;
+	m->loadSeq = tap->loadSeq;
+	memcpy(m->worldRect, tap->worldRect, sizeof m->worldRect);
+	m->textures = tap->textures;
+	m->vertices = tap->vertices;
+	m->decals = tap->decals;
+	m->areaTilesX = tap->areaTilesX;
+	m->areaTilesY = tap->areaTilesY;
+	m->areaChanged = tap->areaChanged;
+
+	std::vector<uint32_t> texMap(bank->textures.size(), c5r::decal::kNoTexture);
+	for (size_t t = 0; t < bank->textures.size(); ++t) {
+		const std::string want = LowerCopy(bank->textures[t]);
+		for (size_t k = 0; k < m->textures.size(); ++k)
+			if (LowerCopy(m->textures[k]) == want) { texMap[t] = static_cast<uint32_t>(k); break; }
+		if (texMap[t] == c5r::decal::kNoTexture) {
+			texMap[t] = static_cast<uint32_t>(m->textures.size());
+			m->textures.push_back(bank->textures[t]);
+		}
+	}
+	const uint32_t base = static_cast<uint32_t>(m->vertices.size());
+	for (const c5r::decal::Decal& sd : bank->decals) {
+		if (!sd.vertexCount || sd.vertexCount % 3 ||
+		    static_cast<uint64_t>(sd.firstVertex) + sd.vertexCount > bank->vertices.size())
+			return false;
+		for (int t = 0; t < 3; ++t)
+			if (sd.texture[t] != c5r::decal::kNoTexture && sd.texture[t] >= texMap.size())
+				return false;
+		const float* r = sd.rect;
+		if (!(r[0] < r[2] && r[1] < r[3]) || r[0] < world[0] || r[1] < world[1] ||
+		    r[2] > world[2] || r[3] > world[3])
+			return false;
+	}
+
+	const bool walk = c5r::decal::hasWalk(*tap);
+	if (walk) {
+		m->walk.origin[0] = tap->walk.origin[0];
+		m->walk.origin[1] = tap->walk.origin[1];
+		m->walk.inverse[0] = tap->walk.inverse[0];
+		m->walk.inverse[1] = tap->walk.inverse[1];
+		m->walk.cols = tap->walk.cols;
+		m->walk.rows = tap->walk.rows;
+		m->walk.cell = tap->walk.cell;
+		m->walk.rank = tap->walk.rank;
+		m->walk.point = tap->walk.point;
+	}
+	const uint32_t nk = static_cast<uint32_t>(tap->decals.size());
+	const uint32_t cells = walk ? m->walk.cols * m->walk.rows : 0;
+	std::vector<uint32_t> inCell(cells, 0);
+	std::vector<uint32_t> seq;     // 1-based per new decal in its cell; 0 for large
+	std::vector<uint32_t> newCell; // valid when walk
+	uint32_t keptLarge = 0;
+	if (walk)
+		for (uint32_t i = 0; i < nk; ++i)
+			if (m->walk.cell[i] == c5r::decal::kWalkLarge) ++keptLarge;
+	uint32_t newLarge = 0;
+	uint32_t order = 0;
+	for (const c5r::decal::Decal& td : tap->decals)
+		order = (std::max)(order, td.listOrder + 1);
+	for (const c5r::decal::Decal& sd : bank->decals) {
+		c5r::decal::Decal d = sd;
+		for (int t = 0; t < 3; ++t)
+			if (d.texture[t] != c5r::decal::kNoTexture) d.texture[t] = texMap[d.texture[t]];
+		d.firstVertex = base + d.firstVertex;
+		d.listOrder = order++;
+		d.hash = 0;
+		m->decals.push_back(d);
+		if (walk) {
+			const float px = (d.rect[0] + d.rect[2]) * 0.5f;
+			const float py = (d.rect[1] + d.rect[3]) * 0.5f;
+			m->walk.point.push_back(px);
+			m->walk.point.push_back(py);
+			if (d.rect[2] - d.rect[0] > c5r::decal::kLargeDecal ||
+			    d.rect[3] - d.rect[1] > c5r::decal::kLargeDecal) {
+				m->walk.cell.push_back(c5r::decal::kWalkLarge);
+				m->walk.rank.push_back(keptLarge + newLarge++);
+				newCell.push_back(c5r::decal::kWalkLarge);
+				seq.push_back(0);
+			} else {
+				auto axisCell = [](float v, float origin, float inv, uint32_t count) {
+					int c = static_cast<int>(std::floor((v - origin) * inv));
+					if (c < 0) c = 0;
+					if (c >= static_cast<int>(count)) c = static_cast<int>(count) - 1;
+					return static_cast<uint32_t>(c);
+				};
+				const uint32_t cx = axisCell(px, m->walk.origin[0], m->walk.inverse[0], m->walk.cols);
+				const uint32_t cy = axisCell(py, m->walk.origin[1], m->walk.inverse[1], m->walk.rows);
+				const uint32_t c = cy * m->walk.cols + cx;
+				m->walk.cell.push_back(c);
+				m->walk.rank.push_back(0);
+				newCell.push_back(c);
+				seq.push_back(++inCell[c]);
+			}
+		}
+		if (m->areaTilesX && m->areaTilesY &&
+		    m->areaChanged.size() == static_cast<size_t>(m->areaTilesX) * m->areaTilesY) {
+			uint32_t x0, x1, y0, y1;
+			if (TileSpan(d.rect[0], d.rect[2], m->areaTilesX, x0, x1) &&
+			    TileSpan(d.rect[1], d.rect[3], m->areaTilesY, y0, y1))
+				for (uint32_t y = y0; y <= y1; ++y)
+					for (uint32_t x = x0; x <= x1; ++x)
+						m->areaChanged[static_cast<size_t>(y) * m->areaTilesX + x] = 1;
+		}
+	}
+	if (walk) {
+		for (uint32_t i = 0; i < nk; ++i)
+			if (m->walk.cell[i] != c5r::decal::kWalkLarge)
+				m->walk.rank[i] += inCell[m->walk.cell[i]];
+		const uint32_t newCount = static_cast<uint32_t>(seq.size());
+		for (uint32_t k = 0; k < newCount; ++k) {
+			const uint32_t j = nk + k;
+			if (newCell[k] != c5r::decal::kWalkLarge)
+				m->walk.rank[j] = inCell[newCell[k]] - seq[k];
+		}
+	}
+	m->vertices.insert(m->vertices.end(), bank->vertices.begin(), bank->vertices.end());
+	c5r::decal::buildIndex(*m);
+	if (walk && !c5r::decal::hasWalk(*m)) return false;
+	out = m;
+	return true;
+}
+
+}} // namespace srvrender::greatriver

@@ -8,6 +8,7 @@
 #include "c5r/shaders/shadersection.h"   // issue 4308: the ice's programs
 #include "srv_options.h"                 // ticket 4938: SrvOptions() for the extras' effective state
 #include "srv_greatriver.h"              // procedural Great River ribbon
+#include "srv_greatriver_decals.h"       // Great River bank decals
 #include "sp64_options.h"
 #include "vp_pacing.h"                   // ticket 0688: the pass's stage marks (shell/common)
 #include <algorithm>
@@ -930,6 +931,7 @@ void Scene::poll()
 		forestDecalPoll();
 		roadsDecalPoll();  // ticket 4934 (before the farm: roads -> farm -> forest)
 		farmDecalPoll();   // epic 0528, ticket 4852
+		greatRiverDecalPoll();
 		if(m_models && m_models->poll(Qpc()))   // ticket 4875: the layer's open (the player's frames come by loadImage)
 			m_dirty = true;
 		if(m_rInit && m_res && m_res->takeVisibleChanged())
@@ -953,6 +955,7 @@ void Scene::poll()
 	forestDecalPoll();
 	roadsDecalPoll();  // ticket 4934
 	farmDecalPoll();   // epic 0528, ticket 4852
+	greatRiverDecalPoll();
 	if(m_models)       // epic 0561, ticket 4875: the model tap for this EXE, the identity set, the model bits
 	{
 		m_models->setExePid(exePid());
@@ -1114,6 +1117,10 @@ void Scene::updateGreatRiver()
 		if ((newLoad || maskChanged) &&
 		    greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid) && m_fieldTilePlots)
 			applyField(m_fieldTilePlots);
+		std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
+		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
+		m_greatRiverBankSet = bank;
+		m_greatRiverDecalsDirty = true;
 	}
 	m_water.setGreatRiverMesh(mesh);
 }
@@ -2296,6 +2303,53 @@ void Scene::farmDecalPoll()
 	}
 	if(any && m_res->fieldReady())
 		m_res->decalChanges(fch, QpcToMs(Qpc()));
+	m_dirty = true;
+}
+
+std::shared_ptr<const c5r::decal::DecalSet> Scene::composeGreatRiverDecals(
+	const std::shared_ptr<const c5r::decal::DecalSet>& tap)
+{
+	if(!m_greatRiverBankSet || m_greatRiverBankSet->decals.empty())
+		return tap;
+	std::shared_ptr<const c5r::decal::DecalSet> out;
+	if(greatriver::MergeBankDecals(tap, m_greatRiverBankSet, out))
+		return out;
+	RNote("LOUD: Great River bank decals were not merged into the decal set; the terrain decals are unchanged");
+	return tap;
+}
+
+void Scene::greatRiverDecalPoll()
+{
+	if(!m_greatRiverDecalsDirty || !m_res)
+		return;
+	const std::shared_ptr<const c5r::decal::DecalSet> cur = m_decalReader ? m_decalReader->current() : nullptr;
+	if(!cur)
+		return;
+	std::string why;
+	if(!m_res->setDecals(composedDecals(cur), why))
+	{
+		decalFail(why);
+		m_greatRiverDecalsDirty = false;
+		return;
+	}
+	if(m_res->fieldReady() && m_greatRiverBankSet)
+	{
+		DecalChange c;
+		c.generation = 0xC0000000u + (++m_greatRiverDecalGen);
+		c.previousGeneration = c.generation - 1;
+		memcpy(c.worldRect, cur->worldRect, sizeof c.worldRect);
+		for(const c5r::decal::Decal& d : m_greatRiverBankSet->decals)
+		{
+			c5r::decal::DecalRect r;
+			memcpy(r.v, d.rect, sizeof r.v);
+			c.rects.push_back(r);
+		}
+		if(!c.rects.empty())
+			m_res->decalChanges(std::vector<DecalChange>(1, c), QpcToMs(Qpc()));
+		RNote("Great River: %zu bank decal(s), %zu terrain rect(s) queued", m_greatRiverBankSet->decals.size(),
+		      c.rects.size());
+	}
+	m_greatRiverDecalsDirty = false;
 	m_dirty = true;
 }
 

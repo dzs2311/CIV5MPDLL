@@ -843,9 +843,12 @@ private:
 	{   // ticket 4934: roads -> farm -> forest (the roads' set drops the tap's route curves first)
 		const std::shared_ptr<const c5r::decal::DecalSet> withRoads = m_roads && tap ? m_roads->composeDecals(tap) : tap;
 		const std::shared_ptr<const c5r::decal::DecalSet> withFarms = m_farm && withRoads ? m_farm->composeDecals(withRoads) : withRoads;
-		return m_forest && withFarms ? m_forest->composeDecals(withFarms) : withFarms;
+		const std::shared_ptr<const c5r::decal::DecalSet> withForest = m_forest && withFarms ? m_forest->composeDecals(withFarms) : withFarms;
+		return composeGreatRiverDecals(withForest);
 	}
+	std::shared_ptr<const c5r::decal::DecalSet> composeGreatRiverDecals(const std::shared_ptr<const c5r::decal::DecalSet>& tap);
 	void forestDecalPoll();   // the forest's decal changes: the composed set to the residency, then the change (P13)
+	void greatRiverDecalPoll();   // the Great River bank decals: set and the tiles they touch
 	void farmDecalPoll();     // ticket 4852: the farm producer's finished production and changes, as forestDecalPoll
 	// ticket 4934: FixRoadLayout's producer (null: render_roadlayout=0); made once, its worker kept across device rebuilds
 	std::unique_ptr<srvextras::SceneRoads> m_roads;
@@ -953,6 +956,9 @@ private:
 	void updateGreatRiver();   // procedural Great River ribbon from the plot table
 	uint32_t m_greatRiverKey = 0xFFFFFFFFu, m_greatRiverFieldSeq = 0xFFFFFFFFu;
 	uint32_t m_greatRiverMask = 0xFFFFFFFFu;
+	std::shared_ptr<const c5r::decal::DecalSet> m_greatRiverBankSet;
+	bool m_greatRiverDecalsDirty = false;
+	uint32_t m_greatRiverDecalGen = 0;
 	void (*m_fieldSink)(void*, uint32_t, const uint8_t*, size_t) = nullptr;   // epic 0301, issue 3904
 	void* m_fieldSinkCtx = nullptr;
 	std::string m_lastDrawError;

@@ -1,11 +1,10 @@
-// srv_greatriver.h - procedural Great River mesh from the renderer's plot table.
+// srv_greatriver.h - procedural Great River geometry from the renderer's plot table.
 //
 // A Great River plot is land carrying the feature whose art tag is
 // ART_DEF_FEATURE_SP_GREAT_RIVER.  Each connected component of those plots becomes one
-// continuous water ribbon through the plot centres (Catmull-Rom for unbranched chains;
-// branch components fall back to straight segments).  No per-direction art models.
-// The bank is the terrain itself: CarveChannel lowers a narrow bed through the centres
-// and leaves the surrounding land height as the bank slope.
+// continuous centre path (Catmull-Rom for unbranched chains; branch components fall back
+// to straight segments).  The same path drives the water ribbon, the terrain channel
+// and the bank decal layout, so all three agree at bends.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -13,9 +12,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <algorithm>
 #include <vector>
 #include "c5r/arc/arc.h"
 #include "c5r/heightfield/heightfield.h"
@@ -29,8 +28,9 @@ struct P2 { float x = 0, y = 0; };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
 static const float kRibbonWidth = 10.0f;
+static const float kRibbonHalfWidth = 5.0f;
 static const float kCarveBedHalfWidth = 4.0f;
-static const float kCarveOuterRadius = 6.0f;
+static const float kCarveOuterRadius = 13.0f;
 static const float kCarveDepth = 0.8f;
 static const float kRiverSurfaceDrop = 0.15f;
 static const float kEndExtensionWorld = 28.0f;
@@ -81,8 +81,7 @@ inline float RiverTerrainZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 	const int r = static_cast<int>(std::lround((p.y + g.oy) / g.sy));
 	if (r < 0 || r >= static_cast<int>(g.samplesY)) return g.waterZ;
 	int cx = c;
-	if (g.wrapX)
-	{
+	if (g.wrapX) {
 		const int n = static_cast<int>(g.samplesX);
 		cx = ((cx % n) + n) % n;
 	}
@@ -124,12 +123,15 @@ inline void AppendRibbon(c5r::water::Mesh& m, const std::vector<P2>& path, float
 	}
 }
 
-// recs: the feed's plot table (n = w*h), g: the height field (for the world placement).
-// out: one mesh (one triangle-list draw, pass 4); cleared when there is no Great River.
-inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                      const c5r::heightfield::HeightGrid& g, c5r::water::Mesh& out)
+// One or more centre paths in world sample coordinates:
+//  - an unbranched component is one Catmull-Rom curve through its tile centres,
+//    with both leaf ends extended towards the hex edge;
+//  - a branch component becomes one straight two-point path per edge plus a leaf
+//    extension (the generator avoids branches for now, so this is a fallback).
+inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
+                       const c5r::heightfield::HeightGrid& g, std::vector<std::vector<P2>>& paths)
 {
-	out = c5r::water::Mesh();
+	paths.clear();
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty()) return;
 	const int32_t ml = static_cast<int32_t>(c5r::heightfield::marginLeft(g.wrapX));
 	auto axialOf = [ml](int32_t x, int32_t y, int32_t& q, int32_t& r) {
@@ -179,13 +181,6 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 		}
 	}
 
-	out.stride = 32;
-	out.indexFormat = DXGI_FORMAT_R32_UINT;
-	const float half = kRibbonWidth * 0.5f;
-	bool anyDraw = false;
-
-	// Components: unbranched ones become one smooth chain (or a loop); branched ones are
-	// drawn edge by edge for now (their join nodes overlap at the tile centre).
 	for (size_t start = 0; start < n; ++start) {
 		if (!great[start] || seen[start]) continue;
 		std::vector<size_t> comp;
@@ -210,16 +205,9 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 				for (int d = 0; d < 6; ++d) {
 					const int32_t j = adj[i * 6 + d];
 					if (j < 0 || static_cast<size_t>(j) <= i) continue;
-					const std::vector<P2> seg = {centre[i], centre[static_cast<size_t>(j)]};
-					const std::vector<float> zs = {
-						RiverTerrainZ(g, centre[i]) - kRiverSurfaceDrop,
-						RiverTerrainZ(g, centre[static_cast<size_t>(j)]) - kRiverSurfaceDrop};
-					AppendRibbon(out, seg, half, zs);
-					anyDraw = true;
+					paths.push_back({centre[i], centre[static_cast<size_t>(j)]});
 				}
 			}
-			// Extend the leaf ends towards the tile edge instead of stopping in the
-			// middle of a tile with a flat cap.
 			for (const size_t i : comp) {
 				if (degree[i] != 1) continue;
 				int32_t j = -1;
@@ -231,17 +219,11 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 				const float l = std::sqrt(dx * dx + dy * dy);
 				if (l <= 1e-6f) continue;
 				dx /= l; dy /= l;
-				const std::vector<P2> ext = {centre[i],
-					{centre[i].x + dx * kEndExtensionWorld, centre[i].y + dy * kEndExtensionWorld}};
-				const std::vector<float> zs = {
-					RiverTerrainZ(g, ext[0]) - kRiverSurfaceDrop,
-					RiverTerrainZ(g, ext[1]) - kRiverSurfaceDrop};
-				AppendRibbon(out, ext, half, zs);
-				anyDraw = true;
+				paths.push_back({centre[i], {centre[i].x + dx * kEndExtensionWorld, centre[i].y + dy * kEndExtensionWorld}});
 			}
 			continue;
 		}
-		// unbranched: order the chain; a loop starts anywhere, otherwise at a degree-1 end.
+		// Unbranched: order the chain, then extend both leaf ends towards the hex edge.
 		size_t cur = comp.front();
 		for (const size_t i : comp) if (degree[i] == 1) { cur = i; break; }
 		std::vector<P2> pts;
@@ -272,9 +254,8 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 				const float l = std::sqrt(dx * dx + dy * dy);
 				if (l > 1e-6f) {
 					dx /= l; dy /= l;
-					const P2 end{centre[order.front()].x + dx * kEndExtensionWorld,
-					             centre[order.front()].y + dy * kEndExtensionWorld};
-					pts.insert(pts.begin(), end);
+					pts.insert(pts.begin(), {centre[order.front()].x + dx * kEndExtensionWorld,
+					                         centre[order.front()].y + dy * kEndExtensionWorld});
 				}
 			}
 			if (degree[order.back()] == 1) {
@@ -289,16 +270,26 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 				}
 			}
 		}
-		if (pts.size() >= 2) {
-			const std::vector<P2> smooth = SampleSmooth(pts, 8);
-			std::vector<float> zs;
-			zs.reserve(smooth.size());
-			for (const P2& p : smooth) zs.push_back(RiverTerrainZ(g, p) - kRiverSurfaceDrop);
-			AppendRibbon(out, smooth, half, zs);
-			anyDraw = true;
-		}
+		if (pts.size() >= 2) paths.push_back(SampleSmooth(pts, 8));
 	}
-	if (anyDraw) {
+}
+
+inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
+                      const c5r::heightfield::HeightGrid& g, c5r::water::Mesh& out)
+{
+	out = c5r::water::Mesh();
+	std::vector<std::vector<P2>> paths;
+	BuildPaths(recs, n, w, h, g, paths);
+	bool any = false;
+	for (const std::vector<P2>& path : paths) {
+		if (path.size() < 2) continue;
+		std::vector<float> zs;
+		zs.reserve(path.size());
+		for (const P2& p : path) zs.push_back(RiverTerrainZ(g, p) - kRiverSurfaceDrop);
+		AppendRibbon(out, path, kRibbonHalfWidth, zs);
+		any = true;
+	}
+	if (any) {
 		c5r::water::Mesh::Draw d;
 		d.topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 		d.indexCount = static_cast<uint32_t>(out.ib.size() / 4);
@@ -307,98 +298,33 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	}
 }
 
-// Carves a narrow river channel through the centres of the Great River plots.
-// The water level follows the original terrain height along the centreline (a
-// reach is not put at sea level); the bed is kCarveDepth below it and rises
-// smoothly back to the original terrain at kCarveOuterRadius. Only heights are
-// lowered; the land material and the surrounding terrain stay as generated.
-// Returns true when at least one height sample changed.
+// Carves the same centre paths into the height field: the water surface follows the
+// original terrain along the centreline; the bed is kCarveDepth below it, the
+// underwater slope reaches the surface at kRibbonHalfWidth and the visible bank rises
+// to the original terrain at kCarveOuterRadius.
 inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                          c5r::heightfield::HeightGrid& g)
 {
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
 	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
 		return false;
-	const int32_t ml = static_cast<int32_t>(c5r::heightfield::marginLeft(g.wrapX));
-	auto axialOf = [ml](int32_t x, int32_t y, int32_t& q, int32_t& r) {
-		const int32_t gx = x + ml, gy = y + 2;
-		q = gx - (gy >> 1);
-		r = gy;
-	};
-	auto plotOfAxial = [ml](int32_t q, int32_t r, int32_t& x, int32_t& y) {
-		const int32_t gx = q + (r >> 1), gy = r;
-		x = gx - ml;
-		y = gy - 2;
-	};
-	std::vector<P2> centre(n);
-	std::vector<float> centreZ(n, g.waterZ);
-	std::vector<uint8_t> great(n, 0);
-	bool any = false;
-	for (uint32_t y = 0; y < h; ++y) {
-		for (uint32_t x = 0; x < w; ++x) {
-			const size_t i = static_cast<size_t>(y) * w + x;
-			float p[2];
-			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(x) + ml, static_cast<int32_t>(y) + 2, p);
-			centre[i] = {p[0], p[1]};
-			if (IsGreatRiver(recs[i])) { great[i] = 1; any = true; centreZ[i] = RiverTerrainZ(g, centre[i]); }
-		}
-	}
-	if (!any) return false;
+	std::vector<std::vector<P2>> paths;
+	BuildPaths(recs, n, w, h, g, paths);
+	if (paths.empty()) return false;
 
 	struct Seg { P2 a, b; float za, zb; };
 	std::vector<Seg> segs;
-	std::vector<uint8_t> degree(n, 0);
-	static const int dq[6] = {1, 1, 0, -1, -1, 0};
-	static const int dr[6] = {0, -1, -1, 0, 1, 1};
 	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
-	for (uint32_t y = 0; y < h; ++y) {
-		for (uint32_t x = 0; x < w; ++x) {
-			const size_t i = static_cast<size_t>(y) * w + x;
-			if (!great[i]) continue;
-			int32_t q, r;
-			axialOf(static_cast<int32_t>(x), static_cast<int32_t>(y), q, r);
-			for (int d = 0; d < 6; ++d) {
-				int32_t nx, ny;
-				plotOfAxial(q + dq[d], r + dr[d], nx, ny);
-				if (nx < 0 || ny < 0 || nx >= static_cast<int32_t>(w) || ny >= static_cast<int32_t>(h)) continue;
-				const size_t j = static_cast<size_t>(ny) * w + static_cast<size_t>(nx);
-				if (!great[j] || j <= i) continue;
-				segs.push_back({centre[i], centre[j], centreZ[i], centreZ[j]});
-				++degree[i];
-				++degree[j];
-				minx = (std::min)(minx, (std::min)(centre[i].x, centre[j].x));
-				maxx = (std::max)(maxx, (std::max)(centre[i].x, centre[j].x));
-				miny = (std::min)(miny, (std::min)(centre[i].y, centre[j].y));
-				maxy = (std::max)(maxy, (std::max)(centre[i].y, centre[j].y));
-			}
-		}
-	}
-	// Extend leaf ends towards the hex edge, matching BuildMesh.
-	for (uint32_t y = 0; y < h; ++y) {
-		for (uint32_t x = 0; x < w; ++x) {
-			const size_t i = static_cast<size_t>(y) * w + x;
-			if (!great[i] || degree[i] != 1) continue;
-			int32_t q, r, j = -1;
-			axialOf(static_cast<int32_t>(x), static_cast<int32_t>(y), q, r);
-			for (int d = 0; d < 6; ++d) {
-				int32_t nx, ny;
-				plotOfAxial(q + dq[d], r + dr[d], nx, ny);
-				if (nx < 0 || ny < 0 || nx >= static_cast<int32_t>(w) || ny >= static_cast<int32_t>(h)) continue;
-				const size_t k = static_cast<size_t>(ny) * w + static_cast<size_t>(nx);
-				if (great[k]) { j = static_cast<int32_t>(k); break; }
-			}
-			if (j < 0) continue;
-			float dx = centre[i].x - centre[static_cast<size_t>(j)].x;
-			float dy = centre[i].y - centre[static_cast<size_t>(j)].y;
-			const float l = std::sqrt(dx * dx + dy * dy);
-			if (l <= 1e-6f) continue;
-			dx /= l; dy /= l;
-			const P2 e{centre[i].x + dx * kEndExtensionWorld, centre[i].y + dy * kEndExtensionWorld};
-			segs.push_back({centre[i], e, centreZ[i], centreZ[i]});
-			minx = (std::min)(minx, (std::min)(centre[i].x, e.x));
-			maxx = (std::max)(maxx, (std::max)(centre[i].x, e.x));
-			miny = (std::min)(miny, (std::min)(centre[i].y, e.y));
-			maxy = (std::max)(maxy, (std::max)(centre[i].y, e.y));
+	for (const std::vector<P2>& path : paths) {
+		for (size_t i = 0; i + 1 < path.size(); ++i) {
+			const P2& a = path[i];
+			const P2& b = path[i + 1];
+			segs.push_back({a, b, RiverTerrainZ(g, a) - kRiverSurfaceDrop,
+			                 RiverTerrainZ(g, b) - kRiverSurfaceDrop});
+			minx = (std::min)(minx, (std::min)(a.x, b.x));
+			maxx = (std::max)(maxx, (std::max)(a.x, b.x));
+			miny = (std::min)(miny, (std::min)(a.y, b.y));
+			maxy = (std::max)(maxy, (std::max)(a.y, b.y));
 		}
 	}
 	if (segs.empty()) return false;
@@ -434,11 +360,18 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			const float waterZ = bs.za + (bs.zb - bs.za) * bestT;
 			const float bedZ = waterZ - kCarveDepth;
 			if (origZ <= bedZ + 0.05f) continue;
-			float z = bedZ;
-			if (d > kCarveBedHalfWidth) {
-				float t = (d - kCarveBedHalfWidth) / (kCarveOuterRadius - kCarveBedHalfWidth);
+			float z;
+			if (d <= kCarveBedHalfWidth) {
+				z = bedZ;
+			} else if (d <= kRibbonHalfWidth) {
+				float t = (d - kCarveBedHalfWidth) / (kRibbonHalfWidth - kCarveBedHalfWidth);
 				t = std::min(1.0f, std::max(0.0f, t));
-				z = bedZ + (origZ - bedZ) * (t * t * (3.0f - 2.0f * t));
+				const float sm = t * t * (3.0f - 2.0f * t);
+				z = bedZ + (waterZ - bedZ) * sm;
+			} else {
+				float t = (d - kRibbonHalfWidth) / (kCarveOuterRadius - kRibbonHalfWidth);
+				t = std::min(1.0f, std::max(0.0f, t));
+				z = waterZ + (origZ - waterZ) * (t * t * (3.0f - 2.0f * t));
 			}
 			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);
 			const uint16_t nv = static_cast<uint16_t>(nh < 0 ? 0 : (nh > 65535 ? 65535 : nh));
