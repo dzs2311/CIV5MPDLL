@@ -92,8 +92,11 @@ struct PlotTableIn
 typedef std::function<std::string(int32_t featureId)> FeatureNameFn;
 
 // The feed's table -> the producer's. False (why) when the table is not W x H.
+// greatRiverLand: give Great River plots render-only land banks (default). The load's
+// create job uses false so the producer starts from the EXE's water field; the load's
+// follow-up change uses true to draw the banks.
 bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W, uint32_t H, const FeatureNameFn& names,
-                       PlotTableIn& out, std::string& why);
+                       PlotTableIn& out, std::string& why, bool greatRiverLand = true);
 // True when a plot changed in what the field is made from: terrain, plot type, the natural-wonder bit, a wonder's
 // feature id, or its river edges (ticket 0631: the edge bits; the river flag only for a record without them). Other feature changes (forest, marsh, ...) do not reach the producer from here: the marsh is a reason of
 // its own (the producer's Marsh) only when it is in a window.
@@ -106,7 +109,10 @@ struct LoadIn
 {
 	uint32_t loadSeq = 0;
 	std::vector<uint8_t> constants;   // the EXE's grid constants block 0xD90FBC..0xD9132C (880 bytes)
-	PlotTableIn table;                // the bake's table of the field's load
+	PlotTableIn table;                // the bake's table of the field's load (create)
+	// Render-only Great River land tables: the create job gets `table` (the EXE's water field);
+	// this table is posted as a change behind the create so the terrain producer draws the banks.
+	PlotTableIn tableAfterCreate;
 	uint32_t samplesX = 0, samplesY = 0;
 	std::vector<uint16_t> heights;    // the field (a copy: the worker owns it)
 	std::vector<uint8_t> materials;   // empty: the tap had no byte layer (the producer refuses it: BadLayout)

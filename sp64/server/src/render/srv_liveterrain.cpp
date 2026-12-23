@@ -51,7 +51,7 @@ const char* WaitName(Wait w)
 }
 
 bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W, uint32_t H, const FeatureNameFn& names,
-                       PlotTableIn& out, std::string& why)
+                       PlotTableIn& out, std::string& why, bool greatRiverLand)
 {
 	if(!W || !H || recs.size() != (size_t)W * H)
 	{
@@ -82,7 +82,7 @@ bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W,
 		// Great River: the renderer draws the plot as land banks with the broad centre
 		// channel drawn by the water scene; the gameplay table is not changed. Use the
 		// dominant terrain of adjacent dry land so the banks match the surrounding biome.
-		if(greatRiver[i])
+		if(greatRiverLand && greatRiver[i])
 		{
 			const uint32_t x = static_cast<uint32_t>(i % W), y = static_cast<uint32_t>(i / W);
 			static const int kDxEven[6] = {1, 0, -1, -1, -1, 0};
@@ -338,10 +338,14 @@ void LiveTerrain::onField(LoadIn&& in, const std::vector<SrvFeed::PlotRecord>& b
 	m_jLastSent = baseline;
 	m_jPrevSent = baseline;
 	m_loadPassJob = 0;
-	const bool pass = in.neutralWonders;
+	const bool neutralPass = in.neutralWonders;
+	const bool greatRiverPass = !in.tableAfterCreate.plots.empty();
+	const bool pass = neutralPass || greatRiverPass;
 	PlotTableIn passTable;
-	if(pass)
+	if(neutralPass)
 		passTable = in.table;
+	if(greatRiverPass)
+		passTable = in.tableAfterCreate;
 	Job j;
 	j.kind = Job::kCreate;
 	j.loadSeq = in.loadSeq;
@@ -373,9 +377,10 @@ void LiveTerrain::onField(LoadIn&& in, const std::vector<SrvFeed::PlotRecord>& b
 		std::lock_guard<std::mutex> lk(m_mu);
 		m_c.changesPosted--;   // post counts changes; the pass is counted as a load pass (takeResult)
 	}
-	logf("live terrain: load seq %u: load-time pass requested (FixUnknownWonderBase, ticket 0613: unknown natural wonders on "
-	     "their own ground), job %llu",
-	     seq, (unsigned long long)p.id);
+	logf("live terrain: load seq %u: load-time pass requested (%s%s%s), job %llu", seq,
+	     neutralPass ? "FixUnknownWonderBase, ticket 0613: unknown natural wonders on their own ground" : "",
+	     neutralPass && greatRiverPass ? "; " : "",
+	     greatRiverPass ? "Great River land banks, render-only" : "", (unsigned long long)p.id);
 	post(std::move(p));
 }
 
