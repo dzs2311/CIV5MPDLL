@@ -42,8 +42,9 @@ static const float kEndExtensionWorld = 28.0f;
 // At an upstream connector to the original thin river the channel narrows
 // from the full Great River width to this fraction of it.
 static const float kUpstreamTipScale = 0.30f;
-// At the sea/lake mouth the water widens slightly (an estuary flare).
-static const float kMouthFlareScale = 1.15f;
+// Keep the mouth at river width for now: flaring at the coast made a
+// trapezoidal water plate where the river met the sea/lake.
+static const float kMouthFlareScale = 1.0f;
 static const float kUpstreamPrevScale = 0.78f;
 static const float kUpstreamLeafScale = 0.50f;
 // A tributary connector branches off the main river edge and stays narrow.
@@ -571,9 +572,20 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	const int r0 = std::max(0, static_cast<int>(std::floor((miny + g.oy) / g.sy)) - 1);
 	const int r1 = std::min(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((maxy + g.oy) / g.sy)) + 1);
 	bool changed = false;
+	const int sp = static_cast<int>(c5r::heightfield::kSamplesPerPlot);
+	const int marginLeft = static_cast<int>(c5r::heightfield::marginLeft(g.wrapX));
 	for (int r = r0; r <= r1; ++r) {
+		const int plotY = r / sp - 2;
+		if (plotY < 0 || plotY >= static_cast<int>(h)) continue;
 		const float py = r * g.sy - g.oy;
 		for (int c = c0; c <= c1; ++c) {
+			int plotX = c / sp - marginLeft;
+			if (g.wrapX) plotX = ((plotX % static_cast<int>(w)) + static_cast<int>(w)) % static_cast<int>(w);
+			else if (plotX < 0 || plotX >= static_cast<int>(w)) continue;
+			// Never carve water plots (sea/lake): lowering the sea bed near the
+			// mouth showed as a dark triangular fan through the transparent water.
+			if (recs[static_cast<size_t>(plotY) * w + static_cast<size_t>(plotX)].plotType == 3)
+				continue;
 			const float px = c * g.sx - g.ox;
 			float dmin2 = 1e30f;
 			size_t bestSeg = 0;
