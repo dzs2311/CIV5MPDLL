@@ -1,9 +1,11 @@
 // srv_greatriver.h - procedural Great River mesh from the renderer's plot table.
 //
-// The Great River is a normal water terrain carrying the feature whose art tag is
+// A Great River plot is land carrying the feature whose art tag is
 // ART_DEF_FEATURE_SP_GREAT_RIVER.  Each connected component of those plots becomes one
 // continuous water ribbon through the plot centres (Catmull-Rom for unbranched chains;
 // branch components fall back to straight segments).  No per-direction art models.
+// The bank is the terrain itself: CarveChannel lowers a narrow bed through the centres
+// and leaves the surrounding land height as the bank slope.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -13,6 +15,7 @@
 #endif
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <vector>
 #include "c5r/arc/arc.h"
 #include "c5r/heightfield/heightfield.h"
@@ -25,7 +28,9 @@ namespace srvrender { namespace greatriver {
 struct P2 { float x = 0, y = 0; };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
-static const float kRibbonWidth = 36.0f;
+static const float kRibbonWidth = 16.0f;
+static const float kCarveBedHalfWidth = 7.0f;
+static const float kCarveOuterRadius = 16.0f;
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
 {
@@ -148,7 +153,7 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 
 	out.stride = 32;
 	out.indexFormat = DXGI_FORMAT_R32_UINT;
-	const float z = g.waterZ + 0.55f;   // above the raised bank height (waterZ + 0.4)
+	const float z = g.waterZ + 0.35f;   // just above the carved channel bed
 	const float half = kRibbonWidth * 0.5f;
 	bool anyDraw = false;
 
@@ -219,6 +224,108 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 		d.pass = 4;
 		out.draws.push_back(d);
 	}
+}
+
+// Carves a narrow river channel through the centres of the Great River plots:
+// the bed reaches waterZ inside kCarveBedHalfWidth and rises smoothly to the
+// original terrain at kCarveOuterRadius. Only heights are lowered; the land
+// material and the surrounding terrain stay as the map generated them.
+// Returns true when at least one height sample changed.
+inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
+                         c5r::heightfield::HeightGrid& g)
+{
+	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
+	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
+		return false;
+	const int32_t ml = static_cast<int32_t>(c5r::heightfield::marginLeft(g.wrapX));
+	auto axialOf = [ml](int32_t x, int32_t y, int32_t& q, int32_t& r) {
+		const int32_t gx = x + ml, gy = y + 2;
+		q = gx - (gy >> 1);
+		r = gy;
+	};
+	auto plotOfAxial = [ml](int32_t q, int32_t r, int32_t& x, int32_t& y) {
+		const int32_t gx = q + (r >> 1), gy = r;
+		x = gx - ml;
+		y = gy - 2;
+	};
+	std::vector<P2> centre(n);
+	std::vector<uint8_t> great(n, 0);
+	bool any = false;
+	for (uint32_t y = 0; y < h; ++y) {
+		for (uint32_t x = 0; x < w; ++x) {
+			const size_t i = static_cast<size_t>(y) * w + x;
+			float p[2];
+			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(x) + ml, static_cast<int32_t>(y) + 2, p);
+			centre[i] = {p[0], p[1]};
+			if (IsGreatRiver(recs[i])) { great[i] = 1; any = true; }
+		}
+	}
+	if (!any) return false;
+
+	struct Seg { P2 a, b; };
+	std::vector<Seg> segs;
+	static const int dq[6] = {1, 1, 0, -1, -1, 0};
+	static const int dr[6] = {0, -1, -1, 0, 1, 1};
+	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
+	for (uint32_t y = 0; y < h; ++y) {
+		for (uint32_t x = 0; x < w; ++x) {
+			const size_t i = static_cast<size_t>(y) * w + x;
+			if (!great[i]) continue;
+			int32_t q, r;
+			axialOf(static_cast<int32_t>(x), static_cast<int32_t>(y), q, r);
+			for (int d = 0; d < 6; ++d) {
+				int32_t nx, ny;
+				plotOfAxial(q + dq[d], r + dr[d], nx, ny);
+				if (nx < 0 || ny < 0 || nx >= static_cast<int32_t>(w) || ny >= static_cast<int32_t>(h)) continue;
+				const size_t j = static_cast<size_t>(ny) * w + static_cast<size_t>(nx);
+				if (!great[j] || j <= i) continue;
+				segs.push_back({centre[i], centre[j]});
+				minx = (std::min)(minx, (std::min)(centre[i].x, centre[j].x));
+				maxx = (std::max)(maxx, (std::max)(centre[i].x, centre[j].x));
+				miny = (std::min)(miny, (std::min)(centre[i].y, centre[j].y));
+				maxy = (std::max)(maxy, (std::max)(centre[i].y, centre[j].y));
+			}
+		}
+	}
+	if (segs.empty()) return false;
+	minx -= kCarveOuterRadius; maxx += kCarveOuterRadius;
+	miny -= kCarveOuterRadius; maxy += kCarveOuterRadius;
+	const int c0 = std::max(0, static_cast<int>(std::floor((minx + g.ox) / g.sx)) - 1);
+	const int c1 = std::min(static_cast<int>(g.samplesX) - 1, static_cast<int>(std::ceil((maxx + g.ox) / g.sx)) + 1);
+	const int r0 = std::max(0, static_cast<int>(std::floor((miny + g.oy) / g.sy)) - 1);
+	const int r1 = std::min(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((maxy + g.oy) / g.sy)) + 1);
+	bool changed = false;
+	for (int r = r0; r <= r1; ++r) {
+		const float py = r * g.sy - g.oy;
+		for (int c = c0; c <= c1; ++c) {
+			const float px = c * g.sx - g.ox;
+			float dmin2 = 1e30f;
+			for (const Seg& s : segs) {
+				const float dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
+				const float dd = dx * dx + dy * dy;
+				float t = dd > 1e-9f ? ((px - s.a.x) * dx + (py - s.a.y) * dy) / dd : 0.0f;
+				t = std::min(1.0f, std::max(0.0f, t));
+				const float ex = s.a.x + t * dx - px, ey = s.a.y + t * dy - py;
+				const float d2 = ex * ex + ey * ey;
+				if (d2 < dmin2) dmin2 = d2;
+			}
+			if (dmin2 > kCarveOuterRadius * kCarveOuterRadius) continue;
+			const float d = std::sqrt(dmin2);
+			uint16_t& hv = g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)];
+			const float origZ = hv * g.sz / 255.0f;
+			if (origZ <= g.waterZ + 0.05f) continue;
+			float z = g.waterZ;
+			if (d > kCarveBedHalfWidth) {
+				float t = (d - kCarveBedHalfWidth) / (kCarveOuterRadius - kCarveBedHalfWidth);
+				t = std::min(1.0f, std::max(0.0f, t));
+				z = g.waterZ + (origZ - g.waterZ) * (t * t * (3.0f - 2.0f * t));
+			}
+			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);
+			const uint16_t nv = static_cast<uint16_t>(nh < 0 ? 0 : (nh > 65535 ? 65535 : nh));
+			if (nv < hv) { hv = nv; changed = true; }
+		}
+	}
+	return changed;
 }
 
 }} // namespace srvrender::greatriver

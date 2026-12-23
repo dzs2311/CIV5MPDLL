@@ -465,19 +465,7 @@ void Scene::liveTerrainStep()
 			return;
 		}
 		m_liveExe = std::move(link);
-		if(!liveterrain::PlotTableFromFeed(recs, w, h, LiveTerrainProducerFeatureType, in.table, why, false))
-		{
-			m_live->onFieldUnavailable(m_fieldLoadSeq, why);
-			return;
-		}
-		bool anyGreatRiver = false;
-		for(size_t i = 0; i < recs.size(); ++i)
-			if(recs[i].feature >= 0 && LiveTerrainProducerFeatureType(recs[i].feature) == "FEATURE_SP_GREAT_RIVER")
-			{
-				anyGreatRiver = true;
-				break;
-			}
-		if(anyGreatRiver && !liveterrain::PlotTableFromFeed(recs, w, h, LiveTerrainProducerFeatureType, in.tableAfterCreate, why))
+		if(!liveterrain::PlotTableFromFeed(recs, w, h, LiveTerrainProducerFeatureType, in.table, why))
 		{
 			m_live->onFieldUnavailable(m_fieldLoadSeq, why);
 			return;

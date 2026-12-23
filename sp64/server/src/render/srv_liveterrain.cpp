@@ -51,7 +51,7 @@ const char* WaitName(Wait w)
 }
 
 bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W, uint32_t H, const FeatureNameFn& names,
-                       PlotTableIn& out, std::string& why, bool greatRiverLand)
+                       PlotTableIn& out, std::string& why)
 {
 	if(!W || !H || recs.size() != (size_t)W * H)
 	{
@@ -62,13 +62,6 @@ bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W,
 	out.H = H;
 	out.plots.assign(recs.size(), PlotIn());
 	out.oldRuleRecords = out.oldRuleRiverPlots = 0;
-	std::vector<uint8_t> greatRiver(recs.size(), 0);
-	for(size_t i = 0; i < recs.size(); ++i)
-	{
-		const SrvFeed::PlotRecord& r = recs[i];
-		if(r.feature >= 0 && names && names(r.feature) == "FEATURE_SP_GREAT_RIVER")
-			greatRiver[i] = 1;
-	}
 	for(size_t i = 0; i < recs.size(); ++i)
 	{
 		const SrvFeed::PlotRecord& r = recs[i];
@@ -79,40 +72,6 @@ bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W,
 		p.naturalWonder = (r.flags & kFlagNaturalWonder) != 0;
 		if(r.feature >= 0 && names)
 			p.featureType = names(r.feature);
-		// Great River: the renderer draws the plot as land banks with the broad centre
-		// channel drawn by the water scene; the gameplay table is not changed. Use the
-		// dominant terrain of adjacent dry land so the banks match the surrounding biome.
-		if(greatRiverLand && greatRiver[i])
-		{
-			const uint32_t x = static_cast<uint32_t>(i % W), y = static_cast<uint32_t>(i / W);
-			static const int kDxEven[6] = {1, 0, -1, -1, -1, 0};
-			static const int kDxOdd[6] = {1, 1, 0, -1, 0, 1};
-			static const int kDy[6] = {0, -1, -1, 0, 1, 1};
-			const int* dx = (y & 1u) ? kDxOdd : kDxEven;
-			int counts[5] = {0, 0, 0, 0, 0};
-			for(int k = 0; k < 6; ++k)
-			{
-				const int nx = static_cast<int>(x) + dx[k], ny = static_cast<int>(y) + kDy[k];
-				if(nx < 0 || ny < 0 || nx >= static_cast<int>(W) || ny >= static_cast<int>(H))
-					continue;
-				const size_t j = static_cast<size_t>(ny) * W + static_cast<size_t>(nx);
-				if(greatRiver[j])
-					continue;
-				const SrvFeed::PlotRecord& n = recs[j];
-				if(n.plotType == 3)   // ocean / lake
-					continue;
-				if(n.terrain < 0 || n.terrain > 4)   // grass, plains, desert, tundra, snow
-					continue;
-				++counts[n.terrain];
-			}
-			int bank = 0;
-			for(int t = 1; t < 5; ++t)
-				if(counts[t] > counts[bank])
-					bank = t;
-			p.terrain = bank;
-			p.plotType = 2;  // PLOT_LAND
-			p.naturalWonder = false;
-		}
 		p.continent = r.artType <= 4 ? r.artType : 0;
 		if(r.known & SrvFeed::kPlotKnownRiverEdges)   // ticket 0631: the DLL's own three edge bits
 			p.riverEdges = r.riverEdges & 0x7;
@@ -338,14 +297,10 @@ void LiveTerrain::onField(LoadIn&& in, const std::vector<SrvFeed::PlotRecord>& b
 	m_jLastSent = baseline;
 	m_jPrevSent = baseline;
 	m_loadPassJob = 0;
-	const bool neutralPass = in.neutralWonders;
-	const bool greatRiverPass = !in.tableAfterCreate.plots.empty();
-	const bool pass = neutralPass || greatRiverPass;
+	const bool pass = in.neutralWonders;
 	PlotTableIn passTable;
-	if(neutralPass)
+	if(pass)
 		passTable = in.table;
-	if(greatRiverPass)
-		passTable = in.tableAfterCreate;
 	Job j;
 	j.kind = Job::kCreate;
 	j.loadSeq = in.loadSeq;
@@ -377,10 +332,9 @@ void LiveTerrain::onField(LoadIn&& in, const std::vector<SrvFeed::PlotRecord>& b
 		std::lock_guard<std::mutex> lk(m_mu);
 		m_c.changesPosted--;   // post counts changes; the pass is counted as a load pass (takeResult)
 	}
-	logf("live terrain: load seq %u: load-time pass requested (%s%s%s), job %llu", seq,
-	     neutralPass ? "FixUnknownWonderBase, ticket 0613: unknown natural wonders on their own ground" : "",
-	     neutralPass && greatRiverPass ? "; " : "",
-	     greatRiverPass ? "Great River land banks, render-only" : "", (unsigned long long)p.id);
+	logf("live terrain: load seq %u: load-time pass requested (FixUnknownWonderBase, ticket 0613: unknown natural wonders on "
+	     "their own ground), job %llu",
+	     seq, (unsigned long long)p.id);
 	post(std::move(p));
 }
 
