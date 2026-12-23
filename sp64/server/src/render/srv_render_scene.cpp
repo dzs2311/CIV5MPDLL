@@ -1100,11 +1100,13 @@ void Scene::updateGreatRiver()
 	c5r::water::Mesh mesh;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
+		// Build the surface from the un-carved terrain heights first so the
+		// water follows the land level, then lower the channel under it.
+		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh);
 		// Visual only: lower a narrow channel through the Great River tiles and
 		// re-apply the field so the terrain mesh gives the river real banks.
 		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid) && m_fieldTilePlots)
 			applyField(m_fieldTilePlots);
-		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh);
 	}
 	m_water.setGreatRiverMesh(mesh);
 }

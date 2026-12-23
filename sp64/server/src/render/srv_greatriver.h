@@ -29,8 +29,10 @@ struct P2 { float x = 0, y = 0; };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
 static const float kRibbonWidth = 16.0f;
-static const float kCarveBedHalfWidth = 7.0f;
-static const float kCarveOuterRadius = 16.0f;
+static const float kCarveBedHalfWidth = 6.5f;
+static const float kCarveOuterRadius = 9.0f;
+static const float kCarveDepth = 1.0f;
+static const float kRiverSurfaceDrop = 0.25f;
 static const float kEndExtensionWorld = 28.0f;
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
@@ -65,13 +67,30 @@ inline std::vector<P2> SampleSmooth(const std::vector<P2>& pts, int steps)
 	return out;
 }
 
-inline void AppendRibbon(c5r::water::Mesh& m, const std::vector<P2>& path, float halfWidth, float z)
+inline float RiverTerrainZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 {
-	if (path.size() < 2) return;
+	const int c = static_cast<int>(std::lround((p.x + g.ox) / g.sx));
+	const int r = static_cast<int>(std::lround((p.y + g.oy) / g.sy));
+	if (r < 0 || r >= static_cast<int>(g.samplesY)) return g.waterZ;
+	int cx = c;
+	if (g.wrapX)
+	{
+		const int n = static_cast<int>(g.samplesX);
+		cx = ((cx % n) + n) % n;
+	}
+	if (cx < 0 || cx >= static_cast<int>(g.samplesX)) return g.waterZ;
+	return c5r::heightfield::heightAtSample(g, cx, r);
+}
+
+inline void AppendRibbon(c5r::water::Mesh& m, const std::vector<P2>& path, float halfWidth,
+                         const std::vector<float>& zs)
+{
+	if (path.size() < 2 || path.size() != zs.size()) return;
 	const uint32_t baseVertex = static_cast<uint32_t>(m.vb.size() / 32);
 	const size_t n = path.size();
 	for (size_t i = 0; i < n; ++i) {
 		const P2& p = path[i];
+		const float z = zs[i];
 		const P2& a = path[i == 0 ? i : i - 1];
 		const P2& b = path[i + 1 == n ? i : i + 1];
 		float tx = b.x - a.x, ty = b.y - a.y;
@@ -154,7 +173,6 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 
 	out.stride = 32;
 	out.indexFormat = DXGI_FORMAT_R32_UINT;
-	const float z = g.waterZ + 0.35f;   // just above the carved channel bed
 	const float half = kRibbonWidth * 0.5f;
 	bool anyDraw = false;
 
@@ -185,7 +203,10 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 					const int32_t j = adj[i * 6 + d];
 					if (j < 0 || static_cast<size_t>(j) <= i) continue;
 					const std::vector<P2> seg = {centre[i], centre[static_cast<size_t>(j)]};
-					AppendRibbon(out, seg, half, z);
+					const std::vector<float> zs = {
+						RiverTerrainZ(g, centre[i]) - kRiverSurfaceDrop,
+						RiverTerrainZ(g, centre[static_cast<size_t>(j)]) - kRiverSurfaceDrop};
+					AppendRibbon(out, seg, half, zs);
 					anyDraw = true;
 				}
 			}
@@ -204,7 +225,10 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 				dx /= l; dy /= l;
 				const std::vector<P2> ext = {centre[i],
 					{centre[i].x + dx * kEndExtensionWorld, centre[i].y + dy * kEndExtensionWorld}};
-				AppendRibbon(out, ext, half, z);
+				const std::vector<float> zs = {
+					RiverTerrainZ(g, ext[0]) - kRiverSurfaceDrop,
+					RiverTerrainZ(g, ext[1]) - kRiverSurfaceDrop};
+				AppendRibbon(out, ext, half, zs);
 				anyDraw = true;
 			}
 			continue;
@@ -258,7 +282,11 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 			}
 		}
 		if (pts.size() >= 2) {
-			AppendRibbon(out, SampleSmooth(pts, 8), half, z);
+			const std::vector<P2> smooth = SampleSmooth(pts, 8);
+			std::vector<float> zs;
+			zs.reserve(smooth.size());
+			for (const P2& p : smooth) zs.push_back(RiverTerrainZ(g, p) - kRiverSurfaceDrop);
+			AppendRibbon(out, smooth, half, zs);
 			anyDraw = true;
 		}
 	}
@@ -271,10 +299,11 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	}
 }
 
-// Carves a narrow river channel through the centres of the Great River plots:
-// the bed reaches waterZ inside kCarveBedHalfWidth and rises smoothly to the
-// original terrain at kCarveOuterRadius. Only heights are lowered; the land
-// material and the surrounding terrain stay as the map generated them.
+// Carves a narrow river channel through the centres of the Great River plots.
+// The water level follows the original terrain height along the centreline (a
+// reach is not put at sea level); the bed is kCarveDepth below it and rises
+// smoothly back to the original terrain at kCarveOuterRadius. Only heights are
+// lowered; the land material and the surrounding terrain stay as generated.
 // Returns true when at least one height sample changed.
 inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                          c5r::heightfield::HeightGrid& g)
@@ -294,6 +323,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 		y = gy - 2;
 	};
 	std::vector<P2> centre(n);
+	std::vector<float> centreZ(n, g.waterZ);
 	std::vector<uint8_t> great(n, 0);
 	bool any = false;
 	for (uint32_t y = 0; y < h; ++y) {
@@ -302,12 +332,12 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			float p[2];
 			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(x) + ml, static_cast<int32_t>(y) + 2, p);
 			centre[i] = {p[0], p[1]};
-			if (IsGreatRiver(recs[i])) { great[i] = 1; any = true; }
+			if (IsGreatRiver(recs[i])) { great[i] = 1; any = true; centreZ[i] = RiverTerrainZ(g, centre[i]); }
 		}
 	}
 	if (!any) return false;
 
-	struct Seg { P2 a, b; };
+	struct Seg { P2 a, b; float za, zb; };
 	std::vector<Seg> segs;
 	std::vector<uint8_t> degree(n, 0);
 	static const int dq[6] = {1, 1, 0, -1, -1, 0};
@@ -325,7 +355,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 				if (nx < 0 || ny < 0 || nx >= static_cast<int32_t>(w) || ny >= static_cast<int32_t>(h)) continue;
 				const size_t j = static_cast<size_t>(ny) * w + static_cast<size_t>(nx);
 				if (!great[j] || j <= i) continue;
-				segs.push_back({centre[i], centre[j]});
+				segs.push_back({centre[i], centre[j], centreZ[i], centreZ[j]});
 				++degree[i];
 				++degree[j];
 				minx = (std::min)(minx, (std::min)(centre[i].x, centre[j].x));
@@ -356,7 +386,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			if (l <= 1e-6f) continue;
 			dx /= l; dy /= l;
 			const P2 e{centre[i].x + dx * kEndExtensionWorld, centre[i].y + dy * kEndExtensionWorld};
-			segs.push_back({centre[i], e});
+			segs.push_back({centre[i], e, centreZ[i], centreZ[i]});
 			minx = (std::min)(minx, (std::min)(centre[i].x, e.x));
 			maxx = (std::max)(maxx, (std::max)(centre[i].x, e.x));
 			miny = (std::min)(miny, (std::min)(centre[i].y, e.y));
@@ -376,25 +406,31 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 		for (int c = c0; c <= c1; ++c) {
 			const float px = c * g.sx - g.ox;
 			float dmin2 = 1e30f;
-			for (const Seg& s : segs) {
+			size_t bestSeg = 0;
+			float bestT = 0.0f;
+			for (size_t si = 0; si < segs.size(); ++si) {
+				const Seg& s = segs[si];
 				const float dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
 				const float dd = dx * dx + dy * dy;
 				float t = dd > 1e-9f ? ((px - s.a.x) * dx + (py - s.a.y) * dy) / dd : 0.0f;
 				t = std::min(1.0f, std::max(0.0f, t));
 				const float ex = s.a.x + t * dx - px, ey = s.a.y + t * dy - py;
 				const float d2 = ex * ex + ey * ey;
-				if (d2 < dmin2) dmin2 = d2;
+				if (d2 < dmin2) { dmin2 = d2; bestSeg = si; bestT = t; }
 			}
 			if (dmin2 > kCarveOuterRadius * kCarveOuterRadius) continue;
 			const float d = std::sqrt(dmin2);
 			uint16_t& hv = g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)];
 			const float origZ = hv * g.sz / 255.0f;
-			if (origZ <= g.waterZ + 0.05f) continue;
-			float z = g.waterZ;
+			const Seg& bs = segs[bestSeg];
+			const float waterZ = bs.za + (bs.zb - bs.za) * bestT;
+			const float bedZ = waterZ - kCarveDepth;
+			if (origZ <= bedZ + 0.05f) continue;
+			float z = bedZ;
 			if (d > kCarveBedHalfWidth) {
 				float t = (d - kCarveBedHalfWidth) / (kCarveOuterRadius - kCarveBedHalfWidth);
 				t = std::min(1.0f, std::max(0.0f, t));
-				z = g.waterZ + (origZ - g.waterZ) * (t * t * (3.0f - 2.0f * t));
+				z = bedZ + (origZ - bedZ) * (t * t * (3.0f - 2.0f * t));
 			}
 			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);
 			const uint16_t nv = static_cast<uint16_t>(nh < 0 ? 0 : (nh > 65535 ? 65535 : nh));
