@@ -25,6 +25,10 @@
 namespace srvrender { namespace greatriver {
 
 struct P2 { float x = 0, y = 0; };
+struct RiverPath {
+	std::vector<P2> pts;
+	std::vector<float> scale;   // per-point width factor (1 = full Great River width)
+};
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
 static const float kRibbonWidth = 32.0f;
@@ -34,6 +38,9 @@ static const float kCarveOuterRadius = 28.0f;
 static const float kCarveDepth = 1.0f;
 static const float kRiverSurfaceDrop = 0.15f;
 static const float kEndExtensionWorld = 28.0f;
+// At an upstream connector to the original thin river the channel narrows
+// from the full Great River width to this fraction of it.
+static const float kUpstreamTipScale = 0.22f;
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
 {
@@ -48,11 +55,18 @@ inline uint32_t GreatRiverMaskHash(const SrvFeed::PlotRecord* recs, size_t n)
 	return h;
 }
 
-inline std::vector<P2> SampleSmooth(const std::vector<P2>& pts, int steps)
+inline RiverPath SampleSmooth(const std::vector<P2>& pts, const std::vector<float>& scales, int steps)
 {
-	if (pts.size() < 3) return pts;
-	std::vector<P2> out;
+	RiverPath out;
+	if (pts.size() < 2) return out;
+	if (pts.size() < 3) {
+		out.pts = pts;
+		out.scale = scales.size() == pts.size() ? scales : std::vector<float>(pts.size(), 1.0f);
+		return out;
+	}
 	const size_t n = pts.size();
+	const bool haveScale = scales.size() == n;
+	auto scaleAt = [&](size_t i) { return haveScale ? scales[i] : 1.0f; };
 	for (size_t i = 0; i + 1 < n; ++i) {
 		const P2& p0 = pts[i == 0 ? i : i - 1];
 		const P2& p1 = pts[i];
@@ -68,10 +82,13 @@ inline std::vector<P2> SampleSmooth(const std::vector<P2>& pts, int steps)
 			r.y = 0.5f * ((2.0f * p1.y) + (-p0.y + p2.y) * t +
 			              (2.0f * p0.y - 5.0f * p1.y + 4.0f * p2.y - p3.y) * t2 +
 			              (-p0.y + 3.0f * p1.y - 3.0f * p2.y + p3.y) * t3);
-			out.push_back(r);
+			out.pts.push_back(r);
+			const float ts = t * t * (3.0f - 2.0f * t);
+			out.scale.push_back(scaleAt(i) + (scaleAt(i + 1) - scaleAt(i)) * ts);
 		}
 	}
-	out.push_back(pts.back());
+	out.pts.push_back(pts.back());
+	out.scale.push_back(scaleAt(n - 1));
 	return out;
 }
 
@@ -98,23 +115,26 @@ inline float RiverSurfaceZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 	return (std::max)(z, g.waterZ) - kRiverSurfaceDrop;
 }
 
-inline void AppendRibbon(c5r::water::Mesh& m, const std::vector<P2>& path, float halfWidth,
+inline void AppendRibbon(c5r::water::Mesh& m, const RiverPath& rp, float halfWidth,
                          const std::vector<float>& zs)
 {
+	const std::vector<P2>& path = rp.pts;
 	if (path.size() < 2 || path.size() != zs.size()) return;
 	const uint32_t baseVertex = static_cast<uint32_t>(m.vb.size() / 32);
 	const size_t n = path.size();
 	for (size_t i = 0; i < n; ++i) {
 		const P2& p = path[i];
 		const float z = zs[i];
+		const float sc = i < rp.scale.size() ? rp.scale[i] : 1.0f;
+		const float hw = halfWidth * sc;
 		const P2& a = path[i == 0 ? i : i - 1];
 		const P2& b = path[i + 1 == n ? i : i + 1];
 		float tx = b.x - a.x, ty = b.y - a.y;
 		const float l = std::sqrt(tx * tx + ty * ty);
 		if (l > 1e-6f) { tx /= l; ty /= l; } else { tx = 1; ty = 0; }
 		const float nx = -ty, ny = tx;
-		const P2 left{p.x + nx * halfWidth, p.y + ny * halfWidth};
-		const P2 right{p.x - nx * halfWidth, p.y - ny * halfWidth};
+		const P2 left{p.x + nx * hw, p.y + ny * hw};
+		const P2 right{p.x - nx * hw, p.y - ny * hw};
 		for (int side = 0; side < 2; ++side) {
 			const P2& q = side == 0 ? left : right;
 			const float vtx[8] = {q.x, q.y, z, q.x / 64.0f, q.y / 64.0f,
@@ -138,7 +158,7 @@ inline void AppendRibbon(c5r::water::Mesh& m, const std::vector<P2>& path, float
 //  - a branch component becomes one straight two-point path per edge plus a leaf
 //    extension (the generator avoids branches for now, so this is a fallback).
 inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                       const c5r::heightfield::HeightGrid& g, std::vector<std::vector<P2>>& paths)
+                       const c5r::heightfield::HeightGrid& g, std::vector<RiverPath>& paths)
 {
 	paths.clear();
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty()) return;
@@ -193,7 +213,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	// thin river upstream. Pick the outward direction towards such a neighbour
 	// so the centre channel overlaps the continuation instead of ending in a
 	// flat cut along the last chain direction.
-	auto leafExtension = [&](size_t leaf, size_t prev) -> P2 {
+	auto leafExtension = [&](size_t leaf, size_t prev, bool& waterEnd) -> P2 {
 		const P2& a = centre[prev];
 		const P2& b = centre[leaf];
 		const float wrapW = c5r::arc::worldWidth(g);
@@ -265,6 +285,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				}
 			}
 		}
+		waterEnd = haveWater;
 		if (haveWater) {
 			const float len = bestWaterDist * 0.5f + 8.0f;
 			return {b.x + waterDir.x * len, b.y + waterDir.y * len};
@@ -303,7 +324,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				for (int d = 0; d < 6; ++d) {
 					const int32_t j = adj[i * 6 + d];
 					if (j < 0 || static_cast<size_t>(j) <= i) continue;
-					paths.push_back({centre[i], centre[static_cast<size_t>(j)]});
+					RiverPath pr;
+					pr.pts = {centre[i], centre[static_cast<size_t>(j)]};
+					pr.scale = {1.0f, 1.0f};
+					paths.push_back(std::move(pr));
 				}
 			}
 			for (const size_t i : comp) {
@@ -312,7 +336,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				for (int d = 0; d < 6; ++d)
 					if (adj[i * 6 + d] >= 0) { j = adj[i * 6 + d]; break; }
 				if (j < 0) continue;
-				paths.push_back({centre[i], leafExtension(i, static_cast<size_t>(j))});
+				bool waterEnd = false;
+				const P2 e = leafExtension(i, static_cast<size_t>(j), waterEnd);
+				RiverPath pr;
+				pr.pts = {centre[i], e};
+				pr.scale = {1.0f, waterEnd ? 1.0f : kUpstreamTipScale};
+				paths.push_back(std::move(pr));
 			}
 			continue;
 		}
@@ -320,11 +349,13 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		size_t cur = comp.front();
 		for (const size_t i : comp) if (degree[i] == 1) { cur = i; break; }
 		std::vector<P2> pts;
+		std::vector<float> pscale;
 		std::vector<size_t> order;
 		std::vector<uint8_t> used(n, 0);
 		size_t prev = static_cast<size_t>(-1);
 		for (size_t step = 0; step <= comp.size(); ++step) {
 			pts.push_back(centre[cur]);
+			pscale.push_back(1.0f);
 			order.push_back(cur);
 			used[cur] = 1;
 			size_t next = static_cast<size_t>(-1);
@@ -342,15 +373,20 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		if (order.size() >= 2) {
 			if (degree[order.front()] == 1) {
-				const P2 e = leafExtension(order.front(), order[1]);
+				bool waterEnd = false;
+				const P2 e = leafExtension(order.front(), order[1], waterEnd);
 				pts.insert(pts.begin(), e);
+				pscale.insert(pscale.begin(), waterEnd ? 1.0f : kUpstreamTipScale);
 			}
 			if (degree[order.back()] == 1) {
 				const size_t n1 = order.size();
-				pts.push_back(leafExtension(order.back(), order[n1 - 2]));
+				bool waterEnd = false;
+				const P2 e = leafExtension(order.back(), order[n1 - 2], waterEnd);
+				pts.push_back(e);
+				pscale.push_back(waterEnd ? 1.0f : kUpstreamTipScale);
 			}
 		}
-		if (pts.size() >= 2) paths.push_back(SampleSmooth(pts, 8));
+		if (pts.size() >= 2) paths.push_back(SampleSmooth(pts, pscale, 8));
 	}
 }
 
@@ -358,15 +394,15 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
                       const c5r::heightfield::HeightGrid& g, c5r::water::Mesh& out)
 {
 	out = c5r::water::Mesh();
-	std::vector<std::vector<P2>> paths;
+	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	bool any = false;
-	for (const std::vector<P2>& path : paths) {
-		if (path.size() < 2) continue;
+	for (const RiverPath& rp : paths) {
+		if (rp.pts.size() < 2) continue;
 		std::vector<float> zs;
-		zs.reserve(path.size());
-		for (const P2& p : path) zs.push_back(RiverSurfaceZ(g, p));
-		AppendRibbon(out, path, kRibbonHalfWidth, zs);
+		zs.reserve(rp.pts.size());
+		for (const P2& p : rp.pts) zs.push_back(RiverSurfaceZ(g, p));
+		AppendRibbon(out, rp, kRibbonHalfWidth, zs);
 		any = true;
 	}
 	if (any) {
@@ -390,18 +426,21 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
 	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
 		return false;
-	std::vector<std::vector<P2>> paths;
+	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return false;
 
-	struct Seg { P2 a, b; float za, zb; };
+	struct Seg { P2 a, b; float za, zb; float sa, sb; };
 	std::vector<Seg> segs;
 	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
-	for (const std::vector<P2>& path : paths) {
+	for (const RiverPath& rp : paths) {
+		const std::vector<P2>& path = rp.pts;
 		for (size_t i = 0; i + 1 < path.size(); ++i) {
 			const P2& a = path[i];
 			const P2& b = path[i + 1];
-			segs.push_back({a, b, RiverSurfaceZ(g, a), RiverSurfaceZ(g, b)});
+			const float sa = i < rp.scale.size() ? rp.scale[i] : 1.0f;
+			const float sb = i + 1 < rp.scale.size() ? rp.scale[i + 1] : 1.0f;
+			segs.push_back({a, b, RiverSurfaceZ(g, a), RiverSurfaceZ(g, b), sa, sb});
 			minx = (std::min)(minx, (std::min)(a.x, b.x));
 			maxx = (std::max)(maxx, (std::max)(a.x, b.x));
 			miny = (std::min)(miny, (std::min)(a.y, b.y));
@@ -439,18 +478,24 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			const float origZ = hv * g.sz / 255.0f;
 			const Seg& bs = segs[bestSeg];
 			const float waterZ = bs.za + (bs.zb - bs.za) * bestT;
-			const float bedZ = waterZ - kCarveDepth;
+			const float ts = bestT * bestT * (3.0f - 2.0f * bestT);
+			const float sc = std::max(0.05f, bs.sa + (bs.sb - bs.sa) * ts);
+			const float bedHalf = kCarveBedHalfWidth * sc;
+			const float ribbonHalf = kRibbonHalfWidth * sc;
+			const float outer = kCarveOuterRadius * sc;
+			const float depth = kCarveDepth * (0.4f + 0.6f * sc);
+			const float bedZ = waterZ - depth;
 			if (origZ <= bedZ + 0.05f) continue;
 			float z;
-			if (d <= kCarveBedHalfWidth) {
+			if (d <= bedHalf) {
 				z = bedZ;
-			} else if (d <= kRibbonHalfWidth) {
-				float t = (d - kCarveBedHalfWidth) / (kRibbonHalfWidth - kCarveBedHalfWidth);
+			} else if (d <= ribbonHalf) {
+				float t = (d - bedHalf) / (ribbonHalf - bedHalf);
 				t = std::min(1.0f, std::max(0.0f, t));
 				const float sm = t * t * (3.0f - 2.0f * t);
 				z = bedZ + (waterZ - bedZ) * sm;
 			} else {
-				float t = (d - kRibbonHalfWidth) / (kCarveOuterRadius - kRibbonHalfWidth);
+				float t = (d - ribbonHalf) / (outer - ribbonHalf);
 				t = std::min(1.0f, std::max(0.0f, t));
 				z = waterZ + (origZ - waterZ) * (t * t * (3.0f - 2.0f * t));
 			}

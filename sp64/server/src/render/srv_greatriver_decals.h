@@ -43,7 +43,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	out.textures.push_back("riverbank_d.dds");
 	out.textures.push_back("riverbank_h.dds");
 	out.textures.push_back("blank_texture.dds");
-	std::vector<std::vector<P2>> paths;
+	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return;
 
@@ -51,7 +51,8 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 		return {(p.x + g.ox) / g.sx, (p.y + g.oy) / g.sy};
 	};
 
-	for (const std::vector<P2>& path : paths) {
+	for (const RiverPath& rp : paths) {
+		const std::vector<P2>& path = rp.pts;
 		if (path.size() < 2) continue;
 		const size_t np = path.size();
 		std::vector<float> cum(np, 0.0f);
@@ -68,10 +69,11 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				const float l = std::sqrt(tx * tx + ty * ty);
 				if (l > 1e-6f) { tx /= l; ty /= l; } else { tx = 1; ty = 0; }
 				const P2 nrm{-ty * side, tx * side};
-				inner[i] = toSample({path[i].x + nrm.x * kRibbonHalfWidth,
-				                     path[i].y + nrm.y * kRibbonHalfWidth});
-				outer[i] = toSample({path[i].x + nrm.x * kCarveOuterRadius,
-				                     path[i].y + nrm.y * kCarveOuterRadius});
+				const float sc = i < rp.scale.size() ? rp.scale[i] : 1.0f;
+				const float innerR = kRibbonHalfWidth * sc;
+				const float outerR = kCarveOuterRadius * sc;
+				inner[i] = toSample({path[i].x + nrm.x * innerR, path[i].y + nrm.y * innerR});
+				outer[i] = toSample({path[i].x + nrm.x * outerR, path[i].y + nrm.y * outerR});
 			}
 			std::vector<BankRawVertex> raw;
 			raw.reserve((np - 1) * 6);
