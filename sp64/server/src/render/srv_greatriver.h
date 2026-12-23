@@ -196,38 +196,81 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	auto leafExtension = [&](size_t leaf, size_t prev) -> P2 {
 		const P2& a = centre[prev];
 		const P2& b = centre[leaf];
-		float ox = b.x - a.x, oy = b.y - a.y;
+		const float wrapW = c5r::arc::worldWidth(g);
+		auto wrapDelta = [&](float dx) {
+			if (g.wrapX && wrapW > 0.0f) {
+				if (dx > wrapW * 0.5f) dx -= wrapW;
+				else if (dx < -wrapW * 0.5f) dx += wrapW;
+			}
+			return dx;
+		};
+		float ox = wrapDelta(b.x - a.x), oy = b.y - a.y;
 		const float ol = std::sqrt(ox * ox + oy * oy);
 		if (ol > 1e-6f) { ox /= ol; oy /= ol; } else { ox = 1.0f; oy = 0.0f; }
-		bool haveWater = false, haveRiver = false;
-		float bestWaterDot = -2.0f, bestRiverDot = -2.0f;
+		bool haveWater = false, haveRiver = false, haveRiverEdge = false;
+		float bestWaterDot = -2.0f, bestRiverDot = -2.0f, bestRiverEdgeDot = -2.0f;
 		float bestWaterDist = 0.0f, bestRiverDist = 0.0f;
 		P2 waterDir{ox, oy}, riverDir{ox, oy};
+		P2 riverEdgeEnd{b.x, b.y};
 		for (int d = 0; d < 6; ++d) {
 			size_t j;
 			if (!plotNeighbour(leaf, d, j) || great[j]) continue;
 			const P2& c = centre[j];
-			float dx = c.x - b.x, dy = c.y - b.y;
+			float dx = wrapDelta(c.x - b.x), dy = c.y - b.y;
 			const float l = std::sqrt(dx * dx + dy * dy);
 			if (l <= 1e-6f) continue;
-			dx /= l; dy /= l;
-			const float dot = dx * ox + dy * oy;
+			const float dot = (dx * ox + dy * oy) / l;
+			const float ux = dx / l, uy = dy / l;
 			const SrvFeed::PlotRecord& r = recs[j];
 			if (r.plotType == 3) {
 				if (!haveWater || dot > bestWaterDot) {
 					haveWater = true; bestWaterDot = dot; bestWaterDist = l;
-					waterDir = {dx, dy};
+					waterDir = {ux, uy};
 				}
-			} else if ((r.flags & 1) != 0) {
+			} else {
+				if ((r.flags & 1) != 0) {
 				if (!haveRiver || dot > bestRiverDot) {
 					haveRiver = true; bestRiverDot = dot; bestRiverDist = l;
-					riverDir = {dx, dy};
+					riverDir = {ux, uy};
+				}
+				}
+				// A neighbour can carry the continuing thin river on one of its
+				// edges. Aim at that edge's midpoint (midpoint of the two plot
+				// centres) rather than the neighbour's centre: the thin river
+				// itself runs along the edge, not through the plot centre.
+				if ((r.known & SrvFeed::kPlotKnownRiverEdges) != 0) {
+					for (int e = 0; e < 6; ++e) {
+						size_t k;
+						if (!plotNeighbour(j, e, k)) continue;
+						const SrvFeed::PlotRecord& rk = recs[k];
+						bool edgeRiver = false;
+						if (e == 0) edgeRiver = (r.riverEdges & 1) != 0;        // east edge
+						else if (e == 1) edgeRiver = (r.riverEdges & 2) != 0;   // south-east edge
+						else if (e == 2) edgeRiver = (r.riverEdges & 4) != 0;   // south-west edge
+						else if (e == 3) edgeRiver = (rk.known & SrvFeed::kPlotKnownRiverEdges) && (rk.riverEdges & 1) != 0;
+						else if (e == 4) edgeRiver = (rk.known & SrvFeed::kPlotKnownRiverEdges) && (rk.riverEdges & 2) != 0;
+						else edgeRiver = (rk.known & SrvFeed::kPlotKnownRiverEdges) && (rk.riverEdges & 4) != 0;
+						if (!edgeRiver) continue;
+						float ex = wrapDelta(c.x - b.x), ey = c.y - b.y;
+						float kx = wrapDelta(centre[k].x - c.x), ky = centre[k].y - c.y;
+						const float mx = ex + kx * 0.5f, my = ey + ky * 0.5f;
+						const float ml = std::sqrt(mx * mx + my * my);
+						if (ml <= 1e-6f) continue;
+						const float mdot = (mx * ox + my * oy) / ml;
+						if (!haveRiverEdge || mdot > bestRiverEdgeDot) {
+							haveRiverEdge = true; bestRiverEdgeDot = mdot;
+							riverEdgeEnd = {b.x + mx, b.y + my};
+						}
+					}
 				}
 			}
 		}
 		if (haveWater) {
 			const float len = bestWaterDist * 0.5f + 8.0f;
 			return {b.x + waterDir.x * len, b.y + waterDir.y * len};
+		}
+		if (haveRiverEdge) {
+			return riverEdgeEnd;
 		}
 		if (haveRiver) {
 			const float len = bestRiverDist * 0.65f;
