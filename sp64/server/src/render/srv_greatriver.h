@@ -104,6 +104,38 @@ inline RiverPath SampleSmooth(const std::vector<P2>& pts, const std::vector<floa
 	return out;
 }
 
+// Corner cutting (Chaikin) on the control polyline produces the broader,
+// natural meanders a wide river needs instead of the tight tile-centre turns.
+// Endpoints stay fixed so mouth/continuation connections are preserved.
+inline void Chaikin(const std::vector<P2>& pts, const std::vector<float>& scales, int iterations,
+                    std::vector<P2>& outPts, std::vector<float>& outScales)
+{
+	outPts = pts;
+	outScales = scales.size() == pts.size() ? scales : std::vector<float>(pts.size(), 1.0f);
+	for (int it = 0; it < iterations && outPts.size() >= 2; ++it) {
+		std::vector<P2> np;
+		std::vector<float> ns;
+		const size_t n = outPts.size();
+		np.reserve(n * 2);
+		ns.reserve(n * 2);
+		np.push_back(outPts.front());
+		ns.push_back(outScales.front());
+		for (size_t i = 0; i + 1 < n; ++i) {
+			const P2& a = outPts[i];
+			const P2& b = outPts[i + 1];
+			const float sa = outScales[i], sb = outScales[i + 1];
+			np.push_back({a.x * 0.75f + b.x * 0.25f, a.y * 0.75f + b.y * 0.25f});
+			ns.push_back(sa + (sb - sa) * 0.25f);
+			np.push_back({a.x * 0.25f + b.x * 0.75f, a.y * 0.25f + b.y * 0.75f});
+			ns.push_back(sa + (sb - sa) * 0.75f);
+		}
+		np.push_back(outPts.back());
+		ns.push_back(outScales.back());
+		outPts = std::move(np);
+		outScales = std::move(ns);
+	}
+}
+
 inline float RiverTerrainZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 {
 	const int c = static_cast<int>(std::lround((p.x + g.ox) / g.sx));
@@ -500,7 +532,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			}
 		}
 		if (pts.size() >= 2) {
-			RiverPath mainPath = SampleSmooth(pts, pscale, 8);
+			std::vector<P2> smoothPts;
+			std::vector<float> smoothScales;
+			Chaikin(pts, pscale, 2, smoothPts, smoothScales);
+			RiverPath mainPath = SampleSmooth(smoothPts, smoothScales, 3);
 			addTributaryConnectors(mainPath, paths);
 			paths.push_back(std::move(mainPath));
 		}
