@@ -3599,6 +3599,8 @@ int CvPlot::MovementCostNoZOC(const CvUnit* pUnit, const CvPlot* pFromPlot, int 
 //	--------------------------------------------------------------------------------
 bool CvPlot::IsAllowsWalkWater() const
 {
+	if(isCity() && isBigRiver())
+		return true;
 	ImprovementTypes eImprovement = getImprovementType();
 	if (eImprovement != NO_IMPROVEMENT)
 	{
@@ -3607,6 +3609,30 @@ bool CvPlot::IsAllowsWalkWater() const
 			return pkEntry->IsAllowsWalkWater();
 	}
 	return false;
+}
+//	--------------------------------------------------------------------------------
+bool CvPlot::isBigRiver() const
+{
+	FeatureTypes eFeature = getFeatureType();
+	if(eFeature == NO_FEATURE)
+		return false;
+	return GC.getFeatureInfo(eFeature)->IsBigRiver();
+}
+//	--------------------------------------------------------------------------------
+bool CvPlot::hasGreatRiverFerry() const
+{
+	ImprovementTypes eImprovement = getImprovementType();
+	if(eImprovement == NO_IMPROVEMENT)
+		return false;
+	return GC.getImprovementInfo(eImprovement)->IsGreatRiverFerry();
+}
+//	--------------------------------------------------------------------------------
+bool CvPlot::hasGreatRiverBridge() const
+{
+	ImprovementTypes eImprovement = getImprovementType();
+	if(eImprovement == NO_IMPROVEMENT)
+		return false;
+	return GC.getImprovementInfo(eImprovement)->IsGreatRiverBridge();
 }
 //	--------------------------------------------------------------------------------
 int CvPlot::getExtraMovePathCost() const

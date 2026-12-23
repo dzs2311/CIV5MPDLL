@@ -155,6 +155,8 @@ public:
 	bool IsNoTwoAdjacent() const;
 	bool IsAdjacentLuxury() const;
 	bool IsAllowsWalkWater() const;
+	bool IsGreatRiverFerry() const;
+	bool IsGreatRiverBridge() const;
 	bool IsCreatedByGreatPerson() const;
 	bool IsSpecificCivRequired() const;
 
@@ -383,6 +385,8 @@ protected:
 	bool m_bNoTwoAdjacent;
     bool m_bAdjacentLuxury;
 	bool m_bAllowsWalkWater;
+	bool m_bGreatRiverFerry;
+	bool m_bGreatRiverBridge;
 	bool m_bCreatedByGreatPerson;
 	bool m_bSpecificCivRequired;
 

@@ -505,6 +505,9 @@ public:
 	}
 
 	bool IsAllowsWalkWater() const;
+	bool isBigRiver() const;
+	bool hasGreatRiverFerry() const;
+	bool hasGreatRiverBridge() const;
 
 	bool isRoughGround() const
 	{

@@ -113,3 +113,11 @@ alter table Traits add LocalHappinessCapModifier integer default 0;
 alter table Buildings add ReligiousUnrestModifier integer default 0;
 alter table Buildings add ClassDivideUnrestModifier integer default 0;
 alter table Buildings add EthnicConflictUnrestModifier integer default 0;
+
+-- Great River support: a feature that marks a water plot as a broad river running
+-- through the tile (centre river, land banks, city founding allowed, city acts as bridge).
+alter table Features add IsBigRiver boolean default 0;
+-- River crossing improvements on a Great River: ferry stops further movement, bridge
+-- behaves as a road / railroad (tech dependent) for movement.
+alter table Improvements add GreatRiverFerry boolean default 0;
+alter table Improvements add GreatRiverBridge boolean default 0;

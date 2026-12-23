@@ -1618,6 +1618,7 @@ public:
 	bool isRequiresFlatlands() const;
 	bool isRequiresRiver() const;
 	bool isAddsFreshWater() const;
+	bool IsBigRiver() const;
 	bool isImpassable() const;
 	bool isNoCity() const;
 	bool isNoImprovement() const;
@@ -1690,6 +1691,7 @@ protected:
 	bool m_bRequiresFlatlands;
 	bool m_bRequiresRiver;
 	bool m_bAddsFreshWater;
+	bool m_bBigRiver;
 	bool m_bImpassable;
 	bool m_bNoCity;
 	bool m_bNoImprovement;

@@ -5154,6 +5154,7 @@ CvFeatureInfo::CvFeatureInfo() :
 	m_bRequiresFlatlands(false),
 	m_bRequiresRiver(false),
 	m_bAddsFreshWater(false),
+	m_bBigRiver(false),
 	m_bImpassable(false),
 	m_bNoCity(false),
 	m_bNoImprovement(false),
@@ -5312,6 +5313,11 @@ bool CvFeatureInfo::isRequiresRiver() const
 bool CvFeatureInfo::isAddsFreshWater() const
 {
 	return m_bAddsFreshWater;
+}
+//	--------------------------------------------------------------------------------
+bool CvFeatureInfo::IsBigRiver() const
+{
+	return m_bBigRiver;
 }
 //------------------------------------------------------------------------------
 bool CvFeatureInfo::isImpassable() const
@@ -5516,6 +5522,7 @@ bool CvFeatureInfo::CacheResults(Database::Results& kResults, CvDatabaseUtility&
 	m_bRequiresFlatlands = kResults.GetBool("RequiresFlatlands");
 	m_bRequiresRiver = kResults.GetBool("RequiresRiver");
 	m_bAddsFreshWater = kResults.GetBool("AddsFreshWater");
+	m_bBigRiver = kResults.GetBool("IsBigRiver");
 	m_bImpassable = kResults.GetBool("Impassable");
 	m_bNoCity = kResults.GetBool("NoCity");
 	m_bNoImprovement = kResults.GetBool("NoImprovement");

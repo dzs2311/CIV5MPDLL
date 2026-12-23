@@ -84,21 +84,37 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 
 	iRegularCost = std::min(iRegularCost, (iBaseMoves * iMoveDenominator + pUnit->GetExtraMoveTimesXX()));
 
-	if(pFromPlot->isValidRoute(pUnit) && pToPlot->isValidRoute(pUnit) && ((kUnitTeam.isBridgeBuilding() || !(pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot))))))
+	RouteTypes eFromRoute = pFromPlot->getRouteType();
+	RouteTypes eToRoute = pToPlot->getRouteType();
+	bool bFromRoute = pFromPlot->isValidRoute(pUnit);
+	bool bToRoute = pToPlot->isValidRoute(pUnit);
+	const bool bHasRail = kUnitTeam.GetTeamTechs()->HasTech((TechTypes)GC.getInfoTypeForString("TECH_RAILROAD"));
+	const RouteTypes eBridgeRoute = bHasRail ? ROUTE_RAILROAD : ROUTE_ROAD;
+	if(pFromPlot->hasGreatRiverBridge() || (pFromPlot->isCity() && pFromPlot->isBigRiver()))
 	{
-		CvRouteInfo* pFromRouteInfo = GC.getRouteInfo(pFromPlot->getRouteType());
+		eFromRoute = eBridgeRoute;
+		bFromRoute = true;
+	}
+	if(pToPlot->hasGreatRiverBridge() || (pToPlot->isCity() && pToPlot->isBigRiver()))
+	{
+		eToRoute = eBridgeRoute;
+		bToRoute = true;
+	}
+	if(bFromRoute && bToRoute && ((kUnitTeam.isBridgeBuilding() || !(pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot))))))
+	{
+		CvRouteInfo* pFromRouteInfo = GC.getRouteInfo(eFromRoute);
 		CvAssert(pFromRouteInfo != NULL);
 
 		int iFromMovementCost = (pFromRouteInfo != NULL)? pFromRouteInfo->getMovementCost() : 0;
 		int iFromFlatMovementCost = (pFromRouteInfo != NULL)? pFromRouteInfo->getFlatMovementCost() : 0;
 
-		CvRouteInfo* pRouteInfo = GC.getRouteInfo(pToPlot->getRouteType());
+		CvRouteInfo* pRouteInfo = GC.getRouteInfo(eToRoute);
 		CvAssert(pRouteInfo != NULL);
 
 		int iMovementCost = (pRouteInfo != NULL)? pRouteInfo->getMovementCost() : 0;
 		int iFlatMovementCost = (pRouteInfo != NULL)? pRouteInfo->getFlatMovementCost() : 0;
-		iFromMovementCost += kUnitTeam.getRouteChange(pFromPlot->getRouteType()) + pUnit->getRouteMovementChanges(pFromPlot->getRouteType());
-		iMovementCost += kUnitTeam.getRouteChange(pToPlot->getRouteType()) + pUnit->getRouteMovementChanges(pToPlot->getRouteType());
+		iFromMovementCost += kUnitTeam.getRouteChange(eFromRoute) + pUnit->getRouteMovementChanges(eFromRoute);
+		iMovementCost += kUnitTeam.getRouteChange(eToRoute) + pUnit->getRouteMovementChanges(eToRoute);
 		iRouteCost = std::max(iFromMovementCost,iMovementCost);
 		iRouteFlatCost = std::max(iFromFlatMovementCost * iBaseMoves, iFlatMovementCost * iBaseMoves);
 	}
@@ -223,6 +239,12 @@ bool CvUnitMovement::ConsumesAllMoves(const CvUnit* pUnit, const CvPlot* pFromPl
 
 	if (!pUnit->isEmbarked() && (pToPlot->IsAllowsWalkWater() || pFromPlot->IsAllowsWalkWater()))
 	{
+		// Great River ferry: a land unit crosses without embarking but spends all its movement.
+		if(pUnit->getDomainType() == DOMAIN_LAND &&
+		   (pToPlot->hasGreatRiverFerry() || pFromPlot->hasGreatRiverFerry()))
+		{
+			return true;
+		}
 		return false;
 	}
 

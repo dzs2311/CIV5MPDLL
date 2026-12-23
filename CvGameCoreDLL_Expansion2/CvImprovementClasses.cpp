@@ -170,6 +170,8 @@ CvImprovementEntry::CvImprovementEntry(void):
 	m_bNoTwoAdjacent(false),
 	m_bAdjacentLuxury(false),
 	m_bAllowsWalkWater(false),
+	m_bGreatRiverFerry(false),
+	m_bGreatRiverBridge(false),
 	m_bCreatedByGreatPerson(false),
 	m_bSpecificCivRequired(false),
 	m_eImprovementUsageType(IMPROVEMENTUSAGE_BASIC),
@@ -458,6 +460,8 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 	m_bNoTwoAdjacent = kResults.GetBool("NoTwoAdjacent");
 	m_bAdjacentLuxury = kResults.GetBool("AdjacentLuxury");
 	m_bAllowsWalkWater = kResults.GetBool("AllowsWalkWater");
+	m_bGreatRiverFerry = kResults.GetBool("GreatRiverFerry");
+	m_bGreatRiverBridge = kResults.GetBool("GreatRiverBridge");
 	m_bCreatedByGreatPerson = kResults.GetBool("CreatedByGreatPerson");
 	m_bSpecificCivRequired = kResults.GetBool("SpecificCivRequired");
 	m_iResourceExtractionMod = kResults.GetInt("ResourceExtractionMod");
@@ -1556,6 +1560,16 @@ bool CvImprovementEntry::IsAdjacentLuxury() const
 bool CvImprovementEntry::IsAllowsWalkWater() const
 {
 	return m_bAllowsWalkWater;
+}
+//	--------------------------------------------------------------------------------
+bool CvImprovementEntry::IsGreatRiverFerry() const
+{
+	return m_bGreatRiverFerry;
+}
+//	--------------------------------------------------------------------------------
+bool CvImprovementEntry::IsGreatRiverBridge() const
+{
+	return m_bGreatRiverBridge;
 }
 
 /// Does this improvement need to be built inside or adjacent to a civ's borders?

@@ -584,7 +584,7 @@ void CvCity::init(int iID, PlayerTypes eOwner, int iX, int iY, bool bBumpUnits, 
 #endif
 
 	//SCRIPT call ' bool citiesDestroyFeatures(iX, iY);'
-	if(pPlot->getFeatureType() != NO_FEATURE)
+	if(pPlot->getFeatureType() != NO_FEATURE && !GC.getFeatureInfo(pPlot->getFeatureType())->IsBigRiver())
 	{
 #if defined(MOD_GLOBAL_CITY_FOREST_BONUS)
 		// Only for major civs building on a forest
