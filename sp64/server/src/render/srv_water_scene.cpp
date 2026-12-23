@@ -497,6 +497,18 @@ void WaterScene::useImage()
 			const float one = 1.0f;
 			for(int k = 0; k < 4; ++k)
 				memcpy(m.ownConstants.data() + 4 * (5 * k), &one, 4);
+			if(m.stride == 32 && m.vb.size() >= 32)
+			{   // temporary diagnostic: how does the stock river mesh map UV0/UV1 across its banks?
+				const size_t nv = m.vb.size() / 32;
+				const float* f = reinterpret_cast<const float*>(m.vb.data());
+				const size_t show = (std::min)(nv, static_cast<size_t>(12));
+				for(size_t k = 0; k < show; ++k)
+				{
+					const float* v = f + k * 8;
+					RNote("water scene: stock river v%zu pos %.2f %.2f %.2f uv0 %.4f %.4f uv1 %.4f %.4f col %.3f",
+					      k, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+				}
+			}
 		}
 		if(bad)
 		{

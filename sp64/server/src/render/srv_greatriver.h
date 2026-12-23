@@ -35,15 +35,17 @@ static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
 static const float kRibbonWidth = 16.0f;
 static const float kRibbonHalfWidth = 8.0f;
 static const float kCarveBedHalfWidth = 5.5f;
-static const float kCarveOuterRadius = 16.0f;
-static const float kCarveDepth = 0.55f;
-static const float kRiverSurfaceDrop = 0.10f;
+static const float kCarveOuterRadius = 14.0f;
+static const float kCarveDepth = 0.40f;
+static const float kRiverSurfaceDrop = 0.06f;
 static const float kEndExtensionWorld = 28.0f;
 // At an upstream connector to the original thin river the channel narrows
 // from the full Great River width to this fraction of it.
 static const float kUpstreamTipScale = 0.30f;
 // At the sea/lake mouth the water widens slightly (an estuary flare).
 static const float kMouthFlareScale = 1.15f;
+static const float kUpstreamPrevScale = 0.78f;
+static const float kUpstreamLeafScale = 0.50f;
 // A tributary connector branches off the main river edge and stays narrow.
 static const float kConnectorStartScale = 0.34f;
 static const float kConnectorEndScale = 0.28f;
@@ -296,7 +298,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		waterEnd = haveWater;
 		if (haveWater) {
-			const float len = bestWaterDist * 0.5f + 8.0f;
+			// Stop at the land/water hex edge: extending into the water left a
+			// visible river-coloured plate over the sea/lake surface.
+			const float len = bestWaterDist * 0.5f;
 			return {b.x + waterDir.x * len, b.y + waterDir.y * len};
 		}
 		if (haveRiverEdge) {
@@ -452,6 +456,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				const P2& leaf = centre[order.front()];
 				const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 				const float l = std::sqrt(dx * dx + dy * dy);
+				if (!waterEnd) {
+					pscale[0] = kUpstreamLeafScale;
+					if (pscale.size() >= 2) pscale[1] = kUpstreamPrevScale;
+				}
 				if (!waterEnd && l > kUpstreamTaperStop + 4.0f) {
 					// Taper within the Great River tile, then continue narrow to
 					// the thin river instead of cutting a wide wedge into the
@@ -473,6 +481,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				const P2& leaf = centre[order.back()];
 				const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 				const float l = std::sqrt(dx * dx + dy * dy);
+				if (!waterEnd) {
+					const size_t base = pscale.size() >= order.size() ? pscale.size() - order.size() : 0;
+					if (order.size() >= 1) pscale[base + order.size() - 1] = kUpstreamLeafScale;
+					if (order.size() >= 2) pscale[base + order.size() - 2] = kUpstreamPrevScale;
+				}
 				if (!waterEnd && l > kUpstreamTaperStop + 4.0f) {
 					const P2 mid{leaf.x + dx / l * kUpstreamTaperStop, leaf.y + dy / l * kUpstreamTaperStop};
 					pts.push_back(mid);
