@@ -31,6 +31,7 @@ static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
 static const float kRibbonWidth = 16.0f;
 static const float kCarveBedHalfWidth = 7.0f;
 static const float kCarveOuterRadius = 16.0f;
+static const float kEndExtensionWorld = 28.0f;
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
 {
@@ -188,16 +189,36 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 					anyDraw = true;
 				}
 			}
+			// Extend the leaf ends towards the tile edge instead of stopping in the
+			// middle of a tile with a flat cap.
+			for (const size_t i : comp) {
+				if (degree[i] != 1) continue;
+				int32_t j = -1;
+				for (int d = 0; d < 6; ++d)
+					if (adj[i * 6 + d] >= 0) { j = adj[i * 6 + d]; break; }
+				if (j < 0) continue;
+				float dx = centre[i].x - centre[static_cast<size_t>(j)].x;
+				float dy = centre[i].y - centre[static_cast<size_t>(j)].y;
+				const float l = std::sqrt(dx * dx + dy * dy);
+				if (l <= 1e-6f) continue;
+				dx /= l; dy /= l;
+				const std::vector<P2> ext = {centre[i],
+					{centre[i].x + dx * kEndExtensionWorld, centre[i].y + dy * kEndExtensionWorld}};
+				AppendRibbon(out, ext, half, z);
+				anyDraw = true;
+			}
 			continue;
 		}
 		// unbranched: order the chain; a loop starts anywhere, otherwise at a degree-1 end.
 		size_t cur = comp.front();
 		for (const size_t i : comp) if (degree[i] == 1) { cur = i; break; }
 		std::vector<P2> pts;
+		std::vector<size_t> order;
 		std::vector<uint8_t> used(n, 0);
 		size_t prev = static_cast<size_t>(-1);
 		for (size_t step = 0; step <= comp.size(); ++step) {
 			pts.push_back(centre[cur]);
+			order.push_back(cur);
 			used[cur] = 1;
 			size_t next = static_cast<size_t>(-1);
 			for (int d = 0; d < 6; ++d) {
@@ -211,6 +232,30 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 			if (next == static_cast<size_t>(-1)) break;
 			prev = cur;
 			cur = next;
+		}
+		if (order.size() >= 2) {
+			if (degree[order.front()] == 1) {
+				float dx = centre[order.front()].x - centre[order[1]].x;
+				float dy = centre[order.front()].y - centre[order[1]].y;
+				const float l = std::sqrt(dx * dx + dy * dy);
+				if (l > 1e-6f) {
+					dx /= l; dy /= l;
+					const P2 end{centre[order.front()].x + dx * kEndExtensionWorld,
+					             centre[order.front()].y + dy * kEndExtensionWorld};
+					pts.insert(pts.begin(), end);
+				}
+			}
+			if (degree[order.back()] == 1) {
+				const size_t n1 = order.size();
+				float dx = centre[order.back()].x - centre[order[n1 - 2]].x;
+				float dy = centre[order.back()].y - centre[order[n1 - 2]].y;
+				const float l = std::sqrt(dx * dx + dy * dy);
+				if (l > 1e-6f) {
+					dx /= l; dy /= l;
+					pts.push_back({centre[order.back()].x + dx * kEndExtensionWorld,
+					               centre[order.back()].y + dy * kEndExtensionWorld});
+				}
+			}
 		}
 		if (pts.size() >= 2) {
 			AppendRibbon(out, SampleSmooth(pts, 8), half, z);
@@ -264,6 +309,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 
 	struct Seg { P2 a, b; };
 	std::vector<Seg> segs;
+	std::vector<uint8_t> degree(n, 0);
 	static const int dq[6] = {1, 1, 0, -1, -1, 0};
 	static const int dr[6] = {0, -1, -1, 0, 1, 1};
 	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
@@ -280,11 +326,41 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 				const size_t j = static_cast<size_t>(ny) * w + static_cast<size_t>(nx);
 				if (!great[j] || j <= i) continue;
 				segs.push_back({centre[i], centre[j]});
+				++degree[i];
+				++degree[j];
 				minx = (std::min)(minx, (std::min)(centre[i].x, centre[j].x));
 				maxx = (std::max)(maxx, (std::max)(centre[i].x, centre[j].x));
 				miny = (std::min)(miny, (std::min)(centre[i].y, centre[j].y));
 				maxy = (std::max)(maxy, (std::max)(centre[i].y, centre[j].y));
 			}
+		}
+	}
+	// Extend leaf ends towards the hex edge, matching BuildMesh.
+	for (uint32_t y = 0; y < h; ++y) {
+		for (uint32_t x = 0; x < w; ++x) {
+			const size_t i = static_cast<size_t>(y) * w + x;
+			if (!great[i] || degree[i] != 1) continue;
+			int32_t q, r, j = -1;
+			axialOf(static_cast<int32_t>(x), static_cast<int32_t>(y), q, r);
+			for (int d = 0; d < 6; ++d) {
+				int32_t nx, ny;
+				plotOfAxial(q + dq[d], r + dr[d], nx, ny);
+				if (nx < 0 || ny < 0 || nx >= static_cast<int32_t>(w) || ny >= static_cast<int32_t>(h)) continue;
+				const size_t k = static_cast<size_t>(ny) * w + static_cast<size_t>(nx);
+				if (great[k]) { j = static_cast<int32_t>(k); break; }
+			}
+			if (j < 0) continue;
+			float dx = centre[i].x - centre[static_cast<size_t>(j)].x;
+			float dy = centre[i].y - centre[static_cast<size_t>(j)].y;
+			const float l = std::sqrt(dx * dx + dy * dy);
+			if (l <= 1e-6f) continue;
+			dx /= l; dy /= l;
+			const P2 e{centre[i].x + dx * kEndExtensionWorld, centre[i].y + dy * kEndExtensionWorld};
+			segs.push_back({centre[i], e});
+			minx = (std::min)(minx, (std::min)(centre[i].x, e.x));
+			maxx = (std::max)(maxx, (std::max)(centre[i].x, e.x));
+			miny = (std::min)(miny, (std::min)(centre[i].y, e.y));
+			maxy = (std::max)(maxy, (std::max)(centre[i].y, e.y));
 		}
 	}
 	if (segs.empty()) return false;
