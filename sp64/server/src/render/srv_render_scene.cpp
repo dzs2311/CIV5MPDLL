@@ -1093,10 +1093,14 @@ void Scene::updateGreatRiver()
 	size_t n = 0;
 	uint32_t key = 0;
 	const SrvFeed::PlotRecord* p = m_fow.plotTable(n, key);
-	if (!p || n == 0) return;
-	if (key == m_greatRiverKey && m_fieldLoadSeq == m_greatRiverFieldSeq) return;
+	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX) return;
+	const uint32_t mask = greatriver::GreatRiverMaskHash(p, n);
+	if (mask == m_greatRiverMask && m_fieldLoadSeq == m_greatRiverFieldSeq) return;
+	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
+	const bool maskChanged = mask != m_greatRiverMask;
 	m_greatRiverKey = key;
 	m_greatRiverFieldSeq = m_fieldLoadSeq;
+	m_greatRiverMask = mask;
 	c5r::water::Mesh mesh;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
@@ -1104,8 +1108,11 @@ void Scene::updateGreatRiver()
 		// water follows the land level, then lower the channel under it.
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh);
 		// Visual only: lower a narrow channel through the Great River tiles and
-		// re-apply the field so the terrain mesh gives the river real banks.
-		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid) && m_fieldTilePlots)
+		// re-apply the field so the terrain mesh gives the river real banks. Only
+		// do this when the load or the Great River mask changes; a general plot
+		// table update must not rebuild the whole terrain field every time.
+		if ((newLoad || maskChanged) &&
+		    greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid) && m_fieldTilePlots)
 			applyField(m_fieldTilePlots);
 	}
 	m_water.setGreatRiverMesh(mesh);

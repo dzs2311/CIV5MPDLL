@@ -952,6 +952,7 @@ private:
 	WaterScene m_water;   // issue 3607: the tap reader and the water module
 	void updateGreatRiver();   // procedural Great River ribbon from the plot table
 	uint32_t m_greatRiverKey = 0xFFFFFFFFu, m_greatRiverFieldSeq = 0xFFFFFFFFu;
+	uint32_t m_greatRiverMask = 0xFFFFFFFFu;
 	void (*m_fieldSink)(void*, uint32_t, const uint8_t*, size_t) = nullptr;   // epic 0301, issue 3904
 	void* m_fieldSinkCtx = nullptr;
 	std::string m_lastDrawError;

@@ -28,16 +28,24 @@ namespace srvrender { namespace greatriver {
 struct P2 { float x = 0, y = 0; };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
-static const float kRibbonWidth = 16.0f;
-static const float kCarveBedHalfWidth = 6.5f;
-static const float kCarveOuterRadius = 9.0f;
-static const float kCarveDepth = 1.0f;
-static const float kRiverSurfaceDrop = 0.25f;
+static const float kRibbonWidth = 10.0f;
+static const float kCarveBedHalfWidth = 4.0f;
+static const float kCarveOuterRadius = 6.0f;
+static const float kCarveDepth = 0.8f;
+static const float kRiverSurfaceDrop = 0.15f;
 static const float kEndExtensionWorld = 28.0f;
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
 {
 	return r.feature >= 0 && LiveTerrainFeatureType(r.feature) == kFeatureType;
+}
+
+inline uint32_t GreatRiverMaskHash(const SrvFeed::PlotRecord* recs, size_t n)
+{
+	uint32_t h = 2166136261u;
+	for (size_t i = 0; i < n; ++i)
+		if (IsGreatRiver(recs[i])) { h ^= static_cast<uint32_t>(i); h *= 16777619u; }
+	return h;
 }
 
 inline std::vector<P2> SampleSmooth(const std::vector<P2>& pts, int steps)
