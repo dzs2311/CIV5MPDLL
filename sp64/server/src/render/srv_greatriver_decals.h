@@ -3,11 +3,11 @@
 // The bank is drawn with the vanilla riverbank textures as a terrain decal along
 // the same centre paths as the water ribbon and the carved channel.  The strip
 // spans from the water edge (kRibbonHalfWidth) out to the bank top
-// (kCarveOuterRadius).  Slots are albedo / height / spec: the vanilla
-// riverbank_D + riverbank_H pair and the engine's neutral blank_texture.dds as
-// spec (no grey as spec: that produced the bright reflection on tundra).
-// V=1 at the water edge (the opaque lower part of riverbank_d.dds), V=0 at the
-// land side (its transparent top); U advances one repeat per 64 world units.
+// (kCarveOuterRadius).  Slots are albedo / height / spec: the stock river bed
+// pairing, riverbank_D and grey.dds, plus the engine's neutral
+// blank_texture.dds as spec.  V=1 at the water edge (the opaque lower part of
+// riverbank_d.dds), V=0 at the land side (its transparent top), matching the
+// stock riverbank decal's UV range; U advances one repeat per 64 world units.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -30,18 +30,17 @@ namespace srvrender { namespace greatriver {
 
 struct BankRawVertex { float x, y, u, v; };
 
-// riverbank_d.dds is only opaque in its lower ~40% (v 0.6..1.0). Map the bank
-// strip to v 0.55..1.0 so the visible soil band fills the slope instead of
-// leaving most of the strip transparent.
+// Use the stock mapping: the top of riverbank_d.dds is transparent and blends
+// into the terrain, while the lower part shows the soil bank.
 static const float kVWaterEdge = 1.0f;
-static const float kVLandEdge = 0.55f;
+static const float kVLandEdge = 0.0f;
 
 inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                             const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out)
 {
 	out = c5r::decal::DecalSet();
 	out.textures.push_back("riverbank_d.dds");
-	out.textures.push_back("riverbank_h.dds");
+	out.textures.push_back("grey.dds");
 	out.textures.push_back("blank_texture.dds");
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
@@ -52,6 +51,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	};
 
 	for (const RiverPath& rp : paths) {
+		if (!rp.bankDecal) continue;
 		const std::vector<P2>& path = rp.pts;
 		if (path.size() < 2) continue;
 		const size_t np = path.size();
