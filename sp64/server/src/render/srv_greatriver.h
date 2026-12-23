@@ -133,17 +133,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 {
 	paths.clear();
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty()) return;
-	const int32_t ml = static_cast<int32_t>(c5r::heightfield::marginLeft(g.wrapX));
-	auto axialOf = [ml](int32_t x, int32_t y, int32_t& q, int32_t& r) {
-		const int32_t gx = x + ml, gy = y + 2;
-		q = gx - (gy >> 1);
-		r = gy;
-	};
-	auto plotOfAxial = [ml](int32_t q, int32_t r, int32_t& x, int32_t& y) {
-		const int32_t gx = q + (r >> 1), gy = r;
-		x = gx - ml;
-		y = gy - 2;
-	};
+	// The height field's hexToWorld already carries the map's row offset for its
+	// margin rows, and plotToWorldXY expects the DLL's plot coordinates directly.
+	// Do not add marginLeft or the two margin rows here: doing so shifted the
+	// whole river two plots away from the plots that actually carry the feature.
 	std::vector<P2> centre(n);
 	std::vector<uint8_t> great(n, 0), seen(n, 0);
 	bool any = false;
@@ -151,7 +144,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		for (uint32_t x = 0; x < w; ++x) {
 			const size_t i = static_cast<size_t>(y) * w + x;
 			float p[2];
-			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(x) + ml, static_cast<int32_t>(y) + 2, p);
+			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(x), static_cast<int32_t>(y), p);
 			centre[i] = {p[0], p[1]};
 			if (IsGreatRiver(recs[i])) { great[i] = 1; any = true; }
 		}
@@ -166,12 +159,14 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		for (uint32_t x = 0; x < w; ++x) {
 			const size_t i = static_cast<size_t>(y) * w + x;
 			if (!great[i]) continue;
-			int32_t q, r;
-			axialOf(static_cast<int32_t>(x), static_cast<int32_t>(y), q, r);
+			const int32_t q = static_cast<int32_t>(x) - (static_cast<int32_t>(y) >> 1);
+			const int32_t r = static_cast<int32_t>(y);
 			for (int d = 0; d < 6; ++d) {
-				int32_t nx, ny;
-				plotOfAxial(q + dq[d], r + dr[d], nx, ny);
-				if (nx < 0 || ny < 0 || nx >= static_cast<int32_t>(w) || ny >= static_cast<int32_t>(h)) continue;
+				const int32_t ny = r + dr[d];
+				if (ny < 0 || ny >= static_cast<int32_t>(h)) continue;
+				int32_t nx = q + dq[d] + (ny >> 1);
+				if (g.wrapX) nx = ((nx % static_cast<int32_t>(w)) + static_cast<int32_t>(w)) % static_cast<int32_t>(w);
+				else if (nx < 0 || nx >= static_cast<int32_t>(w)) continue;
 				const size_t j = static_cast<size_t>(ny) * w + static_cast<size_t>(nx);
 				if (great[j]) {
 					adj[i * 6 + d] = static_cast<int32_t>(j);

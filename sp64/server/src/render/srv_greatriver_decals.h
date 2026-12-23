@@ -3,9 +3,11 @@
 // The bank is drawn with the vanilla riverbank textures as a terrain decal along
 // the same centre paths as the water ribbon and the carved channel.  The strip
 // spans from the water edge (kRibbonHalfWidth) out to the bank top
-// (kCarveOuterRadius).  V=1 at the water edge (the opaque lower part of
-// riverbank_D.dds), V=0 at the land side (its transparent top); U advances one
-// texture repeat per 64 world units.
+// (kCarveOuterRadius).  Slots are albedo / height / spec: the vanilla
+// riverbank_D + riverbank_H pair and the engine's neutral blank_texture.dds as
+// spec (no grey as spec: that produced the bright reflection on tundra).
+// V=1 at the water edge (the opaque lower part of riverbank_d.dds), V=0 at the
+// land side (its transparent top); U advances one repeat per 64 world units.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -33,7 +35,8 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 {
 	out = c5r::decal::DecalSet();
 	out.textures.push_back("riverbank_d.dds");
-	out.textures.push_back("grey.dds");
+	out.textures.push_back("riverbank_h.dds");
+	out.textures.push_back("blank_texture.dds");
 	std::vector<std::vector<P2>> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return;
@@ -87,7 +90,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 			dec.rect[0] = minx; dec.rect[1] = miny; dec.rect[2] = maxx; dec.rect[3] = maxy;
 			dec.priority = 0.4f;
 			dec.pass = 0;
-			dec.texture[0] = 0; dec.texture[1] = 1; dec.texture[2] = 1;
+			dec.texture[0] = 0; dec.texture[1] = 1; dec.texture[2] = 2;
 			dec.firstVertex = static_cast<uint32_t>(out.vertices.size());
 			dec.vertexCount = static_cast<uint32_t>(raw.size());
 			dec.listOrder = static_cast<uint32_t>(out.decals.size());
