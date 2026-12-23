@@ -290,6 +290,8 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 		any = true;
 	}
 	if (any) {
+		out.stride = 32;
+		out.indexFormat = DXGI_FORMAT_R32_UINT;
 		c5r::water::Mesh::Draw d;
 		d.topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 		d.indexCount = static_cast<uint32_t>(out.ib.size() / 4);
