@@ -62,6 +62,13 @@ bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W,
 	out.H = H;
 	out.plots.assign(recs.size(), PlotIn());
 	out.oldRuleRecords = out.oldRuleRiverPlots = 0;
+	std::vector<uint8_t> greatRiver(recs.size(), 0);
+	for(size_t i = 0; i < recs.size(); ++i)
+	{
+		const SrvFeed::PlotRecord& r = recs[i];
+		if(r.feature >= 0 && names && names(r.feature) == "FEATURE_SP_GREAT_RIVER")
+			greatRiver[i] = 1;
+	}
 	for(size_t i = 0; i < recs.size(); ++i)
 	{
 		const SrvFeed::PlotRecord& r = recs[i];
@@ -72,11 +79,37 @@ bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W,
 		p.naturalWonder = (r.flags & kFlagNaturalWonder) != 0;
 		if(r.feature >= 0 && names)
 			p.featureType = names(r.feature);
-		// Great River: the renderer draws the plot as land ground (grass) with the broad
-		// centre channel drawn by the water scene; the gameplay table is not changed.
-		if(p.featureType == "FEATURE_SP_GREAT_RIVER")
+		// Great River: the renderer draws the plot as land banks with the broad centre
+		// channel drawn by the water scene; the gameplay table is not changed. Use the
+		// dominant terrain of adjacent dry land so the banks match the surrounding biome.
+		if(greatRiver[i])
 		{
-			p.terrain = 0;   // TERRAIN_GRASS
+			const uint32_t x = static_cast<uint32_t>(i % W), y = static_cast<uint32_t>(i / W);
+			static const int kDxEven[6] = {1, 0, -1, -1, -1, 0};
+			static const int kDxOdd[6] = {1, 1, 0, -1, 0, 1};
+			static const int kDy[6] = {0, -1, -1, 0, 1, 1};
+			const int* dx = (y & 1u) ? kDxOdd : kDxEven;
+			int counts[5] = {0, 0, 0, 0, 0};
+			for(int k = 0; k < 6; ++k)
+			{
+				const int nx = static_cast<int>(x) + dx[k], ny = static_cast<int>(y) + kDy[k];
+				if(nx < 0 || ny < 0 || nx >= static_cast<int>(W) || ny >= static_cast<int>(H))
+					continue;
+				const size_t j = static_cast<size_t>(ny) * W + static_cast<size_t>(nx);
+				if(greatRiver[j])
+					continue;
+				const SrvFeed::PlotRecord& n = recs[j];
+				if(n.plotType == 3)   // ocean / lake
+					continue;
+				if(n.terrain < 0 || n.terrain > 4)   // grass, plains, desert, tundra, snow
+					continue;
+				++counts[n.terrain];
+			}
+			int bank = 0;
+			for(int t = 1; t < 5; ++t)
+				if(counts[t] > counts[bank])
+					bank = t;
+			p.terrain = bank;
 			p.plotType = 2;  // PLOT_LAND
 			p.naturalWonder = false;
 		}

@@ -1098,35 +1098,6 @@ void Scene::updateGreatRiver()
 	m_greatRiverKey = key;
 	m_greatRiverFieldSeq = m_fieldLoadSeq;
 	c5r::water::Mesh mesh;
-	bool raised = false;
-	if (!m_grid.h.empty() && m_grid.samplesX && m_grid.waterZ > 0.0f && m_grid.sz > 0.0f)
-	{
-		// Visual only: Great River tiles are drawn as land (banks) with the river ribbon on top.
-		// Raise their height samples above the water plane so the ocean/coast water shader
-		// leaves them dry; the gameplay state (DLL) is untouched.
-		const int32_t ml = static_cast<int32_t>(c5r::heightfield::marginLeft(m_grid.wrapX));
-		const uint32_t w = m_fow.tableWidth(), h = m_fow.tableHeight();
-		const float targetZ = m_grid.waterZ + 0.4f;
-		const long landH = static_cast<long>(targetZ * 255.0f / m_grid.sz + 0.5f);
-		const uint16_t hv = landH > 65535 ? 65535 : (landH < 0 ? 0 : static_cast<uint16_t>(landH));
-		for (uint32_t y = 0; y < h; ++y)
-			for (uint32_t x = 0; x < w; ++x)
-			{
-				const size_t i = static_cast<size_t>(y) * w + x;
-				if (!greatriver::IsGreatRiver(p[i])) continue;
-				const uint32_t gx = x + static_cast<uint32_t>(ml), gy = y + 2;
-				const uint32_t sx0 = gx * 64, sy0 = gy * 64;
-				if (sx0 + 64 > m_grid.samplesX || sy0 + 64 > m_grid.samplesY) continue;
-				for (uint32_t yy = 0; yy < 64; ++yy)
-				{
-					uint16_t* row = &m_grid.h[static_cast<size_t>(sy0 + yy) * m_grid.samplesX + sx0];
-					for (uint32_t xx = 0; xx < 64; ++xx) row[xx] = hv;
-				}
-				raised = true;
-			}
-	}
-	if (raised)
-		applyField(m_fieldTilePlots);
 	if (!m_grid.h.empty() && m_grid.samplesX)
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh);
 	m_water.setGreatRiverMesh(mesh);
