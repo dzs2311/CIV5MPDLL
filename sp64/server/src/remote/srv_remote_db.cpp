@@ -530,6 +530,7 @@ const char* const kNeutral[] = {
 	"?ColumnCount@Results@Database@@QEBAHXZ", "?ColumnName@Results@Database@@QEAAPEBDH@Z",
 	"?ColumnType@Results@Database@@QEAA?AW4ColumnTypes@2@H@Z", "?GetInt64@Results@Database@@QEAA_JH@Z",
 	"?GetDouble@Results@Database@@QEAANH@Z", "?ErrorCode@Connection@Database@@QEBAHXZ",
+	"?GetDouble@Results@Database@@QEAANPEBD@Z",
 };
 
 // Every import the DLL has from szDll, by name.
