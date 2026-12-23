@@ -87,7 +87,8 @@ struct C5rWaterModule : WaterModule
 	{
 		return r.updateHeightRegion(g, rects, built, st);
 	}
-	c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh(s, m); }
+c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh(s, m); }
+c5r::Status setExtraRiverMesh(const cw::Mesh& m) override { return r.setExtraRiverMesh(m); }
 	c5r::Status setTexture(cw::Slot slot, ID3D11ShaderResourceView* srv) override { return r.setTexture(slot, srv); }
 	c5r::Status draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, const cw::FrameInputs& in,
 	                 const cw::Options& o, cw::FrameStats* st) override
@@ -271,6 +272,11 @@ void WaterScene::init(ID3D11Device* dev, const WaterSceneOptions& o)
 	}
 	m_modOk = true;
 	m_modWhy.clear();
+	if (!m_greatRiver.vb.empty() || !m_greatRiver.draws.empty()) {
+		const c5r::Status grs = m_mod->setExtraRiverMesh(m_greatRiver);
+		if (!grs.ok())
+			RNote("water scene: setGreatRiverMesh after init failed: %s", grs.str().c_str());
+	}
 	{   // t4: "Reflection Texture Raw", (0,0,0,0) at 1024 x 1024 RGBA8; issue 0382: a render target with a D24S8 depth that
 		// the reflection hook draws the ice into (made as stock's: the pass clears colour (0,0,0,0) and depth 1, 0x5A0F80)
 		D3D11_TEXTURE2D_DESC d = {};
@@ -320,6 +326,18 @@ void WaterScene::init(ID3D11Device* dev, const WaterSceneOptions& o)
 	}
 	if(m_haveImage)
 		useImage();   // the meshes on the new device
+}
+
+void WaterScene::setGreatRiverMesh(const c5r::water::Mesh& m)
+{
+	m_greatRiver = m;
+	if (m_mod && m_modOk) {
+		const c5r::Status st = m_mod->setExtraRiverMesh(m_greatRiver);
+		if (!st.ok()) {
+			++meshErrors;
+			RNote("water scene: setGreatRiverMesh failed: %s", st.str().c_str());
+		}
+	}
 }
 
 void WaterScene::releaseDevice()

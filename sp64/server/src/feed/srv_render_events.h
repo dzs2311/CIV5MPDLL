@@ -22,7 +22,7 @@ namespace SrvRenderEvents
 // the oldest it still takes: version 1 has kinds 1000-1001, version 2 (ticket 0656) adds 1002. A kind's values never
 // change meaning, so a version-1 DLL is served as before (plot changes then reach the server by the plot-state path and
 // the rolling refresh only).
-const unsigned kVersionExpected = 2;
+const unsigned kVersionExpected = 3;
 const unsigned kVersionOldest = 1;
 // 1 when the server was compiled against a DLL source with VP64RenderEvents.h (its numbers checked then), 0 otherwise.
 bool SourceHasHeader();

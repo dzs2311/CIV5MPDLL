@@ -383,7 +383,10 @@ public:
     // Replaces one system's mesh (an empty Mesh clears it). Errors: NotFound (init not done), Unsupported (System::Ocean:
     // generated per frame), BadLayout (stride 0, ib size not a multiple of the index size, a draw outside its buffers,
     // unknown topology or pass), Device.
-    Status setMesh(System s, const Mesh& m);
+	Status setMesh(System s, const Mesh& m);
+	// A second river mesh drawn with the same water programs and frame, after the tapped river.
+	// The Great River renderer uses this for its procedurally built ribbon; an empty mesh clears it.
+	Status setExtraRiverMesh(const Mesh& m);
 
     // Replaces a constant input (srv AddRef'd), or restores the module's own when srv is null. Errors: NotFound (init
     // not done), BadLayout (slot not one of Slot).

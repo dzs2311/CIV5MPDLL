@@ -66,6 +66,10 @@ struct WaterModule
 		return c5r::Status::fail(c5r::Err::Unsupported, "no region update");
 	}
 	virtual c5r::Status setMesh(c5r::water::System s, const c5r::water::Mesh& m) = 0;
+	virtual c5r::Status setExtraRiverMesh(const c5r::water::Mesh& m)
+	{
+		return c5r::Status::fail(c5r::Err::Unsupported, "no extra river");
+	}
 	virtual c5r::Status setTexture(c5r::water::Slot slot, ID3D11ShaderResourceView* srv) = 0;
 	virtual c5r::Status draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv,
 	                         const c5r::water::FrameInputs& in, const c5r::water::Options& o, c5r::water::FrameStats* st) = 0;
@@ -206,6 +210,8 @@ public:
 	ID3D11ShaderResourceView* reflectionSrv() const { return m_reflSrv; }   // tests (epic 0375)
 	bool wavesReady() const { return m_wavesOk; }
 	const std::vector<c5r::water::WaveRecord>& waves() const { return m_waves; }   // tests: the server-side wave array
+	// The procedural Great River ribbon (empty: clear). It is kept across tap images and device re-inits.
+	void setGreatRiverMesh(const c5r::water::Mesh& m);
 
 private:
 	void useImage();
@@ -244,6 +250,7 @@ private:
 	double m_cpuSumSec = 0;
 	std::string m_lastDrawError;
 	c5r::water::FrameStats m_lastStats;   // the newest successful draw's (the per-second line)
+	c5r::water::Mesh m_greatRiver;
 	// the coast waves (issue 3609)
 	bool m_wavesOk = false;               // the image's waves parsed and the module took the chunks
 	c5r::water::WaveObject m_waveObj;

@@ -597,6 +597,7 @@ struct Renderer::Impl {
     CurrentsParams currentsParams;
     bool currentsStale = false, currentsReady = false;
     RiverRenderer river;               // issue 3605 (river.cpp)
+    RiverRenderer riverExtra;          // extra (procedural Great River) mesh, drawn after the tapped river
 
     OceanGeometry geo;
     std::vector<std::vector<uint8_t>> frames;
@@ -932,6 +933,7 @@ Status Renderer::init(ID3D11Device* device, const std::wstring& exePath, const s
     }
     C5R_TRY(p->currents.init(device, sec));            // t5: the currents map (3602; issue 3609 binds it)
     C5R_TRY(p->river.init(device, exePath, gameDir));  // the river part (issue 3605)
+    C5R_TRY(p->riverExtra.init(device, exePath, gameDir));  // the extra river part
     p_ = p.release();
     return Status::Ok();
 }
@@ -1100,6 +1102,11 @@ Status Renderer::setMesh(System s, const Mesh& m) {
     return Status::Ok();
 }
 
+Status Renderer::setExtraRiverMesh(const Mesh& m) {
+    if (!p_) return Status::fail(Err::NotFound, "setExtraRiverMesh: init not done");
+    return p_->riverExtra.setMesh(m);
+}
+
 Status Renderer::setRiverTexture(RiverSlot slot, ID3D11ShaderResourceView* srv) {
     if (!p_) return Status::fail(Err::NotFound, "setRiverTexture: init not done");
     return p_->river.setTexture(slot, srv);
@@ -1188,7 +1195,8 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
     FrameStats st;
     st.oceanPassUsed = o.oceanPass < 0 ? 3 : o.oceanPass;
     st.systemsMissing = 0;
-    if (o.rivers && p.meshes[static_cast<uint32_t>(System::River)].draws.empty()) st.systemsMissing |= 1u << static_cast<uint32_t>(System::River);
+    if (o.rivers && p.meshes[static_cast<uint32_t>(System::River)].draws.empty() && !p.riverExtra.hasMesh())
+        st.systemsMissing |= 1u << static_cast<uint32_t>(System::River);
     if (o.waves && p.meshes[static_cast<uint32_t>(System::Wave)].draws.empty()) st.systemsMissing |= 1u << static_cast<uint32_t>(System::Wave);
     p.frames.assign(views, std::vector<uint8_t>(kWaterFrameBytes, 0));
     Footprint fps[kMaxViews];
@@ -1281,12 +1289,22 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
     // rivers (issue 3605): one draw per tapped draw record with view 0's WaterFrame. The river material binds shared
     // buffer 26 = Water+0x34 = view 0's block (the wrap views use 0x134..0x136) [L 3601 +0x34 = 0x1A, C 0x739AE0], so
     // the EXE draws its rivers in view 0 only, not in the map-wrap copies.
-    if (o.rivers && p.river.hasMesh()) {
+    if (o.rivers && (p.river.hasMesh() || p.riverExtra.hasMesh())) {
         RiverShared sh;
         for (uint32_t i = 0; i < 14; ++i) sh.srv[i] = p.given[i] ? p.given[i] : p.own[i];
         for (uint32_t i = 0; i < 13; ++i) sh.samplers[i] = p.samp[i];
-        C5R_TRY(p.river.draw(ctx, rtv, dsv, in.cam.width, in.cam.height, p.frames[0].data(), sh, o.riverPass, o.riverStyle,
-                             &st.riverDraws, &st.riverPassUsed));
+        if (p.river.hasMesh()) {
+            C5R_TRY(p.river.draw(ctx, rtv, dsv, in.cam.width, in.cam.height, p.frames[0].data(), sh, o.riverPass, o.riverStyle,
+                                 &st.riverDraws, &st.riverPassUsed));
+        }
+        if (p.riverExtra.hasMesh()) {
+            uint32_t draws = 0;
+            int used = -1;
+            C5R_TRY(p.riverExtra.draw(ctx, rtv, dsv, in.cam.width, in.cam.height, p.frames[0].data(), sh, o.riverPass, o.riverStyle,
+                                      &draws, &used));
+            st.riverDraws += draws;
+            if (draws) st.riverPassUsed = used;
+        }
     }
     if (gq) {
         ctx->End(gq->t1);

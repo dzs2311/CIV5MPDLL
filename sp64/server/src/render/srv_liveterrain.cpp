@@ -72,6 +72,14 @@ bool PlotTableFromFeed(const std::vector<SrvFeed::PlotRecord>& recs, uint32_t W,
 		p.naturalWonder = (r.flags & kFlagNaturalWonder) != 0;
 		if(r.feature >= 0 && names)
 			p.featureType = names(r.feature);
+		// Great River: the renderer draws the plot as land ground (grass) with the broad
+		// centre channel drawn by the water scene; the gameplay table is not changed.
+		if(p.featureType == "FEATURE_SP_GREAT_RIVER")
+		{
+			p.terrain = 0;   // TERRAIN_GRASS
+			p.plotType = 2;  // PLOT_LAND
+			p.naturalWonder = false;
+		}
 		p.continent = r.artType <= 4 ? r.artType : 0;
 		if(r.known & SrvFeed::kPlotKnownRiverEdges)   // ticket 0631: the DLL's own three edge bits
 			p.riverEdges = r.riverEdges & 0x7;
