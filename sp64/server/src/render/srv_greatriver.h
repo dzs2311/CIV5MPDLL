@@ -27,11 +27,11 @@ namespace srvrender { namespace greatriver {
 struct P2 { float x = 0, y = 0; };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
-static const float kRibbonWidth = 10.0f;
-static const float kRibbonHalfWidth = 5.0f;
-static const float kCarveBedHalfWidth = 4.0f;
-static const float kCarveOuterRadius = 16.0f;
-static const float kCarveDepth = 0.8f;
+static const float kRibbonWidth = 32.0f;
+static const float kRibbonHalfWidth = 16.0f;
+static const float kCarveBedHalfWidth = 12.0f;
+static const float kCarveOuterRadius = 28.0f;
+static const float kCarveDepth = 1.0f;
 static const float kRiverSurfaceDrop = 0.15f;
 static const float kEndExtensionWorld = 28.0f;
 
