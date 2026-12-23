@@ -35,9 +35,9 @@ static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
 static const float kRibbonWidth = 16.0f;
 static const float kRibbonHalfWidth = 8.0f;
 static const float kCarveBedHalfWidth = 5.5f;
-static const float kCarveOuterRadius = 14.0f;
-static const float kCarveDepth = 0.40f;
-static const float kRiverSurfaceDrop = 0.06f;
+static const float kCarveOuterRadius = 18.0f;
+static const float kCarveDepth = 1.30f;
+static const float kRiverSurfaceDrop = 0.90f;
 static const float kEndExtensionWorld = 28.0f;
 // At an upstream connector to the original thin river the channel narrows
 // from the full Great River width to this fraction of it.
@@ -47,11 +47,9 @@ static const float kUpstreamTipScale = 0.30f;
 static const float kMouthFlareScale = 1.0f;
 static const float kUpstreamPrevScale = 0.78f;
 static const float kUpstreamLeafScale = 0.50f;
-// A tributary connector branches off the main river edge and stays narrow.
-static const float kConnectorStartScale = 0.34f;
-static const float kConnectorEndScale = 0.28f;
-static const float kConnectorMaxDist = 100.0f;   // world units from the main centreline
-static const float kConnectorMinSeparation = 45.0f; // keep one connector per thin-river stub
+// A thin-river branch leaves the main channel tangentially and stays narrow.
+static const float kBranchStartScale = 0.55f;
+static const float kBranchEndScale = 0.30f;
 static const float kUpstreamTaperStop = 28.0f;   // taper completes before the hex edge
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
@@ -150,13 +148,14 @@ inline float RiverTerrainZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 	return c5r::heightfield::heightAtSample(g, cx, r);
 }
 
-// The river surface: follow the local ground on land, but never dive below
-// the map's water level (the mouth extension reaches into a water tile, where
-// the height field holds the sea bed, not the sea surface).
+// The river surface sits kRiverSurfaceDrop below the local ground on land,
+// which is what gives the carved banks their visible height; near the coast
+// and over water tiles it never goes below the map's water level, so the mouth
+// meets the sea/lake surface instead of forming a hole.
 inline float RiverSurfaceZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 {
 	const float z = RiverTerrainZ(g, p);
-	return (std::max)(z, g.waterZ) - kRiverSurfaceDrop;
+	return (std::max)(z - kRiverSurfaceDrop, g.waterZ);
 }
 
 inline void AppendRibbon(c5r::water::Mesh& m, const RiverPath& rp, float halfWidth,
@@ -240,6 +239,33 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		out = static_cast<size_t>(nr) * w + static_cast<size_t>(nx);
 		return true;
 	};
+	// Does the edge from plot idx in our axial direction d (0 E, 1 SE, 2 SW,
+	// 3 W, 4 NW, 5 NE) carry a surviving thin river?  An edge's bit is owned by
+	// the plot on its western/north-western side: E/SE/SW by idx, W/NW/NE by
+	// the neighbour on the opposite side.
+	auto edgeRiver = [&](size_t idx, int d) -> bool {
+		size_t j;
+		if (!plotNeighbour(idx, d, j)) return false;
+		const SrvFeed::PlotRecord& r = recs[idx];
+		const SrvFeed::PlotRecord& rj = recs[j];
+		const uint8_t k = SrvFeed::kPlotKnownRiverEdges;
+		switch (d) {
+		case 0: return (r.known & k) && (r.riverEdges & 1) != 0;
+		case 1: return (r.known & k) && (r.riverEdges & 2) != 0;
+		case 2: return (r.known & k) && (r.riverEdges & 4) != 0;
+		case 3: return (rj.known & k) && (rj.riverEdges & 1) != 0;
+		case 4: return (rj.known & k) && (rj.riverEdges & 2) != 0;
+		case 5: return (rj.known & k) && (rj.riverEdges & 4) != 0;
+		default: return false;
+		}
+	};
+	auto directionBetween = [&](size_t a, size_t b) -> int {
+		for (int d = 0; d < 6; ++d) {
+			size_t j;
+			if (plotNeighbour(a, d, j) && j == b) return d;
+		}
+		return -1;
+	};
 	for (uint32_t y = 0; y < h; ++y) {
 		for (uint32_t x = 0; x < w; ++x) {
 			const size_t i = static_cast<size_t>(y) * w + x;
@@ -271,11 +297,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		float ox = wrapDelta(b.x - a.x), oy = b.y - a.y;
 		const float ol = std::sqrt(ox * ox + oy * oy);
 		if (ol > 1e-6f) { ox /= ol; oy /= ol; } else { ox = 1.0f; oy = 0.0f; }
-		bool haveWater = false, haveRiver = false, haveRiverEdge = false;
-		float bestWaterDot = -2.0f, bestRiverDot = -2.0f, bestRiverEdgeDot = -2.0f;
-		float bestWaterDist = 0.0f, bestRiverDist = 0.0f;
-		P2 waterDir{ox, oy}, riverDir{ox, oy};
-		P2 riverEdgeEnd{b.x, b.y};
+		bool haveWater = false;
+		float bestWaterDot = -2.0f, bestWaterDist = 0.0f;
+		P2 waterDir{ox, oy};
 		for (int d = 0; d < 6; ++d) {
 			size_t j;
 			if (!plotNeighbour(leaf, d, j) || great[j]) continue;
@@ -284,48 +308,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float l = std::sqrt(dx * dx + dy * dy);
 			if (l <= 1e-6f) continue;
 			const float dot = (dx * ox + dy * oy) / l;
-			const float ux = dx / l, uy = dy / l;
 			const SrvFeed::PlotRecord& r = recs[j];
 			if (r.plotType == 3) {
 				if (!haveWater || dot > bestWaterDot) {
 					haveWater = true; bestWaterDot = dot; bestWaterDist = l;
-					waterDir = {ux, uy};
-				}
-			} else {
-				if ((r.flags & 1) != 0) {
-				if (!haveRiver || dot > bestRiverDot) {
-					haveRiver = true; bestRiverDot = dot; bestRiverDist = l;
-					riverDir = {ux, uy};
-				}
-				}
-				// A neighbour can carry the continuing thin river on one of its
-				// edges. Aim at that edge's midpoint (midpoint of the two plot
-				// centres) rather than the neighbour's centre: the thin river
-				// itself runs along the edge, not through the plot centre.
-				if ((r.known & SrvFeed::kPlotKnownRiverEdges) != 0) {
-					for (int e = 0; e < 6; ++e) {
-						size_t k;
-						if (!plotNeighbour(j, e, k)) continue;
-						const SrvFeed::PlotRecord& rk = recs[k];
-						bool edgeRiver = false;
-						if (e == 0) edgeRiver = (r.riverEdges & 1) != 0;        // east edge
-						else if (e == 1) edgeRiver = (r.riverEdges & 2) != 0;   // south-east edge
-						else if (e == 2) edgeRiver = (r.riverEdges & 4) != 0;   // south-west edge
-						else if (e == 3) edgeRiver = (rk.known & SrvFeed::kPlotKnownRiverEdges) && (rk.riverEdges & 1) != 0;
-						else if (e == 4) edgeRiver = (rk.known & SrvFeed::kPlotKnownRiverEdges) && (rk.riverEdges & 2) != 0;
-						else edgeRiver = (rk.known & SrvFeed::kPlotKnownRiverEdges) && (rk.riverEdges & 4) != 0;
-						if (!edgeRiver) continue;
-						float ex = wrapDelta(c.x - b.x), ey = c.y - b.y;
-						float kx = wrapDelta(centre[k].x - c.x), ky = centre[k].y - c.y;
-						const float mx = ex + kx * 0.5f, my = ey + ky * 0.5f;
-						const float ml = std::sqrt(mx * mx + my * my);
-						if (ml <= 1e-6f) continue;
-						const float mdot = (mx * ox + my * oy) / ml;
-						if (!haveRiverEdge || mdot > bestRiverEdgeDot) {
-							haveRiverEdge = true; bestRiverEdgeDot = mdot;
-							riverEdgeEnd = {b.x + mx, b.y + my};
-						}
-					}
+					waterDir = {dx / l, dy / l};
 				}
 			}
 		}
@@ -336,78 +323,90 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float len = bestWaterDist * 0.5f;
 			return {b.x + waterDir.x * len, b.y + waterDir.y * len};
 		}
-		if (haveRiverEdge) {
-			return riverEdgeEnd;
+		// Upstream continuation: the surviving thin river ends at a vertex of
+		// this hex (the edge between the two neighbours that meet there). Aim
+		// at that vertex inside the hex; never shoot past it to a far edge.
+		bool haveVertex = false;
+		float bestVertexDot = -2.0f;
+		P2 vertexEnd{b.x, b.y};
+		for (int v = 0; v < 6; ++v) {
+			size_t A, B;
+			if (!plotNeighbour(leaf, v, A) || !plotNeighbour(leaf, (v + 1) % 6, B)) continue;
+			if (great[A] || great[B]) continue;
+			if (recs[A].plotType == 3 || recs[B].plotType == 3) continue;
+			const int dAB = directionBetween(A, B);
+			if (dAB < 0 || !edgeRiver(A, dAB)) continue;
+			const float ax = wrapDelta(centre[A].x - b.x), ay = centre[A].y - b.y;
+			const float bx = wrapDelta(centre[B].x - b.x), by = centre[B].y - b.y;
+			const P2 V{b.x + (ax + bx) / 3.0f, b.y + (ay + by) / 3.0f};
+			const float vx = V.x - b.x, vy = V.y - b.y;
+			const float vl = std::sqrt(vx * vx + vy * vy);
+			if (vl <= 1e-6f) continue;
+			const float vdot = (vx * ox + vy * oy) / vl;
+			if (!haveVertex || vdot > bestVertexDot) {
+				haveVertex = true; bestVertexDot = vdot; vertexEnd = V;
+			}
 		}
-		if (haveRiver) {
-			const float len = bestRiverDist * 0.65f;
-			return {b.x + riverDir.x * len, b.y + riverDir.y * len};
+		if (haveVertex) {
+			return vertexEnd;
 		}
 		return {b.x + ox * kEndExtensionWorld, b.y + oy * kEndExtensionWorld};
 	};
 
-	// Reconnect surviving thin rivers around the converted chain: the generator
-	// clears every river edge incident to a Great River plot, which cuts both the
-	// upstream continuation and side tributaries. Any surviving river edge close
-	// enough to the main centreline gets a narrow connector from the main river
-	// edge to the edge midpoint. Leaf continuations already have their own
-	// tapered connector, so one target per thin-river stub is kept.
-	auto addTributaryConnectors = [&](const RiverPath& main, std::vector<RiverPath>& out) {
-		struct Cand { float d2; P2 mid; size_t nearest; };
-		std::vector<Cand> cands;
-		if (main.pts.size() < 2) return;
-		for (size_t idx = 0; idx < n; ++idx) {
-			if (great[idx]) continue;
-			const SrvFeed::PlotRecord& r = recs[idx];
-			if (r.plotType == 3) continue;
-			if ((r.known & SrvFeed::kPlotKnownRiverEdges) == 0 || r.riverEdges == 0) continue;
-			for (int b = 0; b < 3; ++b) {
-				if ((r.riverEdges & (1u << b)) == 0) continue;
-				size_t qi;
-				if (!plotNeighbour(idx, b, qi)) continue;
-				if (great[qi] || recs[qi].plotType == 3) continue;
-				const float dx = wrapDelta(centre[qi].x - centre[idx].x);
-				const P2 mid{centre[idx].x + 0.5f * dx,
-				             centre[idx].y + 0.5f * (centre[qi].y - centre[idx].y)};
-				size_t bestI = 0;
-				float bestD2 = 1e30f;
-				for (size_t k = 0; k < main.pts.size(); ++k) {
-					const float ex = wrapDelta(mid.x - main.pts[k].x);
-					const float ey = mid.y - main.pts[k].y;
-					const float d2 = ex * ex + ey * ey;
-					if (d2 < bestD2) { bestD2 = d2; bestI = k; }
-				}
-				if (bestD2 > kConnectorMaxDist * kConnectorMaxDist) continue;
-				cands.push_back({bestD2, mid, bestI});
+	// Reconnect surviving thin rivers around the converted chain. The generator
+	// clears every edge of a Great River plot, so a thin river that reaches the
+	// chain ends at a VERTEX of a chain hex. For each such vertex, grow a narrow
+	// branch from the main channel's nearest point towards that vertex, leaving
+	// the main channel tangentially so it reads as a confluence, not a spoke.
+	auto addThinRiverBranches = [&](const RiverPath& main, size_t tile, std::vector<RiverPath>& out) {
+		if (main.pts.size() < 2 || !great[tile]) return;
+		for (int v = 0; v < 6; ++v) {
+			size_t A, B;
+			if (!plotNeighbour(tile, v, A) || !plotNeighbour(tile, (v + 1) % 6, B)) continue;
+			if (great[A] || great[B]) continue;
+			if (recs[A].plotType == 3 || recs[B].plotType == 3) continue;
+			const int dAB = directionBetween(A, B);
+			if (dAB < 0 || !edgeRiver(A, dAB)) continue;
+			const P2& g = centre[tile];
+			const float ax = wrapDelta(centre[A].x - g.x), ay = centre[A].y - g.y;
+			const float bx = wrapDelta(centre[B].x - g.x), by = centre[B].y - g.y;
+			const P2 V{g.x + (ax + bx) / 3.0f, g.y + (ay + by) / 3.0f};
+			// endpoints already connect through leafExtension
+			const float dfx = wrapDelta(V.x - main.pts.front().x), dfy = V.y - main.pts.front().y;
+			const float dbx = wrapDelta(V.x - main.pts.back().x), dby = V.y - main.pts.back().y;
+			if (dfx * dfx + dfy * dfy < 36.0f || dbx * dbx + dby * dby < 36.0f) continue;
+			size_t nearI = 0;
+			float nearD2 = 1e30f;
+			for (size_t k = 0; k < main.pts.size(); ++k) {
+				const float ex = wrapDelta(V.x - main.pts[k].x), ey = V.y - main.pts[k].y;
+				const float d2 = ex * ex + ey * ey;
+				if (d2 < nearD2) { nearD2 = d2; nearI = k; }
 			}
-		}
-		std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
-		std::vector<P2> targets;
-		targets.push_back(main.pts.front());
-		targets.push_back(main.pts.back());
-		for (const Cand& c : cands) {
-			bool tooClose = false;
-			for (const P2& t : targets) {
-				const float ex = wrapDelta(c.mid.x - t.x), ey = c.mid.y - t.y;
-				if (ex * ex + ey * ey < kConnectorMinSeparation * kConnectorMinSeparation) { tooClose = true; break; }
+			const P2& P0 = main.pts[nearI];
+			const P2& Pa = main.pts[nearI == 0 ? nearI : nearI - 1];
+			const P2& Pb = main.pts[nearI + 1 == main.pts.size() ? nearI : nearI + 1];
+			float tx = wrapDelta(Pb.x - Pa.x), ty = Pb.y - Pa.y;
+			const float tl = std::sqrt(tx * tx + ty * ty);
+			if (tl <= 1e-6f) continue;
+			tx /= tl; ty /= tl;
+			const float dx = wrapDelta(V.x - P0.x), dy = V.y - P0.y;
+			const float dist = std::sqrt(dx * dx + dy * dy);
+			if (dist < 6.0f) continue;
+			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
+			// quadratic Bezier: tangential control point, then bend to the vertex
+			const P2 C{P0.x + tx * dist * 0.45f, P0.y + ty * dist * 0.45f};
+			RiverPath br;
+			br.bankDecal = false;
+			const int steps = 10;
+			for (int s = 0; s <= steps; ++s) {
+				const float t = static_cast<float>(s) / steps;
+				const float u = 1.0f - t;
+				br.pts.push_back({u * u * P0.x + 2 * u * t * C.x + t * t * V.x,
+				                  u * u * P0.y + 2 * u * t * C.y + t * t * V.y});
+				const float s0 = nearI < main.scale.size() ? main.scale[nearI] : 1.0f;
+				br.scale.push_back(s0 * (kBranchStartScale + (kBranchEndScale - kBranchStartScale) * t));
 			}
-			if (tooClose) continue;
-			const P2& p = main.pts[c.nearest];
-			float dx = wrapDelta(c.mid.x - p.x), dy = c.mid.y - p.y;
-			const float l = std::sqrt(dx * dx + dy * dy);
-			if (l <= 1e-6f) continue;
-			dx /= l; dy /= l;
-			const float sc = c.nearest < main.scale.size() ? main.scale[c.nearest] : 1.0f;
-			const float start = kRibbonHalfWidth * sc * 0.85f;
-			P2 s{p.x + dx * start, p.y + dy * start};
-			const float rx = wrapDelta(c.mid.x - s.x), ry = c.mid.y - s.y;
-			if (rx * rx + ry * ry < 36.0f) continue;
-			RiverPath conn;
-			conn.pts = {s, c.mid};
-			conn.scale = {kConnectorStartScale, kConnectorEndScale};
-			conn.bankDecal = false;
-			out.push_back(std::move(conn));
-			targets.push_back(c.mid);
+			out.push_back(std::move(br));
 		}
 	};
 
@@ -536,7 +535,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			std::vector<float> smoothScales;
 			Chaikin(pts, pscale, 2, smoothPts, smoothScales);
 			RiverPath mainPath = SampleSmooth(smoothPts, smoothScales, 3);
-			addTributaryConnectors(mainPath, paths);
+			for (size_t ti : order)
+				addThinRiverBranches(mainPath, ti, paths);
 			paths.push_back(std::move(mainPath));
 		}
 	}
