@@ -41,6 +41,8 @@ static const float kEndExtensionWorld = 28.0f;
 // At an upstream connector to the original thin river the channel narrows
 // from the full Great River width to this fraction of it.
 static const float kUpstreamTipScale = 0.22f;
+// At the sea/lake mouth the water widens slightly (an estuary flare).
+static const float kMouthFlareScale = 1.2f;
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
 {
@@ -340,7 +342,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				const P2 e = leafExtension(i, static_cast<size_t>(j), waterEnd);
 				RiverPath pr;
 				pr.pts = {centre[i], e};
-				pr.scale = {1.0f, waterEnd ? 1.0f : kUpstreamTipScale};
+				pr.scale = {1.0f, waterEnd ? kMouthFlareScale : kUpstreamTipScale};
 				paths.push_back(std::move(pr));
 			}
 			continue;
@@ -376,14 +378,14 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				bool waterEnd = false;
 				const P2 e = leafExtension(order.front(), order[1], waterEnd);
 				pts.insert(pts.begin(), e);
-				pscale.insert(pscale.begin(), waterEnd ? 1.0f : kUpstreamTipScale);
+				pscale.insert(pscale.begin(), waterEnd ? kMouthFlareScale : kUpstreamTipScale);
 			}
 			if (degree[order.back()] == 1) {
 				const size_t n1 = order.size();
 				bool waterEnd = false;
 				const P2 e = leafExtension(order.back(), order[n1 - 2], waterEnd);
 				pts.push_back(e);
-				pscale.push_back(waterEnd ? 1.0f : kUpstreamTipScale);
+				pscale.push_back(waterEnd ? kMouthFlareScale : kUpstreamTipScale);
 			}
 		}
 		if (pts.size() >= 2) paths.push_back(SampleSmooth(pts, pscale, 8));
