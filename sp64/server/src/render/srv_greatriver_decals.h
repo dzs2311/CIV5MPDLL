@@ -30,6 +30,12 @@ namespace srvrender { namespace greatriver {
 
 struct BankRawVertex { float x, y, u, v; };
 
+// riverbank_d.dds is only opaque in its lower ~40% (v 0.6..1.0). Map the bank
+// strip to v 0.55..1.0 so the visible soil band fills the slope instead of
+// leaving most of the strip transparent.
+static const float kVWaterEdge = 1.0f;
+static const float kVLandEdge = 0.55f;
+
 inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                             const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out)
 {
@@ -72,10 +78,10 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 			for (size_t i = 0; i + 1 < np; ++i) {
 				const float u0 = cum[i] / 64.0f;
 				const float u1 = cum[i + 1] / 64.0f;
-				const BankRawVertex a{inner[i].x, inner[i].y, u0, 1.0f};
-				const BankRawVertex b{outer[i].x, outer[i].y, u0, 0.0f};
-				const BankRawVertex c{outer[i + 1].x, outer[i + 1].y, u1, 0.0f};
-				const BankRawVertex d{inner[i + 1].x, inner[i + 1].y, u1, 1.0f};
+				const BankRawVertex a{inner[i].x, inner[i].y, u0, kVWaterEdge};
+				const BankRawVertex b{outer[i].x, outer[i].y, u0, kVLandEdge};
+				const BankRawVertex c{outer[i + 1].x, outer[i + 1].y, u1, kVLandEdge};
+				const BankRawVertex d{inner[i + 1].x, inner[i + 1].y, u1, kVWaterEdge};
 				raw.push_back(a); raw.push_back(b); raw.push_back(c);
 				raw.push_back(a); raw.push_back(c); raw.push_back(d);
 			}

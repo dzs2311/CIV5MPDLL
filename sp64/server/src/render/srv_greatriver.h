@@ -30,7 +30,7 @@ static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
 static const float kRibbonWidth = 10.0f;
 static const float kRibbonHalfWidth = 5.0f;
 static const float kCarveBedHalfWidth = 4.0f;
-static const float kCarveOuterRadius = 13.0f;
+static const float kCarveOuterRadius = 16.0f;
 static const float kCarveDepth = 0.8f;
 static const float kRiverSurfaceDrop = 0.15f;
 static const float kEndExtensionWorld = 28.0f;
@@ -87,6 +87,15 @@ inline float RiverTerrainZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 	}
 	if (cx < 0 || cx >= static_cast<int>(g.samplesX)) return g.waterZ;
 	return c5r::heightfield::heightAtSample(g, cx, r);
+}
+
+// The river surface: follow the local ground on land, but never dive below
+// the map's water level (the mouth extension reaches into a water tile, where
+// the height field holds the sea bed, not the sea surface).
+inline float RiverSurfaceZ(const c5r::heightfield::HeightGrid& g, const P2& p)
+{
+	const float z = RiverTerrainZ(g, p);
+	return (std::max)(z, g.waterZ) - kRiverSurfaceDrop;
 }
 
 inline void AppendRibbon(c5r::water::Mesh& m, const std::vector<P2>& path, float halfWidth,
@@ -155,26 +164,77 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	std::vector<uint8_t> degree(n, 0);
 	static const int dq[6] = {1, 1, 0, -1, -1, 0};
 	static const int dr[6] = {0, -1, -1, 0, 1, 1};
+	auto plotNeighbour = [&](size_t idx, int d, size_t& out) -> bool {
+		const int32_t x = static_cast<int32_t>(idx % w);
+		const int32_t y = static_cast<int32_t>(idx / w);
+		const int32_t q = x - (y >> 1);
+		const int32_t nr = y + dr[d];
+		if (nr < 0 || nr >= static_cast<int32_t>(h)) return false;
+		int32_t nx = q + dq[d] + (nr >> 1);
+		if (g.wrapX) nx = ((nx % static_cast<int32_t>(w)) + static_cast<int32_t>(w)) % static_cast<int32_t>(w);
+		else if (nx < 0 || nx >= static_cast<int32_t>(w)) return false;
+		out = static_cast<size_t>(nr) * w + static_cast<size_t>(nx);
+		return true;
+	};
 	for (uint32_t y = 0; y < h; ++y) {
 		for (uint32_t x = 0; x < w; ++x) {
 			const size_t i = static_cast<size_t>(y) * w + x;
 			if (!great[i]) continue;
-			const int32_t q = static_cast<int32_t>(x) - (static_cast<int32_t>(y) >> 1);
-			const int32_t r = static_cast<int32_t>(y);
 			for (int d = 0; d < 6; ++d) {
-				const int32_t ny = r + dr[d];
-				if (ny < 0 || ny >= static_cast<int32_t>(h)) continue;
-				int32_t nx = q + dq[d] + (ny >> 1);
-				if (g.wrapX) nx = ((nx % static_cast<int32_t>(w)) + static_cast<int32_t>(w)) % static_cast<int32_t>(w);
-				else if (nx < 0 || nx >= static_cast<int32_t>(w)) continue;
-				const size_t j = static_cast<size_t>(ny) * w + static_cast<size_t>(nx);
-				if (great[j]) {
-					adj[i * 6 + d] = static_cast<int32_t>(j);
-					++degree[i];
-				}
+				size_t j;
+				if (!plotNeighbour(i, d, j) || !great[j]) continue;
+				adj[i * 6 + d] = static_cast<int32_t>(j);
+				++degree[i];
 			}
 		}
 	}
+
+	// The end of a chain meets either the sea/lake at the mouth or the original
+	// thin river upstream. Pick the outward direction towards such a neighbour
+	// so the centre channel overlaps the continuation instead of ending in a
+	// flat cut along the last chain direction.
+	auto leafExtension = [&](size_t leaf, size_t prev) -> P2 {
+		const P2& a = centre[prev];
+		const P2& b = centre[leaf];
+		float ox = b.x - a.x, oy = b.y - a.y;
+		const float ol = std::sqrt(ox * ox + oy * oy);
+		if (ol > 1e-6f) { ox /= ol; oy /= ol; } else { ox = 1.0f; oy = 0.0f; }
+		bool haveWater = false, haveRiver = false;
+		float bestWaterDot = -2.0f, bestRiverDot = -2.0f;
+		float bestWaterDist = 0.0f, bestRiverDist = 0.0f;
+		P2 waterDir{ox, oy}, riverDir{ox, oy};
+		for (int d = 0; d < 6; ++d) {
+			size_t j;
+			if (!plotNeighbour(leaf, d, j) || great[j]) continue;
+			const P2& c = centre[j];
+			float dx = c.x - b.x, dy = c.y - b.y;
+			const float l = std::sqrt(dx * dx + dy * dy);
+			if (l <= 1e-6f) continue;
+			dx /= l; dy /= l;
+			const float dot = dx * ox + dy * oy;
+			const SrvFeed::PlotRecord& r = recs[j];
+			if (r.plotType == 3) {
+				if (!haveWater || dot > bestWaterDot) {
+					haveWater = true; bestWaterDot = dot; bestWaterDist = l;
+					waterDir = {dx, dy};
+				}
+			} else if ((r.flags & 1) != 0) {
+				if (!haveRiver || dot > bestRiverDot) {
+					haveRiver = true; bestRiverDot = dot; bestRiverDist = l;
+					riverDir = {dx, dy};
+				}
+			}
+		}
+		if (haveWater) {
+			const float len = bestWaterDist * 0.5f + 8.0f;
+			return {b.x + waterDir.x * len, b.y + waterDir.y * len};
+		}
+		if (haveRiver) {
+			const float len = bestRiverDist * 0.65f;
+			return {b.x + riverDir.x * len, b.y + riverDir.y * len};
+		}
+		return {b.x + ox * kEndExtensionWorld, b.y + oy * kEndExtensionWorld};
+	};
 
 	for (size_t start = 0; start < n; ++start) {
 		if (!great[start] || seen[start]) continue;
@@ -209,12 +269,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				for (int d = 0; d < 6; ++d)
 					if (adj[i * 6 + d] >= 0) { j = adj[i * 6 + d]; break; }
 				if (j < 0) continue;
-				float dx = centre[i].x - centre[static_cast<size_t>(j)].x;
-				float dy = centre[i].y - centre[static_cast<size_t>(j)].y;
-				const float l = std::sqrt(dx * dx + dy * dy);
-				if (l <= 1e-6f) continue;
-				dx /= l; dy /= l;
-				paths.push_back({centre[i], {centre[i].x + dx * kEndExtensionWorld, centre[i].y + dy * kEndExtensionWorld}});
+				paths.push_back({centre[i], leafExtension(i, static_cast<size_t>(j))});
 			}
 			continue;
 		}
@@ -244,25 +299,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		if (order.size() >= 2) {
 			if (degree[order.front()] == 1) {
-				float dx = centre[order.front()].x - centre[order[1]].x;
-				float dy = centre[order.front()].y - centre[order[1]].y;
-				const float l = std::sqrt(dx * dx + dy * dy);
-				if (l > 1e-6f) {
-					dx /= l; dy /= l;
-					pts.insert(pts.begin(), {centre[order.front()].x + dx * kEndExtensionWorld,
-					                         centre[order.front()].y + dy * kEndExtensionWorld});
-				}
+				const P2 e = leafExtension(order.front(), order[1]);
+				pts.insert(pts.begin(), e);
 			}
 			if (degree[order.back()] == 1) {
 				const size_t n1 = order.size();
-				float dx = centre[order.back()].x - centre[order[n1 - 2]].x;
-				float dy = centre[order.back()].y - centre[order[n1 - 2]].y;
-				const float l = std::sqrt(dx * dx + dy * dy);
-				if (l > 1e-6f) {
-					dx /= l; dy /= l;
-					pts.push_back({centre[order.back()].x + dx * kEndExtensionWorld,
-					               centre[order.back()].y + dy * kEndExtensionWorld});
-				}
+				pts.push_back(leafExtension(order.back(), order[n1 - 2]));
 			}
 		}
 		if (pts.size() >= 2) paths.push_back(SampleSmooth(pts, 8));
@@ -280,7 +322,7 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 		if (path.size() < 2) continue;
 		std::vector<float> zs;
 		zs.reserve(path.size());
-		for (const P2& p : path) zs.push_back(RiverTerrainZ(g, p) - kRiverSurfaceDrop);
+		for (const P2& p : path) zs.push_back(RiverSurfaceZ(g, p));
 		AppendRibbon(out, path, kRibbonHalfWidth, zs);
 		any = true;
 	}
@@ -316,8 +358,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 		for (size_t i = 0; i + 1 < path.size(); ++i) {
 			const P2& a = path[i];
 			const P2& b = path[i + 1];
-			segs.push_back({a, b, RiverTerrainZ(g, a) - kRiverSurfaceDrop,
-			                 RiverTerrainZ(g, b) - kRiverSurfaceDrop});
+			segs.push_back({a, b, RiverSurfaceZ(g, a), RiverSurfaceZ(g, b)});
 			minx = (std::min)(minx, (std::min)(a.x, b.x));
 			maxx = (std::max)(maxx, (std::max)(a.x, b.x));
 			miny = (std::min)(miny, (std::min)(a.y, b.y));
