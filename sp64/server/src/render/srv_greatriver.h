@@ -48,7 +48,6 @@ static const float kCoastCarveFade = 0.65f;     // height above the receiving wa
 // and 0.0473 per world unit across.  The LEAN ripple textures use uv0.
 static const float kUv0AlongPerWorld = 0.0111f;
 static const float kUv0AcrossPerWorld = 0.0473f;
-static const float kEndExtensionWorld = 28.0f;
 // At an upstream connector to the original thin river the channel narrows
 // from the full Great River width to this fraction of it.
 static const float kUpstreamTipScale = 0.30f;
@@ -312,7 +311,6 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	if (!any) return;
 
 	std::vector<int32_t> adj(n * 6, -1);
-	std::vector<uint8_t> degree(n, 0);
 	static const int dq[6] = {1, 1, 0, -1, -1, 0};
 	static const int dr[6] = {0, -1, -1, 0, 1, 1};
 	auto plotNeighbour = [&](size_t idx, int d, size_t& out) -> bool {
@@ -354,6 +352,42 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		return -1;
 	};
+	auto waterAtLeast = [&](size_t source, int wanted) {
+		std::vector<uint8_t> wet(n, 0);
+		std::vector<size_t> queue(1, source);
+		wet[source] = 1;
+		for (size_t qi = 0; qi < queue.size() && static_cast<int>(queue.size()) < wanted; ++qi) {
+			for (int d = 0; d < 6; ++d) {
+				size_t j;
+				if (!plotNeighbour(queue[qi], d, j) || wet[j] || recs[j].plotType != 3) continue;
+				wet[j] = 1;
+				queue.push_back(j);
+				if (static_cast<int>(queue.size()) >= wanted) break;
+			}
+		}
+		return static_cast<int>(queue.size()) >= wanted;
+	};
+	auto hasBigWater = [&](size_t tile) {
+		for (int d = 0; d < 6; ++d) {
+			size_t j;
+			if (plotNeighbour(tile, d, j) && recs[j].plotType == 3 && waterAtLeast(j, 8)) return true;
+		}
+		return false;
+	};
+	auto hasStockDock = [&](size_t tile) {
+		for (int d = 0; d < 6; ++d) {
+			size_t j;
+			if (plotNeighbour(tile, d, j) && !great[j] && recs[j].plotType != 3 && edgeRiver(tile, d)) return true;
+		}
+		for (int v = 0; v < 6; ++v) {
+			size_t A, B;
+			if (!plotNeighbour(tile, v, A) || !plotNeighbour(tile, (v + 1) % 6, B)) continue;
+			if (great[A] || great[B] || recs[A].plotType == 3 || recs[B].plotType == 3) continue;
+			const int dAB = directionBetween(A, B);
+			if (dAB >= 0 && edgeRiver(A, dAB)) return true;
+		}
+		return false;
+	};
 	for (uint32_t y = 0; y < h; ++y) {
 		for (uint32_t x = 0; x < w; ++x) {
 			const size_t i = static_cast<size_t>(y) * w + x;
@@ -362,7 +396,6 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				size_t j;
 				if (!plotNeighbour(i, d, j) || !great[j]) continue;
 				adj[i * 6 + d] = static_cast<int32_t>(j);
-				++degree[i];
 			}
 		}
 	}
@@ -426,7 +459,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (l <= 1e-6f) continue;
 			const float dot = (dx * ox + dy * oy) / l;
 			const SrvFeed::PlotRecord& r = recs[j];
-			if (r.plotType == 3) {
+			if (r.plotType == 3 && waterAtLeast(j, 8)) {
 				if (!haveWater || dot > bestWaterDot) {
 					haveWater = true; bestWaterDot = dot;
 					bestWater = j;
@@ -436,6 +469,28 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		waterEnd = haveWater;
 		if (waterTile) *waterTile = haveWater ? bestWater : static_cast<size_t>(-1);
 		if (haveWater) return waterMouth(leaf, bestWater);
+		// A preserved source edge may touch the Great River plot itself. Dock at
+		// its midpoint; this is the actual stock mesh, not an inferred extension.
+		bool direct = false;
+		float bestDirectDot = -2.0f;
+		P2 directEnd = b;
+		for (int d = 0; d < 6; ++d) {
+			size_t j;
+			if (!plotNeighbour(leaf, d, j) || great[j] || recs[j].plotType == 3 || !edgeRiver(leaf, d)) continue;
+			const float dx = wrapDelta(centre[j].x - b.x), dy = centre[j].y - b.y;
+			const float l = std::sqrt(dx * dx + dy * dy);
+			if (l <= 1e-6f) continue;
+			const float dot = (dx * ox + dy * oy) / l;
+			if (!direct || dot > bestDirectDot) {
+				direct = true;
+				bestDirectDot = dot;
+				directEnd = {b.x + dx * 0.5f, b.y + dy * 0.5f};
+			}
+		}
+		if (direct) {
+			stockEnd = true;
+			return directEnd;
+		}
 		// Upstream continuation: the surviving thin river ends at a vertex of
 		// this hex (the edge between the two neighbours that meet there). Aim
 		// at that vertex inside the hex; never shoot past it to a far edge.
@@ -464,7 +519,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			stockEnd = true;
 			return vertexEnd;
 		}
-		return {b.x + ox * kEndExtensionWorld, b.y + oy * kEndExtensionWorld};
+		return b;
 	};
 
 	// Along-coordinate (uv1.x, 0..1) at a point of a ribbon, for sharing the
@@ -543,73 +598,6 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 	};
 
-	// A water tile surrounded mostly by land reads as a lake: a Great River may
-	// touch it at any chain tile, not only at a chain leaf. Sea/lake mouths at
-	// leaves and deltas (several water neighbours at one tile) also connect.
-	auto isLakeLike = [&](size_t wtr) -> bool {
-		int land = 0;
-		for (int d = 0; d < 6; ++d) {
-			size_t j;
-			if (!plotNeighbour(wtr, d, j)) continue;
-			if (recs[j].plotType != 3) ++land;
-		}
-		return land >= 4;
-	};
-	static const float kMouthStartScale = 0.80f;
-	static const float kMouthEndScale = 0.62f;
-	auto addWaterBranches = [&](const RiverPath& main, size_t tile, size_t primaryWater,
-	                            std::vector<RiverPath>& out) {
-		if (main.pts.size() < 2 || !great[tile]) return;
-		const bool leaf = degree[tile] <= 1;
-		for (int d = 0; d < 6; ++d) {
-			size_t j;
-			if (!plotNeighbour(tile, d, j) || recs[j].plotType != 3) continue;
-			if (j == primaryWater) continue;
-			if (!leaf && !isLakeLike(j)) continue;
-			const P2 M = waterMouth(tile, j);
-			size_t nearI = 0;
-			float nearD2 = 1e30f;
-			for (size_t k = 0; k < main.pts.size(); ++k) {
-				const float dx = wrapDelta(M.x - main.pts[k].x), dy = M.y - main.pts[k].y;
-				const float d2 = dx * dx + dy * dy;
-				if (d2 < nearD2) { nearD2 = d2; nearI = k; }
-			}
-			const P2& P0 = main.pts[nearI];
-			const P2& Pa = main.pts[nearI == 0 ? nearI : nearI - 1];
-			const P2& Pb = main.pts[nearI + 1 == main.pts.size() ? nearI : nearI + 1];
-			float tx = wrapDelta(Pb.x - Pa.x), ty = Pb.y - Pa.y;
-			const float tl = std::sqrt(tx * tx + ty * ty);
-			if (tl <= 1e-6f) continue;
-			tx /= tl; ty /= tl;
-			const float dx = wrapDelta(M.x - P0.x), dy = M.y - P0.y;
-			const float dist = std::sqrt(dx * dx + dy * dy);
-			if (dist < 6.0f) continue;
-			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
-			const P2 S = P0;
-			const P2 C{S.x + tx * dist * 0.45f, S.y + ty * dist * 0.45f};
-			RiverPath br;
-			br.bankDecal = false;
-			br.waterPriority = 2;
-			const float uStart = alongAt(main, nearI);
-			const float s0 = nearI < main.scale.size() ? main.scale[nearI] : 1.0f;
-			const float startScale = leaf ? kMouthStartScale : kBranchStartScale;
-			const float endScale = leaf ? kMouthEndScale : kBranchEndScale;
-			const int steps = 8;
-			for (int s = 0; s <= steps; ++s) {
-				const float t = static_cast<float>(s) / steps;
-				const float u = 1.0f - t;
-				br.pts.push_back({u * u * S.x + 2 * u * t * C.x + t * t * M.x,
-				                  u * u * S.y + 2 * u * t * C.y + t * t * M.y});
-				br.scale.push_back(s0 * (startScale + (endScale - startScale) * t));
-				// Fade at the receiving water, not across the entire connector.
-				const P2& p = br.pts.back();
-				const float fade = junction::endBlend(std::hypot(wrapDelta(M.x - p.x), M.y - p.y), kWaterEndFade);
-				br.uvAlong.push_back(uStart + (1.0f - uStart) * fade);
-			}
-			out.push_back(std::move(br));
-		}
-	};
-
 	// Build one smooth chain path (with optional thin-river / water branches)
 	// and append it to out. order is the tile sequence; baseScales per tile.
 	auto makeChainPath = [&](const std::vector<size_t>& order, const std::vector<float>& baseScales,
@@ -622,12 +610,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			pts.push_back(i == 0 && startOverride ? *startOverride : centre[order[i]]);
 			pscale.push_back(i < baseScales.size() ? baseScales[i] : 1.0f);
 		}
-		size_t frontWater = static_cast<size_t>(-1), backWater = static_cast<size_t>(-1);
 		bool frontStock = false, backStock = false;
 		bool frontWet = false, backWet = false;
 		if (extendFront) {
 			bool& waterEnd = frontWet;
-			const P2 e = leafExtension(order.front(), order[1], waterEnd, &frontWater, frontStock);
+			const P2 e = leafExtension(order.front(), order[1], waterEnd, nullptr, frontStock);
+			if (!waterEnd && !frontStock) return;
 			const P2& leaf = centre[order.front()];
 			const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 			const float l = std::sqrt(dx * dx + dy * dy);
@@ -648,7 +636,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		if (extendBack) {
 			bool& waterEnd = backWet;
-			const P2 e = leafExtension(order.back(), order[order.size() - 2], waterEnd, &backWater, backStock);
+			const P2 e = leafExtension(order.back(), order[order.size() - 2], waterEnd, nullptr, backStock);
+			if (!waterEnd && !backStock) return;
 			const P2& leaf = centre[order.back()];
 			const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 			const float l = std::sqrt(dx * dx + dy * dy);
@@ -701,13 +690,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		for (size_t oi = 0; oi < order.size(); ++oi) {
 			const size_t ti = order[oi];
-			// A branch chain's first tile is the junction already covered by the
-			// stem's own thin-river / water branches.
+			// A branch chain's first tile is already covered by the stem.
 			if (oi == 0 && !extendFront) continue;
 			addThinRiverBranches(mainPath, ti, out);
-			const size_t pw = (oi == 0 && extendFront) ? frontWater
-			                : (oi + 1 == order.size() && extendBack ? backWater : static_cast<size_t>(-1));
-			addWaterBranches(mainPath, ti, pw, out);
 		}
 		out.push_back(std::move(mainPath));
 	};
@@ -717,12 +702,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		std::vector<size_t> comp;
 		std::vector<size_t> stack(1, start);
 		seen[start] = 1;
-		bool branched = false;
 		while (!stack.empty()) {
 			const size_t cur = stack.back();
 			stack.pop_back();
 			comp.push_back(cur);
-			if (degree[cur] > 2) branched = true;
 			for (int d = 0; d < 6; ++d) {
 				const int32_t j = adj[cur * 6 + d];
 				if (j < 0) continue;
@@ -731,126 +714,38 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			}
 		}
 		if (comp.size() < 2) continue;
-		if (!branched) {
-			// Unbranched: order the chain, then extend both leaf ends.
-			size_t cur = comp.front();
-			for (const size_t i : comp) if (degree[i] == 1) { cur = i; break; }
-			std::vector<size_t> order;
-			std::vector<uint8_t> used(n, 0);
-			size_t prev = static_cast<size_t>(-1);
-			for (size_t step = 0; step <= comp.size(); ++step) {
-				order.push_back(cur);
-				used[cur] = 1;
-				size_t next = static_cast<size_t>(-1);
-				for (int d = 0; d < 6; ++d) {
-					const int32_t j = adj[cur * 6 + d];
-					if (j < 0) continue;
-					const size_t k = static_cast<size_t>(j);
-					if (k == prev || used[k]) continue;
-					next = k;
-					break;
-				}
-				if (next == static_cast<size_t>(-1)) break;
-				prev = cur;
-				cur = next;
-			}
-			if (order.size() >= 2)
-				makeChainPath(order, std::vector<float>(order.size(), 1.0f),
-				              degree[order.front()] == 1, degree[order.back()] == 1, 0.0f, nullptr, paths);
-			continue;
-		}
-		// Branched component: the main stem is the tree diameter between two
-		// leaves; every other tile belongs to a branch chain that joins the stem
-		// at its junction tile (a Y confluence).
-		{
-			auto bfs = [&](size_t src, std::vector<int64_t>& parent, std::vector<int>& dist) -> size_t {
-				std::vector<size_t> queue;
-				queue.push_back(src);
-				parent[src] = -1;
-				dist[src] = 0;
-				size_t farthest = src;
-				for (size_t qi = 0; qi < queue.size(); ++qi) {
-					const size_t u = queue[qi];
-					if (dist[u] > dist[farthest]) farthest = u;
-					for (int d = 0; d < 6; ++d) {
-						const int32_t j = adj[u * 6 + d];
-						if (j < 0) continue;
-						const size_t v = static_cast<size_t>(j);
-						if (dist[v] >= 0) continue;
-						dist[v] = dist[u] + 1;
-						parent[v] = static_cast<int64_t>(u);
-						queue.push_back(v);
-					}
-				}
-				return farthest;
-			};
-			std::vector<int64_t> parent;
-			std::vector<int> dist;
-			size_t leafA = comp.front();
-			for (const size_t i : comp) if (degree[i] == 1) { leafA = i; break; }
-			parent.assign(n, -2);
-			dist.assign(n, -1);
-			const size_t farA = bfs(leafA, parent, dist);
-			parent.assign(n, -2);
-			dist.assign(n, -1);
-			const size_t farB = bfs(farA, parent, dist);
-			std::vector<size_t> stemOrder;
-			for (int64_t cur = static_cast<int64_t>(farB); cur >= 0; cur = parent[static_cast<size_t>(cur)])
-				stemOrder.push_back(static_cast<size_t>(cur));
-			std::reverse(stemOrder.begin(), stemOrder.end());
-			if (stemOrder.size() < 2) continue;
-			std::vector<uint8_t> inStem(n, 0);
-			for (const size_t i : stemOrder) inStem[i] = 1;
-			makeChainPath(stemOrder, std::vector<float>(stemOrder.size(), 1.0f), true, true, 0.0f, nullptr, paths);
-			const RiverPath stemMain = paths.back();
-			std::vector<uint8_t> branchSeen(n, 0);
-			for (const size_t s : stemOrder) {
-				for (int d = 0; d < 6; ++d) {
-					const int32_t jj = adj[s * 6 + d];
-					if (jj < 0) continue;
-					const size_t nb = static_cast<size_t>(jj);
-					if (inStem[nb] || branchSeen[nb]) continue;
-					std::vector<size_t> br;
-					br.push_back(s);
-					std::vector<uint8_t> localUsed(n, 0);
-					localUsed[s] = 1;
-					size_t prev = s, cur = nb;
-					while (true) {
-						br.push_back(cur);
-						localUsed[cur] = 1;
-						branchSeen[cur] = 1;
-						bool moved = false;
-						for (int dd = 0; dd < 6; ++dd) {
-							const int32_t kk = adj[cur * 6 + dd];
-							if (kk < 0) continue;
-							const size_t k = static_cast<size_t>(kk);
-							if (inStem[k] || k == prev || localUsed[k] || branchSeen[k]) continue;
-							prev = cur;
-							cur = k;
-							moved = true;
-							break;
-						}
-						if (!moved) break;
-					}
-					const size_t m = br.size() - 1;
-					std::vector<float> scales(br.size(), 0.82f);
-					for (size_t i = 1; i <= m; ++i) {
-						const float t = m > 1 ? static_cast<float>(i - 1) / static_cast<float>(m - 1) : 0.0f;
-						scales[i] = 0.82f + (0.45f - 0.82f) * t;
-					}
-					size_t nj = 0;
-					float nd2 = 1e30f;
-					for (size_t k = 0; k < stemMain.pts.size(); ++k) {
-						const float jx = wrapDelta(centre[br[0]].x - stemMain.pts[k].x), jy = centre[br[0]].y - stemMain.pts[k].y;
-						const float d2 = jx * jx + jy * jy;
-						if (d2 < nd2) { nd2 = d2; nj = k; }
-					}
-					const P2 branchStart = stemMain.pts[nj];
-					const float branchAlong = alongAt(stemMain, nj);
-					makeChainPath(br, scales, false, true, branchAlong, &branchStart, paths);
-				}
+		// Exactly one wide stem: a verified large-water outlet at one end and a
+		// surviving thin river at the other. Never infer extra wide branches.
+		size_t mouth = n;
+		for (const size_t tile : comp)
+			if (hasBigWater(tile)) { mouth = tile; break; }
+		if (mouth == n) continue;
+		std::vector<int64_t> parent(n, -2);
+		std::vector<int> dist(n, -1);
+		std::vector<size_t> queue(1, mouth);
+		parent[mouth] = -1;
+		dist[mouth] = 0;
+		for (size_t qi = 0; qi < queue.size(); ++qi) {
+			const size_t u = queue[qi];
+			for (int d = 0; d < 6; ++d) {
+				const int32_t j = adj[u * 6 + d];
+				if (j < 0) continue;
+				const size_t v = static_cast<size_t>(j);
+				if (dist[v] >= 0) continue;
+				dist[v] = dist[u] + 1;
+				parent[v] = static_cast<int64_t>(u);
+				queue.push_back(v);
 			}
 		}
+		size_t source = n;
+		for (const size_t tile : comp)
+			if (hasStockDock(tile) && (source == n || dist[tile] > dist[source])) source = tile;
+		if (source == n || dist[source] < 1) continue;
+		std::vector<size_t> order;
+		for (int64_t cur = static_cast<int64_t>(source); cur >= 0; cur = parent[static_cast<size_t>(cur)])
+			order.push_back(static_cast<size_t>(cur));
+		if (order.size() >= 2)
+			makeChainPath(order, std::vector<float>(order.size(), 1.0f), true, true, 0.0f, nullptr, paths);
 	}
 }
 
