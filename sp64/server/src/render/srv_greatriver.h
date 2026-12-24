@@ -608,6 +608,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float dist = std::sqrt(dx * dx + dy * dy);
 			if (dist < 6.0f) continue;
 			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
+			const P2 end{P0.x + dx, P0.y + dy};
 			// quadratic Bezier: tangential control point, then bend to the vertex
 			const P2 S = P0;
 			const P2 C{S.x + tx * dist * 0.45f, S.y + ty * dist * 0.45f};
@@ -618,8 +619,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
 				const float u = 1.0f - t;
-				br.pts.push_back({u * u * S.x + 2 * u * t * C.x + t * t * V.x,
-				                  u * u * S.y + 2 * u * t * C.y + t * t * V.y});
+				br.pts.push_back({u * u * S.x + 2 * u * t * C.x + t * t * end.x,
+				                  u * u * S.y + 2 * u * t * C.y + t * t * end.y});
 				const float s0 = nearI < main.scale.size() ? main.scale[nearI] : 1.0f;
 				br.scale.push_back(s0 * (kBranchStartScale + (kBranchEndScale - kBranchStartScale) * t));
 			}
@@ -627,7 +628,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			// atlas at the stock edge rather than another transparent endcap.
 			const float rootU = alongAt(main, nearI);
 			for (const auto& p : br.pts) {
-				const float d = std::hypot(wrapDelta(V.x - p.x), V.y - p.y);
+				const float d = std::hypot(end.x - p.x, end.y - p.y);
 				br.uvAlong.push_back(rootU + (kStockJoinU - rootU) * junction::endBlend(d, 8.0f));
 			}
 			out.push_back(std::move(br));
@@ -695,6 +696,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			}
 		}
 		if (pts.size() < 2) return;
+		// Smooth in a continuous local frame. Without this, a chain crossing the
+		// wrap seam is interpolated across the entire map instead of across the
+		// seam. Keep the unwrapped coordinates for mesh/UV continuity.
+		for (size_t i = 1; i < pts.size(); ++i)
+			pts[i].x = pts[i - 1].x + wrapDelta(pts[i].x - pts[i - 1].x);
 		std::vector<P2> smoothPts;
 		std::vector<float> smoothScales;
 		Chaikin(pts, pscale, 2, smoothPts, smoothScales);
