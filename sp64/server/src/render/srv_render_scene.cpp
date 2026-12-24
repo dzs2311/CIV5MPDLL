@@ -1117,12 +1117,12 @@ void Scene::updateGreatRiver()
 		if ((newLoad || maskChanged) &&
 		    greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid) && m_fieldTilePlots)
 			applyField(m_fieldTilePlots);
-		// Bank decals are disabled while the bank look is tuned: the terrain
-		// slope and stock water shader should provide a cleaner bank than the
-		// dark soil strip.  The builder stays in srv_greatriver_decals.h for a
-		// later, subtler bank layer.
-		m_greatRiverBankSet.reset();
-		m_greatRiverDecalsDirty = false;
+		// Bank decals: the stock riverbank texture along the same curved bank
+		// sections as the water ribbon and the terrain carve.
+		std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
+		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
+		m_greatRiverBankSet = bank;
+		m_greatRiverDecalsDirty = true;
 	}
 	m_water.setGreatRiverMesh(mesh);
 }

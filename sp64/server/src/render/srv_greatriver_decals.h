@@ -52,28 +52,21 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 
 	for (const RiverPath& rp : paths) {
 		if (!rp.bankDecal) continue;
-		const std::vector<P2>& path = rp.pts;
-		if (path.size() < 2) continue;
-		const size_t np = path.size();
+		const std::vector<BankSection> sections = BuildBankSections(rp, g);
+		if (sections.size() < 2) continue;
+		const size_t np = sections.size();
 		std::vector<float> cum(np, 0.0f);
-		for (size_t i = 1; i < np; ++i) {
-			const float dx = path[i].x - path[i - 1].x, dy = path[i].y - path[i - 1].y;
-			cum[i] = cum[i - 1] + std::sqrt(dx * dx + dy * dy);
-		}
+		for (size_t i = 1; i < np; ++i) cum[i] = sections[i].along;
 		for (int side = -1; side <= 1; side += 2) {
 			std::vector<P2> inner(np), outer(np);
 			for (size_t i = 0; i < np; ++i) {
-				const P2& a = path[i == 0 ? i : i - 1];
-				const P2& b = path[i + 1 == np ? i : i + 1];
-				float tx = b.x - a.x, ty = b.y - a.y;
-				const float l = std::sqrt(tx * tx + ty * ty);
-				if (l > 1e-6f) { tx /= l; ty /= l; } else { tx = 1; ty = 0; }
-				const P2 nrm{-ty * side, tx * side};
-				const float sc = i < rp.scale.size() ? rp.scale[i] : 1.0f;
-				const float innerR = kRibbonHalfWidth * sc;
-				const float outerR = kCarveOuterRadius * sc;
-				inner[i] = toSample({path[i].x + nrm.x * innerR, path[i].y + nrm.y * innerR});
-				outer[i] = toSample({path[i].x + nrm.x * outerR, path[i].y + nrm.y * outerR});
+				const BankSection& s = sections[i];
+				const P2 nrm{s.normal.x * side, s.normal.y * side};
+				const float f = side > 0 ? s.leftFactor : s.rightFactor;
+				const float innerR = side > 0 ? s.leftHalf() : s.rightHalf();
+				const float outerR = kCarveOuterRadius * s.scale * f;
+				inner[i] = toSample({s.centre.x + nrm.x * innerR, s.centre.y + nrm.y * innerR});
+				outer[i] = toSample({s.centre.x + nrm.x * outerR, s.centre.y + nrm.y * outerR});
 			}
 			std::vector<BankRawVertex> raw;
 			raw.reserve((np - 1) * 6);

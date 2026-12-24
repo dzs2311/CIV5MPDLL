@@ -40,7 +40,7 @@ static const float kRibbonWidth = 16.0f;
 static const float kRibbonHalfWidth = 8.0f;
 static const float kCarveBedHalfWidth = 5.5f;
 static const float kCarveOuterRadius = 18.0f;
-static const float kCarveDepth = 0.55f;         // underwater only; keep a shallow bed
+static const float kCarveDepth = 1.00f;         // visible channel depth under the water surface
 static const float kRiverSurfaceDrop = 0.90f;
 static const float kCoastCarveFade = 0.65f;     // height above the receiving water plane
 // Stock thin-river uv0 calibration from the tapped mesh vertices: uv0 is an
@@ -312,9 +312,9 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 				across += (0.5f - across) * weight;
 			}
 			vertices.push_back({q.x, q.y, bank.surfaceZ,
-			                     bank.along * kUv0AlongPerWorld,
+			                     (sections.back().along - bank.along) * kUv0AlongPerWorld,
 			                     0.5f + (side == 0 ? leftHalf : -rightHalf) * kUv0AcrossPerWorld,
-			                     uvAlongX, across, 0.0f});
+			                     1.0f - uvAlongX, across, 0.0f});
 		}
 	}
 	std::vector<junction::Triangle> triangles;
@@ -474,7 +474,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		for (int i = steps - 1; i >= 0; --i) {
 			const float t = static_cast<float>(i) / steps;
 			if (RiverTerrainZ(g, at(t)) >= g.waterZ)
-				return at((std::min)(1.0f, static_cast<float>(i + 2) / steps));
+				return at((std::min)(1.0f, static_cast<float>(i) / steps + 0.25f));
 		}
 		return at(0.5f);
 	};
@@ -613,6 +613,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	// the main channel tangentially so it reads as a confluence, not a spoke.
 	auto addThinRiverBranches = [&](const RiverPath& main, size_t tile, std::vector<RiverPath>& out) {
 		if (main.pts.size() < 2 || !great[tile]) return;
+		const auto mainSections = BuildBankSections(main, g);
 		for (int v = 0; v < 6; ++v) {
 			size_t A, B;
 			if (!plotNeighbour(tile, v, A) || !plotNeighbour(tile, (v + 1) % 6, B)) continue;
@@ -647,9 +648,22 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (dist < 6.0f) continue;
 			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
 			const P2 end{P0.x + dx, P0.y + dy};
-			// quadratic Bezier: tangential control point, then bend to the vertex
-			const P2 S = P0;
-			const P2 C{S.x + tx * dist * 0.45f, S.y + ty * dist * 0.45f};
+			// quadratic Bezier: tangential control point, then bend to the vertex.
+			// Start on the main channel's bank edge (not its centreline) so the
+			// connector meets the bank without overlapping the channel and the
+			// clipped overlap does not leave visible triangles.
+			P2 S = P0;
+			if (nearI < mainSections.size()) {
+				const BankSection& ms = mainSections[nearI];
+				const float side = (dx * ms.normal.x + dy * ms.normal.y) >= 0.0f ? 1.0f : -1.0f;
+				const float half = side > 0.0f ? ms.leftHalf() : ms.rightHalf();
+				S = {ms.centre.x + ms.normal.x * side * half * 0.94f,
+				     ms.centre.y + ms.normal.y * side * half * 0.94f};
+			}
+			const float sdx = V.x - S.x, sdy = V.y - S.y;
+			const float sdist = std::sqrt(sdx * sdx + sdy * sdy);
+			if (sdist < 4.0f) continue;
+			const P2 C{S.x + tx * sdist * 0.45f, S.y + ty * sdist * 0.45f};
 			RiverPath br;
 			br.bankDecal = false;
 			br.waterPriority = 2;
@@ -815,11 +829,20 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			}
 		}
 		if (comp.size() < 2) continue;
-		// Exactly one wide stem: a verified large-water outlet at one end and a
-		// surviving thin river at the other. Never infer extra wide branches.
+		auto degreeOf = [&](size_t tile) {
+			int dg = 0;
+			for (int d = 0; d < 6; ++d) if (adj[tile * 6 + d] >= 0) ++dg;
+			return dg;
+		};
+		// Mouth: prefer a chain endpoint next to a large water body. Falling back
+		// to an interior tile used to leave the far end of the stem unrendered
+		// (a wide river ending on land, or a legacy Y whose arms vanished).
 		size_t mouth = n;
 		for (const size_t tile : comp)
-			if (hasBigWater(tile)) { mouth = tile; break; }
+			if (degreeOf(tile) <= 1 && hasBigWater(tile)) { mouth = tile; break; }
+		if (mouth == n)
+			for (const size_t tile : comp)
+				if (hasBigWater(tile)) { mouth = tile; break; }
 		if (mouth == n) continue;
 		std::vector<int64_t> parent(n, -2);
 		std::vector<int> dist(n, -1);
@@ -838,15 +861,23 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				queue.push_back(v);
 			}
 		}
-		size_t source = n;
-		for (const size_t tile : comp)
-			if (hasStockDock(tile) && (source == n || dist[tile] > dist[source])) source = tile;
-		if (source == n || dist[source] < 1) continue;
-		std::vector<size_t> order;
-		for (int64_t cur = static_cast<int64_t>(source); cur >= 0; cur = parent[static_cast<size_t>(cur)])
-			order.push_back(static_cast<size_t>(cur));
-		if (order.size() >= 2)
-			makeChainPath(order, std::vector<float>(order.size(), 1.0f), true, true, 0.0f, nullptr, paths);
+		// Upstream sources: chain endpoints that touch a surviving thin river.
+		// A source tile from the middle of the chain is not an endpoint: picking
+		// one left the remaining tiles of the chain unrendered.
+		std::vector<size_t> sources;
+		for (const size_t tile : comp) {
+			if (tile == mouth || degreeOf(tile) > 1) continue;
+			if (hasStockDock(tile)) sources.push_back(tile);
+		}
+		if (sources.empty()) continue;
+		std::stable_sort(sources.begin(), sources.end(), [&](size_t a, size_t b) { return dist[a] > dist[b]; });
+		for (size_t source : sources) {
+			std::vector<size_t> order;
+			for (int64_t cur = static_cast<int64_t>(source); cur >= 0; cur = parent[static_cast<size_t>(cur)])
+				order.push_back(static_cast<size_t>(cur));
+			if (order.size() >= 2)
+				makeChainPath(order, std::vector<float>(order.size(), 1.0f), true, true, 0.0f, nullptr, paths);
+		}
 	}
 }
 
