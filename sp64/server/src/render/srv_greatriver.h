@@ -173,7 +173,12 @@ inline float RiverSurfaceZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 struct BankSection {
 	P2 centre, normal;
 	float along, scale, surfaceZ;
+	// Per-side width multipliers (left = +normal, right = -normal). The two
+	// banks move independently so the channel is not a constant-width ribbon.
+	float leftFactor = 1.0f, rightFactor = 1.0f;
 	float ribbonHalf() const { return kRibbonHalfWidth * scale; }
+	float leftHalf() const { return kRibbonHalfWidth * scale * leftFactor; }
+	float rightHalf() const { return kRibbonHalfWidth * scale * rightFactor; }
 };
 
 inline float BankSmooth(float t)
@@ -211,9 +216,17 @@ inline std::vector<BankSection> BuildBankSections(const RiverPath& rp, const c5r
 		const float shift = rp.waterPriority == 0 ?
 		    scale * BankSmooth((endDist - 5.0f) / 23.0f) *
 		    (1.05f * std::sin(s / 6.3f) + 0.55f * std::sin(s / 13.7f + 0.8f)) : 0.0f;
+		// Coastline-like irregularity: two independent low-frequency waves per
+		// side give a naturally varying width and asymmetric banks. Fade to 0
+		// near both ends so docks and mouths keep their authored width.
+		const float endFade = rp.waterPriority == 0 ? BankSmooth((endDist - 6.0f) / 22.0f) : 0.0f;
+		const float aL = 0.15f * std::sin(s / 18.5f + 0.7f) + 0.08f * std::sin(s / 7.9f + 2.1f);
+		const float aR = 0.15f * std::sin(s / 21.3f + 3.4f) + 0.08f * std::sin(s / 8.7f + 0.3f);
+		const float fL = 1.0f + endFade * (std::max)(-0.22f, (std::min)(0.22f, aL));
+		const float fR = 1.0f + endFade * (std::max)(-0.22f, (std::min)(0.22f, aR));
 		const P2& p = path[i];
 		sections.push_back({{p.x + normal.x * shift, p.y + normal.y * shift}, normal,
-		                    s, scale, RiverSurfaceZ(g, p)});
+		                    s, scale, RiverSurfaceZ(g, p), fL, fR});
 	}
 	return sections;
 }
@@ -281,9 +294,9 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 	for (size_t i = 0; i < n; ++i) {
 		const BankSection& bank = sections[i];
 		const P2& p = bank.centre;
-		const float hw = bank.ribbonHalf();
-		const P2 left{p.x + bank.normal.x * hw, p.y + bank.normal.y * hw};
-		const P2 right{p.x - bank.normal.x * hw, p.y - bank.normal.y * hw};
+		const float leftHalf = bank.leftHalf(), rightHalf = bank.rightHalf();
+		const P2 left{p.x + bank.normal.x * leftHalf, p.y + bank.normal.y * leftHalf};
+		const P2 right{p.x - bank.normal.x * rightHalf, p.y - bank.normal.y * rightHalf};
 		const float uvAlongX = i < rp.uvAlong.size()
 		                           ? rp.uvAlong[i]
 		                           : (bank.along / (sections.back().along > 1e-6f ? sections.back().along : 1.0f));
@@ -300,7 +313,7 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 			}
 			vertices.push_back({q.x, q.y, bank.surfaceZ,
 			                     bank.along * kUv0AlongPerWorld,
-			                     0.5f + (side == 0 ? hw : -hw) * kUv0AcrossPerWorld,
+			                     0.5f + (side == 0 ? leftHalf : -rightHalf) * kUv0AcrossPerWorld,
 			                     uvAlongX, across, 0.0f});
 		}
 	}
@@ -476,6 +489,21 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		const float t = (std::min)(0.5f, kStockJoinInset / l);
 		return {corner.x + dx * t, corner.y + dy * t};
 	};
+	// The two vertices of the hex edge shared by adjacent plots A and B, each
+	// the centroid of A, B and their common neighbour.
+	auto sharedEdgeVertices = [&](size_t A, size_t B, P2 out[2]) -> int {
+		int count = 0;
+		const P2& base = centre[A];
+		const float bx = wrapDelta(centre[B].x - base.x), by = centre[B].y - base.y;
+		for (int d = 0; d < 6 && count < 2; ++d) {
+			size_t C;
+			if (!plotNeighbour(A, d, C) || C == B) continue;
+			if (directionBetween(C, B) < 0) continue;
+			const float cx = wrapDelta(centre[C].x - base.x), cy = centre[C].y - base.y;
+			out[count++] = {base.x + (bx + cx) / 3.0f, base.y + (by + cy) / 3.0f};
+		}
+		return count;
+	};
 	auto leafExtension = [&](size_t leaf, size_t prev, bool& waterEnd, size_t* waterTile, bool& stockEnd) -> P2 {
 		stockEnd = false;
 		const P2& a = centre[prev];
@@ -506,7 +534,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		if (waterTile) *waterTile = haveWater ? bestWater : static_cast<size_t>(-1);
 		if (haveWater) return waterMouth(leaf, bestWater);
 		// A preserved source edge may touch the Great River plot itself. Dock at
-		// its midpoint; this is the actual stock mesh, not an inferred extension.
+		// the vertex on the chain's upstream side (the vertex shared with the
+		// previous chain tile), so the thin river continues into the wide river
+		// instead of meeting it side-on at the edge midpoint.
 		bool direct = false;
 		float bestDirectDot = -2.0f;
 		P2 directEnd = b;
@@ -520,7 +550,15 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (!direct || dot > bestDirectDot) {
 				direct = true;
 				bestDirectDot = dot;
-				directEnd = {b.x + dx * 0.5f, b.y + dy * 0.5f};
+				P2 v[2];
+				const int nv = sharedEdgeVertices(leaf, j, v);
+				if (nv == 2) {
+					const float d0 = (v[0].x - a.x) * (v[0].x - a.x) + (v[0].y - a.y) * (v[0].y - a.y);
+					const float d1 = (v[1].x - a.x) * (v[1].x - a.x) + (v[1].y - a.y) * (v[1].y - a.y);
+					directEnd = stockDock(leaf, j, d0 <= d1 ? v[0] : v[1]);
+				} else {
+					directEnd = {b.x + dx * 0.5f, b.y + dy * 0.5f};
+				}
 			}
 		}
 		if (direct) {
@@ -656,6 +694,24 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const P2& leaf = centre[order.front()];
 			const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 			const float l = std::sqrt(dx * dx + dy * dy);
+			// A thin river that runs along the source tile's own border and ends
+			// at the vertex shared with the next chain tile docks on the upstream
+			// side of the source tile. Going through the source tile centre would
+			// make a hairpin, so continue straight from the dock to the next tile.
+			bool skipLeaf = false;
+			if (frontStock && !waterEnd) {
+				const P2& nxt = centre[order[1]];
+				const float ndx = wrapDelta(nxt.x - leaf.x), ndy = nxt.y - leaf.y;
+				skipLeaf = dx * ndx + dy * ndy > 0.0f;
+			}
+			if (skipLeaf) {
+				pts.insert(pts.begin(), e);
+				pscale.insert(pscale.begin(), kUpstreamTipScale);
+				pts.erase(pts.begin() + 1);
+				pscale.erase(pscale.begin() + 1);
+				if (pscale.size() >= 2)
+					pscale[1] = (std::min)(pscale[1], kUpstreamPrevScale);
+			} else {
 			if (!waterEnd) {
 				pscale[0] = kUpstreamLeafScale;
 				pscale[1] = (std::min)(pscale[1], kUpstreamPrevScale);
@@ -669,6 +725,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			} else {
 				pts.insert(pts.begin(), e);
 				pscale.insert(pscale.begin(), waterEnd ? kMouthFlareScale : (frontStock ? kUpstreamTipScale : 0.06f));
+			}
 			}
 		}
 		if (extendBack) {
@@ -886,8 +943,18 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			const float origZ = hv * g.sz / 255.0f;
 			const Seg& bs = segs[bestSeg];
 			const float waterZ = bs.a.surfaceZ + (bs.b.surfaceZ - bs.a.surfaceZ) * bestT;
-			// Match the ribbon's linear interpolation between section widths.
-			const float sc = bs.a.scale + (bs.b.scale - bs.a.scale) * bestT;
+			// Match the ribbon's linear interpolation between section widths,
+			// including the independent left/right bank factors. Use the side
+			// of the nearest section the sample lies on.
+			const float adx = bs.b.centre.x - bs.a.centre.x, ady = bs.b.centre.y - bs.a.centre.y;
+			const float alen = std::sqrt(adx * adx + ady * ady);
+			const float anx = alen > 1e-6f ? -ady / alen : 0.0f, any = alen > 1e-6f ? adx / alen : 1.0f;
+			const float lat = (px - (bs.a.centre.x + adx * bestT)) * anx +
+			                  (py - (bs.a.centre.y + ady * bestT)) * any;
+			const float factor = lat >= 0.0f
+			    ? bs.a.leftFactor + (bs.b.leftFactor - bs.a.leftFactor) * bestT
+			    : bs.a.rightFactor + (bs.b.rightFactor - bs.a.rightFactor) * bestT;
+			const float sc = (bs.a.scale + (bs.b.scale - bs.a.scale) * bestT) * factor;
 			if (d >= kCarveOuterRadius * sc) continue;
 			const float destZ = BankCarveZ(d, sc, waterZ, origZ);
 			if (destZ >= origZ) continue;
