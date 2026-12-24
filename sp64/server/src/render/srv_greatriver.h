@@ -240,8 +240,39 @@ inline float CoastCarveWeight(uint16_t height, const c5r::heightfield::HeightGri
 	return BankSmooth((drawnZ - g.waterZ) / kCoastCarveFade);
 }
 
+// A thin-river confluence must not keep the main river's old bank fade on the
+// interior side of the junction. Return a per-section, per-side weight that
+// moves uv1.y towards the opaque centre of the stock river atlas. The other
+// bank and all sections beyond the short junction zone are untouched.
+inline std::vector<std::array<float, 2>> JunctionBankWeights(
+    const RiverPath& main, const std::vector<BankSection>& sections, const std::vector<RiverPath>& paths)
+{
+	std::vector<std::array<float, 2>> weights(sections.size(), {0.0f, 0.0f});
+	if (sections.empty()) return weights;
+	for (const RiverPath& branch : paths) {
+		if (&branch == &main || branch.waterPriority < 2 || branch.pts.size() < 2) continue;
+		const P2& root = branch.pts.front();
+		size_t nearest = 0;
+		float best = 1e30f;
+		for (size_t i = 0; i < sections.size(); ++i) {
+			const float dx = root.x - sections[i].centre.x, dy = root.y - sections[i].centre.y;
+			const float d2 = dx * dx + dy * dy;
+			if (d2 < best) { best = d2; nearest = i; }
+		}
+		const float dx = branch.pts[1].x - root.x, dy = branch.pts[1].y - root.y;
+		const int side = dx * sections[nearest].normal.x + dy * sections[nearest].normal.y >= 0.0f ? 0 : 1;
+		for (size_t i = 0; i < sections.size(); ++i) {
+			const float distance = std::fabs(sections[i].along - sections[nearest].along);
+			const float weight = 1.0f - BankSmooth(distance / 8.0f);
+			weights[i][side] = (std::max)(weights[i][side], weight);
+		}
+	}
+	return weights;
+}
+
 inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
-                         const RiverPath& rp, const std::vector<BankSection>& sections)
+                         const RiverPath& rp, const std::vector<BankSection>& sections,
+                         const std::vector<std::array<float, 2>>* junctionBanks = nullptr)
 {
 	const size_t n = sections.size();
 	if (n < 2) return;
@@ -262,10 +293,15 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 			// the stock thin-river mesh.
 			// uv1 (diffuse + alpha, clamp): along normalised 0..1 (fades at both
 			// ends), across 0/1.
+			float across = side == 0 ? 1.0f : 0.0f;
+			if (junctionBanks && i < junctionBanks->size()) {
+				const float weight = (*junctionBanks)[i][side];
+				across += (0.5f - across) * weight;
+			}
 			vertices.push_back({q.x, q.y, bank.surfaceZ,
 			                     bank.along * kUv0AlongPerWorld,
 			                     0.5f + (side == 0 ? hw : -hw) * kUv0AcrossPerWorld,
-			                     uvAlongX, side == 0 ? 1.0f : 0.0f, 0.0f});
+			                     uvAlongX, across, 0.0f});
 		}
 	}
 	std::vector<junction::Triangle> triangles;
@@ -760,7 +796,15 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	});
 	junction::Coverage coverage;
 	for (const RiverPath& rp : paths)
-		AppendRibbon(out, coverage, rp, BuildBankSections(rp, g));
+	{
+		const auto sections = BuildBankSections(rp, g);
+		if (rp.waterPriority == 0) {
+			const auto weights = JunctionBankWeights(rp, sections, paths);
+			AppendRibbon(out, coverage, rp, sections, &weights);
+		} else {
+			AppendRibbon(out, coverage, rp, sections);
+		}
+	}
 	if (!out.ib.empty()) {
 		out.stride = 32;
 		out.indexFormat = DXGI_FORMAT_R32_UINT;
