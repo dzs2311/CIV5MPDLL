@@ -40,8 +40,9 @@ static const float kRibbonWidth = 16.0f;
 static const float kRibbonHalfWidth = 8.0f;
 static const float kCarveBedHalfWidth = 5.5f;
 static const float kCarveOuterRadius = 18.0f;
-static const float kCarveDepth = 1.30f;
+static const float kCarveDepth = 0.55f;         // underwater only; keep a shallow bed
 static const float kRiverSurfaceDrop = 0.90f;
+static const float kCoastCarveFade = 0.65f;     // height above the receiving water plane
 // Stock thin-river uv0 calibration from the tapped mesh vertices: uv0 is an
 // along/across parameterisation, about 0.0111 per world unit along the river
 // and 0.0473 per world unit across.  The LEAN ripple textures use uv0.
@@ -170,44 +171,100 @@ inline float RiverSurfaceZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 	return (std::max)(z - kRiverSurfaceDrop, g.waterZ);
 }
 
-inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
-                         const RiverPath& rp, float halfWidth,
-                         const std::vector<float>& zs)
+struct BankSection {
+	P2 centre, normal;
+	float along, scale, surfaceZ;
+	float ribbonHalf() const { return kRibbonHalfWidth * scale; }
+};
+
+inline float BankSmooth(float t)
 {
-	const std::vector<P2>& path = rp.pts;
-	if (path.size() < 2 || path.size() != zs.size()) return;
+	t = (std::max)(0.0f, (std::min)(1.0f, t));
+	return t * t * (3.0f - 2.0f * t);
+}
+
+// Sample both sides from the same cross sections for water and terrain. The
+// two wavelengths push the banks sideways around the original stem with no
+// change to the authored width/taper. Leave the last few units untouched so
+// neither the position nor the tangent of a dock/mouth changes. Branches keep
+// their existing shape and UVs.
+inline std::vector<BankSection> BuildBankSections(const RiverPath& rp, const c5r::heightfield::HeightGrid& g)
+{
+	std::vector<BankSection> sections;
+	const auto& path = rp.pts;
 	const size_t n = path.size();
-	std::vector<junction::Vertex> vertices;
-	vertices.reserve(n * 2);
+	if (n < 2) return sections;
 	std::vector<float> cum(n, 0.0f);
 	for (size_t i = 1; i < n; ++i) {
 		const float dx = path[i].x - path[i - 1].x, dy = path[i].y - path[i - 1].y;
 		cum[i] = cum[i - 1] + std::sqrt(dx * dx + dy * dy);
 	}
+	sections.reserve(n);
 	for (size_t i = 0; i < n; ++i) {
-		const P2& p = path[i];
-		const float z = zs[i];
-		const float sc = i < rp.scale.size() ? rp.scale[i] : 1.0f;
-		const float hw = halfWidth * sc;
 		const P2& a = path[i == 0 ? i : i - 1];
 		const P2& b = path[i + 1 == n ? i : i + 1];
-		float tx = b.x - a.x, ty = b.y - a.y;
-		const float l = std::sqrt(tx * tx + ty * ty);
-		if (l > 1e-6f) { tx /= l; ty /= l; } else { tx = 1; ty = 0; }
-		const float nx = -ty, ny = tx;
-		const P2 left{p.x + nx * hw, p.y + ny * hw};
-		const P2 right{p.x - nx * hw, p.y - ny * hw};
+		const float dx = b.x - a.x, dy = b.y - a.y;
+		const float length = std::sqrt(dx * dx + dy * dy);
+		const P2 normal = length > 1e-6f ? P2{-dy / length, dx / length} : P2{0.0f, 1.0f};
+		const float scale = i < rp.scale.size() ? rp.scale[i] : 1.0f;
+		const float endDist = (std::min)(cum[i], cum.back() - cum[i]);
+		const float s = cum[i];
+		const float shift = rp.waterPriority == 0 ?
+		    scale * BankSmooth((endDist - 5.0f) / 23.0f) *
+		    (1.05f * std::sin(s / 6.3f) + 0.55f * std::sin(s / 13.7f + 0.8f)) : 0.0f;
+		const P2& p = path[i];
+		sections.push_back({{p.x + normal.x * shift, p.y + normal.y * shift}, normal,
+		                    s, scale, RiverSurfaceZ(g, p)});
+	}
+	return sections;
+}
+
+inline float BankCarveZ(float distance, float scale, float surfaceZ, float origZ)
+{
+	const float bedHalf = kCarveBedHalfWidth * scale;
+	const float ribbonHalf = kRibbonHalfWidth * scale;
+	const float outer = kCarveOuterRadius * scale;
+	const float bedZ = surfaceZ - kCarveDepth * (0.4f + 0.6f * scale);
+	if (distance <= bedHalf) return bedZ;
+	if (distance <= ribbonHalf)
+		return bedZ + (surfaceZ - bedZ) * BankSmooth((distance - bedHalf) / (ribbonHalf - bedHalf));
+	return surfaceZ + (origZ - surfaceZ) * BankSmooth((distance - ribbonHalf) / (outer - ribbonHalf));
+}
+
+inline float CoastCarveWeight(uint16_t height, const c5r::heightfield::HeightGrid& g)
+{
+	// TerrainShader draws the high byte at g.sz per step. The original visible
+	// shoreline is a better protection boundary than the rectangular storage
+	// block a sample happens to fall in, or even the hex edge. Leave its wet
+	// side untouched, and taper lowering on the dry side into that boundary.
+	const float drawnZ = static_cast<float>(height >> 8) * g.sz;
+	return BankSmooth((drawnZ - g.waterZ) / kCoastCarveFade);
+}
+
+inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
+                         const RiverPath& rp, const std::vector<BankSection>& sections)
+{
+	const size_t n = sections.size();
+	if (n < 2) return;
+	std::vector<junction::Vertex> vertices;
+	vertices.reserve(n * 2);
+	for (size_t i = 0; i < n; ++i) {
+		const BankSection& bank = sections[i];
+		const P2& p = bank.centre;
+		const float hw = bank.ribbonHalf();
+		const P2 left{p.x + bank.normal.x * hw, p.y + bank.normal.y * hw};
+		const P2 right{p.x - bank.normal.x * hw, p.y - bank.normal.y * hw};
 		const float uvAlongX = i < rp.uvAlong.size()
 		                           ? rp.uvAlong[i]
-		                           : (cum[i] / (cum[n - 1] > 1e-6f ? cum[n - 1] : 1.0f));
+		                           : (bank.along / (sections.back().along > 1e-6f ? sections.back().along : 1.0f));
 		for (int side = 0; side < 2; ++side) {
 			const P2& q = side == 0 ? left : right;
 			// uv0 (LEAN ripple, wrap): along/across in world units, scaled like
 			// the stock thin-river mesh.
 			// uv1 (diffuse + alpha, clamp): along normalised 0..1 (fades at both
 			// ends), across 0/1.
-			vertices.push_back({q.x, q.y, z,
-			                     cum[i] * kUv0AlongPerWorld,
+			vertices.push_back({q.x, q.y, bank.surfaceZ,
+			                     bank.along * kUv0AlongPerWorld,
 			                     0.5f + (side == 0 ? hw : -hw) * kUv0AcrossPerWorld,
 			                     uvAlongX, side == 0 ? 1.0f : 0.0f, 0.0f});
 		}
@@ -807,13 +864,8 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 		return a.waterPriority < b.waterPriority;
 	});
 	junction::Coverage coverage;
-	for (const RiverPath& rp : paths) {
-		if (rp.pts.size() < 2) continue;
-		std::vector<float> zs;
-		zs.reserve(rp.pts.size());
-		for (const P2& p : rp.pts) zs.push_back(RiverSurfaceZ(g, p));
-		AppendRibbon(out, coverage, rp, kRibbonHalfWidth, zs);
-	}
+	for (const RiverPath& rp : paths)
+		AppendRibbon(out, coverage, rp, BuildBankSections(rp, g));
 	if (!out.ib.empty()) {
 		out.stride = 32;
 		out.indexFormat = DXGI_FORMAT_R32_UINT;
@@ -825,10 +877,9 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	}
 }
 
-// Carves the same centre paths into the height field: the water surface follows the
-// original terrain along the centreline; the bed is kCarveDepth below it, the
-// underwater slope reaches the surface at kRibbonHalfWidth and the visible bank rises
-// to the original terrain at kCarveOuterRadius.
+// Carve underneath the same cross sections as the ribbon. The submerged bed
+// is shallow; the visible shoulder rises from the ribbon edge to the original
+// terrain at the outer radius.
 inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                          c5r::heightfield::HeightGrid& g)
 {
@@ -839,17 +890,15 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return false;
 
-	struct Seg { P2 a, b; float za, zb; float sa, sb; };
+	struct Seg { BankSection a, b; };
 	std::vector<Seg> segs;
 	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
 	for (const RiverPath& rp : paths) {
-		const std::vector<P2>& path = rp.pts;
-		for (size_t i = 0; i + 1 < path.size(); ++i) {
-			const P2& a = path[i];
-			const P2& b = path[i + 1];
-			const float sa = i < rp.scale.size() ? rp.scale[i] : 1.0f;
-			const float sb = i + 1 < rp.scale.size() ? rp.scale[i + 1] : 1.0f;
-			segs.push_back({a, b, RiverSurfaceZ(g, a), RiverSurfaceZ(g, b), sa, sb});
+		const auto sections = BuildBankSections(rp, g);
+		for (size_t i = 0; i + 1 < sections.size(); ++i) {
+			const P2& a = sections[i].centre;
+			const P2& b = sections[i + 1].centre;
+			segs.push_back({sections[i], sections[i + 1]});
 			minx = (std::min)(minx, (std::min)(a.x, b.x));
 			maxx = (std::max)(maxx, (std::max)(a.x, b.x));
 			miny = (std::min)(miny, (std::min)(a.y, b.y));
@@ -864,61 +913,38 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	const int r0 = std::max(0, static_cast<int>(std::floor((miny + g.oy) / g.sy)) - 1);
 	const int r1 = std::min(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((maxy + g.oy) / g.sy)) + 1);
 	bool changed = false;
-	const int sp = static_cast<int>(c5r::heightfield::kSamplesPerPlot);
-	const int marginLeft = static_cast<int>(c5r::heightfield::marginLeft(g.wrapX));
 	for (int r = r0; r <= r1; ++r) {
-		const int plotY = r / sp - 2;
-		if (plotY < 0 || plotY >= static_cast<int>(h)) continue;
 		const float py = r * g.sy - g.oy;
 		for (int c = c0; c <= c1; ++c) {
-			int plotX = c / sp - marginLeft;
-			if (g.wrapX) plotX = ((plotX % static_cast<int>(w)) + static_cast<int>(w)) % static_cast<int>(w);
-			else if (plotX < 0 || plotX >= static_cast<int>(w)) continue;
-			// Never carve water plots (sea/lake): lowering the sea bed near the
-			// mouth showed as a dark triangular fan through the transparent water.
-			if (recs[static_cast<size_t>(plotY) * w + static_cast<size_t>(plotX)].plotType == 3)
-				continue;
+			uint16_t& hv = g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)];
+			const float weight = CoastCarveWeight(hv, g);
+			if (weight <= 0.0f) continue;
 			const float px = c * g.sx - g.ox;
 			float dmin2 = 1e30f;
 			size_t bestSeg = 0;
 			float bestT = 0.0f;
 			for (size_t si = 0; si < segs.size(); ++si) {
-				const Seg& s = segs[si];
-				const float dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
+				const P2& a = segs[si].a.centre;
+				const P2& b = segs[si].b.centre;
+				const float dx = b.x - a.x, dy = b.y - a.y;
 				const float dd = dx * dx + dy * dy;
-				float t = dd > 1e-9f ? ((px - s.a.x) * dx + (py - s.a.y) * dy) / dd : 0.0f;
+				float t = dd > 1e-9f ? ((px - a.x) * dx + (py - a.y) * dy) / dd : 0.0f;
 				t = std::min(1.0f, std::max(0.0f, t));
-				const float ex = s.a.x + t * dx - px, ey = s.a.y + t * dy - py;
+				const float ex = a.x + t * dx - px, ey = a.y + t * dy - py;
 				const float d2 = ex * ex + ey * ey;
 				if (d2 < dmin2) { dmin2 = d2; bestSeg = si; bestT = t; }
 			}
 			if (dmin2 > kCarveOuterRadius * kCarveOuterRadius) continue;
 			const float d = std::sqrt(dmin2);
-			uint16_t& hv = g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)];
 			const float origZ = hv * g.sz / 255.0f;
 			const Seg& bs = segs[bestSeg];
-			const float waterZ = bs.za + (bs.zb - bs.za) * bestT;
-			const float ts = bestT * bestT * (3.0f - 2.0f * bestT);
-			const float sc = std::max(0.05f, bs.sa + (bs.sb - bs.sa) * ts);
-			const float bedHalf = kCarveBedHalfWidth * sc;
-			const float ribbonHalf = kRibbonHalfWidth * sc;
-			const float outer = kCarveOuterRadius * sc;
-			const float depth = kCarveDepth * (0.4f + 0.6f * sc);
-			const float bedZ = waterZ - depth;
-			if (origZ <= bedZ + 0.05f) continue;
-			float z;
-			if (d <= bedHalf) {
-				z = bedZ;
-			} else if (d <= ribbonHalf) {
-				float t = (d - bedHalf) / (ribbonHalf - bedHalf);
-				t = std::min(1.0f, std::max(0.0f, t));
-				const float sm = t * t * (3.0f - 2.0f * t);
-				z = bedZ + (waterZ - bedZ) * sm;
-			} else {
-				float t = (d - ribbonHalf) / (outer - ribbonHalf);
-				t = std::min(1.0f, std::max(0.0f, t));
-				z = waterZ + (origZ - waterZ) * (t * t * (3.0f - 2.0f * t));
-			}
+			const float waterZ = bs.a.surfaceZ + (bs.b.surfaceZ - bs.a.surfaceZ) * bestT;
+			// Match the ribbon's linear interpolation between section widths.
+			const float sc = bs.a.scale + (bs.b.scale - bs.a.scale) * bestT;
+			if (d >= kCarveOuterRadius * sc) continue;
+			const float destZ = BankCarveZ(d, sc, waterZ, origZ);
+			if (destZ >= origZ) continue;
+			const float z = origZ + (destZ - origZ) * weight;
 			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);
 			const uint16_t nv = static_cast<uint16_t>(nh < 0 ? 0 : (nh > 65535 ? 65535 : nh));
 			if (nv < hv) { hv = nv; changed = true; }
