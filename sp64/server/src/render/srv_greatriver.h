@@ -726,8 +726,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		for (size_t oi = 0; oi < order.size(); ++oi) {
 			const size_t ti = order[oi];
-			// A branch chain's first tile is already covered by the stem.
-			if (oi == 0 && !extendFront) continue;
+			// The upstream tile already has a direct stock continuation. Do not
+			// turn another surviving edge of the same source junction into a
+			// second, side-on connector. Later tiles may still join thin rivers.
+			if (oi == 0 && extendFront && !frontWet) continue;
 			addThinRiverBranches(mainPath, ti, out);
 		}
 		out.push_back(std::move(mainPath));
