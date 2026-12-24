@@ -29,6 +29,7 @@ struct RiverPath {
 	std::vector<P2> pts;
 	std::vector<float> scale;   // per-point width factor (1 = full Great River width)
 	bool bankDecal = true;      // false for narrow tributary connectors
+	float uvAlong0 = 0.0f;      // uv1.x at pts[0]; shared with the host river at a junction
 };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
@@ -38,6 +39,9 @@ static const float kCarveBedHalfWidth = 5.5f;
 static const float kCarveOuterRadius = 18.0f;
 static const float kCarveDepth = 1.30f;
 static const float kRiverSurfaceDrop = 0.90f;
+// Stock river mesh calibration (first 12 vertices of the tapped thin river:
+// uv1.x advances 0.0131 per 1.438 world units along the river).
+static const float kUvAlongPerWorld = 0.0091f;
 static const float kEndExtensionWorld = 28.0f;
 // At an upstream connector to the original thin river the channel narrows
 // from the full Great River width to this fraction of it.
@@ -185,11 +189,13 @@ inline void AppendRibbon(c5r::water::Mesh& m, const RiverPath& rp, float halfWid
 		const P2 right{p.x - nx * hw, p.y - ny * hw};
 		for (int side = 0; side < 2; ++side) {
 			const P2& q = side == 0 ? left : right;
-			// The stock river mesh UVs (read from the live tap): uv0 = world/64,
-			// uv1 = (along the river / 64, across 0 or 1). Matching it keeps the
-			// water texture continuous where the Great River meets thin rivers.
+			// uv1 (sampled by the stock shader for river_diffuse_new and
+			// river_alpha_new): x = distance along the river, y = across 0/1.
+			// uvAlong0 is shared with the host ribbon at a junction so the water
+			// texture phase continues across branches and connectors.
 			const float vtx[8] = {q.x, q.y, z, q.x / 64.0f, q.y / 64.0f,
-			                     cum[i] / 64.0f, side == 0 ? 1.0f : 0.0f, 0.0f};
+			                     rp.uvAlong0 + cum[i] * kUvAlongPerWorld,
+			                     side == 0 ? 1.0f : 0.0f, 0.0f};
 			const uint8_t* bytes = reinterpret_cast<const uint8_t*>(vtx);
 			m.vb.insert(m.vb.end(), bytes, bytes + sizeof(vtx));
 		}
@@ -364,6 +370,39 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		return {b.x + ox * kEndExtensionWorld, b.y + oy * kEndExtensionWorld};
 	};
 
+	// Along-coordinate (uv1.x) at a point of a ribbon, for sharing the water
+	// texture phase with branches that leave there.
+	auto alongAt = [&](const RiverPath& rp, size_t idx) -> float {
+		float s = 0.0f;
+		const size_t lim = rp.pts.empty() ? 0 : (std::min)(idx, rp.pts.size() - 1);
+		for (size_t k = 1; k <= lim; ++k) {
+			const float dx = wrapDelta(rp.pts[k].x - rp.pts[k - 1].x), dy = rp.pts[k].y - rp.pts[k - 1].y;
+			s += std::sqrt(dx * dx + dy * dy);
+		}
+		return rp.uvAlong0 + s * kUvAlongPerWorld;
+	};
+	// Start a branch on the host ribbon's edge instead of its centerline: the
+	// ribbons then touch at the bank instead of overlapping and alpha-blending
+	// twice inside the main channel.
+	auto mainEdgeStart = [&](const RiverPath& main, size_t nearI, const P2& target, P2& out) {
+		const P2& P0 = main.pts[nearI];
+		const P2& Pa = main.pts[nearI == 0 ? nearI : nearI - 1];
+		const P2& Pb = main.pts[nearI + 1 == main.pts.size() ? nearI : nearI + 1];
+		float tx = wrapDelta(Pb.x - Pa.x), ty = Pb.y - Pa.y;
+		const float tl = std::sqrt(tx * tx + ty * ty);
+		if (tl <= 1e-6f) { tx = 1.0f; ty = 0.0f; } else { tx /= tl; ty /= tl; }
+		const float dx = wrapDelta(target.x - P0.x), dy = target.y - P0.y;
+		const float dist = std::sqrt(dx * dx + dy * dy);
+		if (dist <= 1e-6f) { out = P0; return; }
+		const float ux = dx / dist, uy = dy / dist;
+		const float sinA = std::fabs(tx * uy - ty * ux);
+		const float half = kRibbonHalfWidth * (nearI < main.scale.size() ? main.scale[nearI] : 1.0f);
+		float off = half * 0.92f / (std::max)(sinA, 0.32f);
+		off = (std::min)(off, half * 2.2f);
+		if (off > dist * 0.75f) off = dist * 0.75f;
+		out = {P0.x + ux * off, P0.y + uy * off};
+	};
+
 	// Reconnect surviving thin rivers around the converted chain. The generator
 	// clears every edge of a Great River plot, so a thin river that reaches the
 	// chain ends at a VERTEX of a chain hex. For each such vertex, grow a narrow
@@ -405,15 +444,21 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (dist < 6.0f) continue;
 			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
 			// quadratic Bezier: tangential control point, then bend to the vertex
-			const P2 C{P0.x + tx * dist * 0.45f, P0.y + ty * dist * 0.45f};
+			P2 S;
+			mainEdgeStart(main, nearI, V, S);
+			const float sdx = wrapDelta(V.x - S.x), sdy = V.y - S.y;
+			const float sdist = std::sqrt(sdx * sdx + sdy * sdy);
+			if (sdist < 5.0f) continue;
+			const P2 C{S.x + tx * sdist * 0.45f, S.y + ty * sdist * 0.45f};
 			RiverPath br;
 			br.bankDecal = false;
+			br.uvAlong0 = alongAt(main, nearI);
 			const int steps = 10;
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
 				const float u = 1.0f - t;
-				br.pts.push_back({u * u * P0.x + 2 * u * t * C.x + t * t * V.x,
-				                  u * u * P0.y + 2 * u * t * C.y + t * t * V.y});
+				br.pts.push_back({u * u * S.x + 2 * u * t * C.x + t * t * V.x,
+				                  u * u * S.y + 2 * u * t * C.y + t * t * V.y});
 				const float s0 = nearI < main.scale.size() ? main.scale[nearI] : 1.0f;
 				br.scale.push_back(s0 * (kBranchStartScale + (kBranchEndScale - kBranchStartScale) * t));
 			}
@@ -465,9 +510,15 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float dist = std::sqrt(dx * dx + dy * dy);
 			if (dist < 6.0f) continue;
 			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
-			const P2 C{P0.x + tx * dist * 0.45f, P0.y + ty * dist * 0.45f};
+			P2 S;
+			mainEdgeStart(main, nearI, M, S);
+			const float sdx = wrapDelta(M.x - S.x), sdy = M.y - S.y;
+			const float sdist = std::sqrt(sdx * sdx + sdy * sdy);
+			if (sdist < 5.0f) continue;
+			const P2 C{S.x + tx * sdist * 0.45f, S.y + ty * sdist * 0.45f};
 			RiverPath br;
 			br.bankDecal = false;
+			br.uvAlong0 = alongAt(main, nearI);
 			const float s0 = nearI < main.scale.size() ? main.scale[nearI] : 1.0f;
 			const float startScale = leaf ? kMouthStartScale : kBranchStartScale;
 			const float endScale = leaf ? kMouthEndScale : kBranchEndScale;
@@ -475,8 +526,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
 				const float u = 1.0f - t;
-				br.pts.push_back({u * u * P0.x + 2 * u * t * C.x + t * t * M.x,
-				                  u * u * P0.y + 2 * u * t * C.y + t * t * M.y});
+				br.pts.push_back({u * u * S.x + 2 * u * t * C.x + t * t * M.x,
+				                  u * u * S.y + 2 * u * t * C.y + t * t * M.y});
 				br.scale.push_back(s0 * (startScale + (endScale - startScale) * t));
 			}
 			out.push_back(std::move(br));
@@ -486,12 +537,13 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	// Build one smooth chain path (with optional thin-river / water branches)
 	// and append it to out. order is the tile sequence; baseScales per tile.
 	auto makeChainPath = [&](const std::vector<size_t>& order, const std::vector<float>& baseScales,
-	                         bool extendFront, bool extendBack, std::vector<RiverPath>& out) {
+	                         bool extendFront, bool extendBack, float uvAlong0,
+	                         const P2* startOverride, std::vector<RiverPath>& out) {
 		if (order.size() < 2) return;
 		std::vector<P2> pts;
 		std::vector<float> pscale;
 		for (size_t i = 0; i < order.size(); ++i) {
-			pts.push_back(centre[order[i]]);
+			pts.push_back(i == 0 && startOverride ? *startOverride : centre[order[i]]);
 			pscale.push_back(i < baseScales.size() ? baseScales[i] : 1.0f);
 		}
 		size_t frontWater = static_cast<size_t>(-1), backWater = static_cast<size_t>(-1);
@@ -544,6 +596,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		std::vector<float> smoothScales;
 		Chaikin(pts, pscale, 2, smoothPts, smoothScales);
 		RiverPath mainPath = SampleSmooth(smoothPts, smoothScales, 3);
+		mainPath.uvAlong0 = uvAlong0;
 		for (size_t oi = 0; oi < order.size(); ++oi) {
 			const size_t ti = order[oi];
 			// A branch chain's first tile is the junction already covered by the
@@ -601,7 +654,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			}
 			if (order.size() >= 2)
 				makeChainPath(order, std::vector<float>(order.size(), 1.0f),
-				              degree[order.front()] == 1, degree[order.back()] == 1, paths);
+				              degree[order.front()] == 1, degree[order.back()] == 1, 0.0f, nullptr, paths);
 			continue;
 		}
 		// Branched component: the main stem is the tree diameter between two
@@ -646,7 +699,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (stemOrder.size() < 2) continue;
 			std::vector<uint8_t> inStem(n, 0);
 			for (const size_t i : stemOrder) inStem[i] = 1;
-			makeChainPath(stemOrder, std::vector<float>(stemOrder.size(), 1.0f), true, true, paths);
+			makeChainPath(stemOrder, std::vector<float>(stemOrder.size(), 1.0f), true, true, 0.0f, nullptr, paths);
+			const RiverPath stemMain = paths.back();
 			std::vector<uint8_t> branchSeen(n, 0);
 			for (const size_t s : stemOrder) {
 				for (int d = 0; d < 6; ++d) {
@@ -683,7 +737,17 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 						const float t = m > 1 ? static_cast<float>(i - 1) / static_cast<float>(m - 1) : 0.0f;
 						scales[i] = 0.82f + (0.45f - 0.82f) * t;
 					}
-					makeChainPath(br, scales, false, true, paths);
+					size_t nj = 0;
+					float nd2 = 1e30f;
+					for (size_t k = 0; k < stemMain.pts.size(); ++k) {
+						const float jx = wrapDelta(centre[br[0]].x - stemMain.pts[k].x), jy = centre[br[0]].y - stemMain.pts[k].y;
+						const float d2 = jx * jx + jy * jy;
+						if (d2 < nd2) { nd2 = d2; nj = k; }
+					}
+					P2 branchStart = centre[br[0]];
+					mainEdgeStart(stemMain, nj, centre[br[1]], branchStart);
+					const float branchAlong = alongAt(stemMain, nj);
+					makeChainPath(br, scales, false, true, branchAlong, &branchStart, paths);
 				}
 			}
 		}
