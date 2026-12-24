@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <set>
+#include <utility>
 #include <vector>
 #include "c5r/arc/arc.h"
 #include "c5r/heightfield/heightfield.h"
@@ -264,7 +266,9 @@ inline std::vector<std::array<float, 2>> JunctionBankWeights(
 	if (sections.empty()) return weights;
 	for (const RiverPath& branch : paths) {
 		if (&branch == &main || branch.waterPriority < 2 || branch.pts.size() < 2) continue;
-		const P2& root = branch.pts.front();
+		// The branch runs from the thin river vertex to its attach point on the
+		// main bank; the attach point is the last point.
+		const P2& root = branch.pts.back();
 		size_t nearest = 0;
 		float best = 1e30f;
 		for (size_t i = 0; i < sections.size(); ++i) {
@@ -272,7 +276,8 @@ inline std::vector<std::array<float, 2>> JunctionBankWeights(
 			const float d2 = dx * dx + dy * dy;
 			if (d2 < best) { best = d2; nearest = i; }
 		}
-		const float dx = branch.pts[1].x - root.x, dy = branch.pts[1].y - root.y;
+		const size_t prev = branch.pts.size() - 2;
+		const float dx = branch.pts[prev].x - root.x, dy = branch.pts[prev].y - root.y;
 		const int side = dx * sections[nearest].normal.x + dy * sections[nearest].normal.y >= 0.0f ? 0 : 1;
 		for (size_t i = 0; i < sections.size(); ++i) {
 			const float distance = std::fabs(sections[i].along - sections[nearest].along);
@@ -605,12 +610,19 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	};
 	// Give sibling ribbons a common interior start; BuildMesh clips their
 	// actual triangle footprints instead of estimating where the bank lies.
+	// One branch per surviving thin-river edge: an edge can touch the chain at
+	// both of its endpoints (a river running parallel to the chain), and two
+	// chain tiles would otherwise each draw a connector to the same edge.
+	std::set<std::pair<size_t, size_t>> usedThinEdges;
 
 	// Reconnect surviving thin rivers around the converted chain. The generator
 	// clears every edge of a Great River plot, so a thin river that reaches the
-	// chain ends at a VERTEX of a chain hex. For each such vertex, grow a narrow
-	// branch from the main channel's nearest point towards that vertex, leaving
-	// the main channel tangentially so it reads as a confluence, not a spoke.
+	// chain ends at a VERTEX of a chain hex. Every one of the six vertices is
+	// checked, so a tributary arriving from any edge of the hex is handled. The
+	// branch leaves the vertex along the thin river and merges into the main
+	// heading DOWNSTREAM (the direction of increasing main index), never back
+	// upstream: the attachment point is shifted downstream of the nearest point
+	// and the end tangent is the main's downstream tangent.
 	auto addThinRiverBranches = [&](const RiverPath& main, size_t tile, std::vector<RiverPath>& out) {
 		if (main.pts.size() < 2 || !great[tile]) return;
 		const auto mainSections = BuildBankSections(main, g);
@@ -621,6 +633,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (recs[A].plotType == 3 || recs[B].plotType == 3) continue;
 			const int dAB = directionBetween(A, B);
 			if (dAB < 0 || !edgeRiver(A, dAB)) continue;
+			// The chain tile's own river edge (the preserved source edge) is
+			// already the direct continuation through leafExtension.
+			if (edgeRiver(tile, v) || edgeRiver(tile, (v + 1) % 6)) continue;
+			const std::pair<size_t, size_t> edgeKey = (std::min)(A, B) == A
+			    ? std::make_pair(A, B) : std::make_pair(B, A);
+			if (usedThinEdges.count(edgeKey)) continue;
 			const P2& g = centre[tile];
 			const float ax = wrapDelta(centre[A].x - g.x), ay = centre[A].y - g.y;
 			const float bx = wrapDelta(centre[B].x - g.x), by = centre[B].y - g.y;
@@ -629,6 +647,17 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float dfx = wrapDelta(V.x - main.pts.front().x), dfy = V.y - main.pts.front().y;
 			const float dbx = wrapDelta(V.x - main.pts.back().x), dby = V.y - main.pts.back().y;
 			if (dfx * dfx + dfy * dfy < 36.0f || dbx * dbx + dby * dby < 36.0f) continue;
+			// Tributary direction at the vertex: from the other end of the stock
+			// edge into V (the thin river flows towards the Great River).
+			float tdx = 0.0f, tdy = 0.0f;
+			P2 edgeV[2];
+			if (sharedEdgeVertices(A, B, edgeV) == 2) {
+				const P2& other = (std::fabs(edgeV[0].x - V.x) < 0.01f && std::fabs(edgeV[0].y - V.y) < 0.01f)
+				    ? edgeV[1] : edgeV[0];
+				tdx = V.x - other.x; tdy = V.y - other.y;
+				const float tl2 = std::sqrt(tdx * tdx + tdy * tdy);
+				if (tl2 > 1e-6f) { tdx /= tl2; tdy /= tl2; }
+			}
 			size_t nearI = 0;
 			float nearD2 = 1e30f;
 			for (size_t k = 0; k < main.pts.size(); ++k) {
@@ -637,52 +666,58 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				if (d2 < nearD2) { nearD2 = d2; nearI = k; }
 			}
 			const P2& P0 = main.pts[nearI];
-			const P2& Pa = main.pts[nearI == 0 ? nearI : nearI - 1];
-			const P2& Pb = main.pts[nearI + 1 == main.pts.size() ? nearI : nearI + 1];
-			float tx = wrapDelta(Pb.x - Pa.x), ty = Pb.y - Pa.y;
-			const float tl = std::sqrt(tx * tx + ty * ty);
-			if (tl <= 1e-6f) continue;
-			tx /= tl; ty /= tl;
 			const float dx = wrapDelta(V.x - P0.x), dy = V.y - P0.y;
 			const float dist = std::sqrt(dx * dx + dy * dy);
 			if (dist < 6.0f) continue;
-			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
-			const P2 end{P0.x + dx, P0.y + dy};
-			// quadratic Bezier: tangential control point, then bend to the vertex.
-			// Start on the main channel's bank edge (not its centreline) so the
-			// connector meets the bank without overlapping the channel and the
-			// clipped overlap does not leave visible triangles.
-			P2 S = P0;
-			if (nearI < mainSections.size()) {
-				const BankSection& ms = mainSections[nearI];
+			// Main index increases from source to mouth, so increasing index is
+			// downstream. Attach downstream of the nearest point.
+			const float attachAlong = (std::min)(22.0f, (std::max)(8.0f, dist * 0.75f));
+			size_t sI = nearI;
+			float travelled = 0.0f;
+			while (sI + 1 < main.pts.size() && travelled < attachAlong) {
+				const float sx = wrapDelta(main.pts[sI + 1].x - main.pts[sI].x);
+				const float sy = main.pts[sI + 1].y - main.pts[sI].y;
+				travelled += std::sqrt(sx * sx + sy * sy);
+				++sI;
+			}
+			const P2& Pa = main.pts[sI == 0 ? 0 : sI - 1];
+			const P2& Pb = main.pts[sI + 1 == main.pts.size() ? sI : sI + 1];
+			float tx = wrapDelta(Pb.x - Pa.x), ty = Pb.y - Pa.y;
+			const float tl = std::sqrt(tx * tx + ty * ty);
+			if (tl <= 1e-6f) continue;
+			tx /= tl; ty /= tl;   // downstream tangent at S
+			// Attach on the main bank edge on the tributary's side.
+			P2 S = main.pts[sI];
+			if (sI < mainSections.size()) {
+				const BankSection& ms = mainSections[sI];
 				const float side = (dx * ms.normal.x + dy * ms.normal.y) >= 0.0f ? 1.0f : -1.0f;
 				const float half = side > 0.0f ? ms.leftHalf() : ms.rightHalf();
 				S = {ms.centre.x + ms.normal.x * side * half * 0.94f,
 				     ms.centre.y + ms.normal.y * side * half * 0.94f};
 			}
-			const float sdx = V.x - S.x, sdy = V.y - S.y;
-			const float sdist = std::sqrt(sdx * sdx + sdy * sdy);
-			if (sdist < 4.0f) continue;
-			const P2 C{S.x + tx * sdist * 0.45f, S.y + ty * sdist * 0.45f};
+			const float chord = std::hypot(V.x - S.x, V.y - S.y);
+			if (chord < 4.0f) continue;
+			// Cubic Bezier from the thin river (V) to the bank (S): leaves V along
+			// the tributary, merges into the main along its downstream tangent.
+			const P2 C1{V.x + tdx * chord * 0.40f, V.y + tdy * chord * 0.40f};
+			const P2 C2{S.x - tx * chord * 0.55f, S.y - ty * chord * 0.55f};
 			RiverPath br;
 			br.bankDecal = false;
 			br.waterPriority = 2;
-			const int steps = 10;
+			const int steps = 14;
+			const float s0 = sI < main.scale.size() ? main.scale[sI] : 1.0f;
+			const float rootU = alongAt(main, sI);
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
 				const float u = 1.0f - t;
-				br.pts.push_back({u * u * S.x + 2 * u * t * C.x + t * t * end.x,
-				                  u * u * S.y + 2 * u * t * C.y + t * t * end.y});
-				const float s0 = nearI < main.scale.size() ? main.scale[nearI] : 1.0f;
-				br.scale.push_back(s0 * (kBranchStartScale + (kBranchEndScale - kBranchStartScale) * t));
+				const float w0 = u * u * u, w1 = 3.0f * u * u * t, w2 = 3.0f * u * t * t, w3 = t * t * t;
+				br.pts.push_back({w0 * V.x + w1 * C1.x + w2 * C2.x + w3 * S.x,
+				                  w0 * V.y + w1 * C1.y + w2 * C2.y + w3 * S.y});
+				br.scale.push_back(s0 * (kBranchEndScale + (kBranchStartScale - kBranchEndScale) * t));
+				const float d = std::hypot(S.x - br.pts.back().x, S.y - br.pts.back().y);
+				br.uvAlong.push_back(kStockJoinU + (rootU - kStockJoinU) * junction::endBlend(d, 8.0f));
 			}
-			// Match the host at the root, then use the opaque interior of the
-			// atlas at the stock edge rather than another transparent endcap.
-			const float rootU = alongAt(main, nearI);
-			for (const auto& p : br.pts) {
-				const float d = std::hypot(end.x - p.x, end.y - p.y);
-				br.uvAlong.push_back(rootU + (kStockJoinU - rootU) * junction::endBlend(d, 8.0f));
-			}
+			usedThinEdges.insert(edgeKey);
 			out.push_back(std::move(br));
 		}
 	};
@@ -803,10 +838,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		for (size_t oi = 0; oi < order.size(); ++oi) {
 			const size_t ti = order[oi];
-			// The upstream tile already has a direct stock continuation. Do not
-			// turn another surviving edge of the same source junction into a
-			// second, side-on connector. Later tiles may still join thin rivers.
-			if (oi == 0 && extendFront && !frontWet) continue;
+			// Every tile, including the source tile, may carry thin rivers at its
+			// other vertices. The source vertex itself is skipped inside
+			// addThinRiverBranches because it is already the direct continuation.
 			addThinRiverBranches(mainPath, ti, out);
 		}
 		out.push_back(std::move(mainPath));
