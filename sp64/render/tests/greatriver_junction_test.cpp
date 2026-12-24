@@ -17,6 +17,9 @@ static std::vector<Triangle> strip(Vertex a, Vertex b, Vertex c, Vertex d)
 
 int main()
 {
+	assert(endBlend(100, 5) == 0 && endBlend(5, 5) == 0);
+	assert(endBlend(2.5f, 5) == 0.5f && endBlend(0, 5) == 1);
+	assert(endBlend(-1, 5) == 1);
 	const auto stem = strip(vertex(-40, -5), vertex(40, -5), vertex(40, 5), vertex(-40, 5));
 	const auto sideBranch = strip(vertex(-2, 0), vertex(2, 0), vertex(2, 20), vertex(-2, 20));
 	const auto tangent = strip(vertex(40, -5), vertex(45, -5), vertex(45, 5), vertex(40, 5));

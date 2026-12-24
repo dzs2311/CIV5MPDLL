@@ -13,6 +13,14 @@ using Vertex = std::array<float, 8>;
 using Triangle = std::array<Vertex, 3>;
 using Polygon = std::vector<Vertex>;
 
+// Local endpoint blend: keep the stock alpha atlas out of its endcap columns
+// until the last few world units, regardless of the length of the river.
+inline float endBlend(float distance, float fadeLength)
+{
+	const float t = (std::max)(0.0f, (std::min)(1.0f, 1.0f - distance / fadeLength));
+	return t * t * (3.0f - 2.0f * t);
+}
+
 inline float side(const Vertex& a, const Vertex& b, const Vertex& p)
 {
 	return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);

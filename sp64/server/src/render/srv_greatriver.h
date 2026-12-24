@@ -60,6 +60,9 @@ static const float kUpstreamLeafScale = 0.50f;
 static const float kBranchStartScale = 0.55f;
 static const float kBranchEndScale = 0.30f;
 static const float kUpstreamTaperStop = 28.0f;   // taper completes before the hex edge
+static const float kStockJoinInset = 3.0f;
+static const float kWaterEndFade = 5.0f;
+static const float kStockJoinU = 0.55f;
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
 {
@@ -336,7 +339,19 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		return at(0.5f);
 	};
-	auto leafExtension = [&](size_t leaf, size_t prev, bool& waterEnd, size_t* waterTile) -> P2 {
+	// The remaining stock edge extends from the hex corner towards the centre
+	// of its edge. A short docking overlap avoids putting two fading caps
+	// precisely end to end. Do not reach a different edge or water body.
+	auto stockDock = [&](size_t A, size_t B, const P2& corner) -> P2 {
+		const float dx = wrapDelta(centre[A].x - corner.x) * 0.5f + wrapDelta(centre[B].x - corner.x) * 0.5f;
+		const float dy = (centre[A].y + centre[B].y) * 0.5f - corner.y;
+		const float l = std::sqrt(dx * dx + dy * dy);
+		if (l <= 1e-6f) return corner;
+		const float t = (std::min)(0.5f, kStockJoinInset / l);
+		return {corner.x + dx * t, corner.y + dy * t};
+	};
+	auto leafExtension = [&](size_t leaf, size_t prev, bool& waterEnd, size_t* waterTile, bool& stockEnd) -> P2 {
+		stockEnd = false;
 		const P2& a = centre[prev];
 		const P2& b = centre[leaf];
 		float ox = wrapDelta(b.x - a.x), oy = b.y - a.y;
@@ -385,10 +400,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (vl <= 1e-6f) continue;
 			const float vdot = (vx * ox + vy * oy) / vl;
 			if (!haveVertex || vdot > bestVertexDot) {
-				haveVertex = true; bestVertexDot = vdot; vertexEnd = V;
+				haveVertex = true; bestVertexDot = vdot; vertexEnd = stockDock(A, B, V);
 			}
 		}
 		if (haveVertex) {
+			stockEnd = true;
 			return vertexEnd;
 		}
 		return {b.x + ox * kEndExtensionWorld, b.y + oy * kEndExtensionWorld};
@@ -421,7 +437,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const P2& g = centre[tile];
 			const float ax = wrapDelta(centre[A].x - g.x), ay = centre[A].y - g.y;
 			const float bx = wrapDelta(centre[B].x - g.x), by = centre[B].y - g.y;
-			const P2 V{g.x + (ax + bx) / 3.0f, g.y + (ay + by) / 3.0f};
+			const P2 V = stockDock(A, B, {g.x + (ax + bx) / 3.0f, g.y + (ay + by) / 3.0f});
 			// endpoints already connect through leafExtension
 			const float dfx = wrapDelta(V.x - main.pts.front().x), dfy = V.y - main.pts.front().y;
 			const float dbx = wrapDelta(V.x - main.pts.back().x), dby = V.y - main.pts.back().y;
@@ -459,9 +475,13 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				const float s0 = nearI < main.scale.size() ? main.scale[nearI] : 1.0f;
 				br.scale.push_back(s0 * (kBranchStartScale + (kBranchEndScale - kBranchStartScale) * t));
 			}
-			// Keep the host's uv1.x along the connector: opaque, no fade, and the
-			// water colour matches the main river at the junction.
-			br.uvAlong.assign(br.pts.size(), alongAt(main, nearI));
+			// Match the host at the root, then use the opaque interior of the
+			// atlas at the stock edge rather than another transparent endcap.
+			const float rootU = alongAt(main, nearI);
+			for (const auto& p : br.pts) {
+				const float d = std::hypot(wrapDelta(V.x - p.x), V.y - p.y);
+				br.uvAlong.push_back(rootU + (kStockJoinU - rootU) * junction::endBlend(d, 8.0f));
+			}
 			out.push_back(std::move(br));
 		}
 	};
@@ -525,7 +545,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				                  u * u * S.y + 2 * u * t * C.y + t * t * M.y});
 				br.scale.push_back(s0 * (startScale + (endScale - startScale) * t));
 				// Fade at the receiving water, not across the entire connector.
-				const float fade = (std::max)(0.0f, (t - 0.75f) * 4.0f);
+				const P2& p = br.pts.back();
+				const float fade = junction::endBlend(std::hypot(wrapDelta(M.x - p.x), M.y - p.y), kWaterEndFade);
 				br.uvAlong.push_back(uStart + (1.0f - uStart) * fade);
 			}
 			out.push_back(std::move(br));
@@ -535,7 +556,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	// Build one smooth chain path (with optional thin-river / water branches)
 	// and append it to out. order is the tile sequence; baseScales per tile.
 	auto makeChainPath = [&](const std::vector<size_t>& order, const std::vector<float>& baseScales,
-	                         bool extendFront, bool extendBack, float uvFront, float uvBack,
+	                         bool extendFront, bool extendBack, float uvFront,
 	                         const P2* startOverride, std::vector<RiverPath>& out) {
 		if (order.size() < 2) return;
 		std::vector<P2> pts;
@@ -545,9 +566,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			pscale.push_back(i < baseScales.size() ? baseScales[i] : 1.0f);
 		}
 		size_t frontWater = static_cast<size_t>(-1), backWater = static_cast<size_t>(-1);
+		bool frontStock = false, backStock = false;
+		bool frontWet = false, backWet = false;
 		if (extendFront) {
-			bool waterEnd = false;
-			const P2 e = leafExtension(order.front(), order[1], waterEnd, &frontWater);
+			bool& waterEnd = frontWet;
+			const P2 e = leafExtension(order.front(), order[1], waterEnd, &frontWater, frontStock);
 			const P2& leaf = centre[order.front()];
 			const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 			const float l = std::sqrt(dx * dx + dy * dy);
@@ -560,15 +583,15 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				pts.insert(pts.begin(), mid);
 				pscale.insert(pscale.begin(), kUpstreamTipScale);
 				pts.insert(pts.begin(), e);
-				pscale.insert(pscale.begin(), kUpstreamTipScale);
+				pscale.insert(pscale.begin(), frontStock ? kUpstreamTipScale : 0.06f);
 			} else {
 				pts.insert(pts.begin(), e);
-				pscale.insert(pscale.begin(), waterEnd ? kMouthFlareScale : kUpstreamTipScale);
+				pscale.insert(pscale.begin(), waterEnd ? kMouthFlareScale : (frontStock ? kUpstreamTipScale : 0.06f));
 			}
 		}
 		if (extendBack) {
-			bool waterEnd = false;
-			const P2 e = leafExtension(order.back(), order[order.size() - 2], waterEnd, &backWater);
+			bool& waterEnd = backWet;
+			const P2 e = leafExtension(order.back(), order[order.size() - 2], waterEnd, &backWater, backStock);
 			const P2& leaf = centre[order.back()];
 			const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 			const float l = std::sqrt(dx * dx + dy * dy);
@@ -583,10 +606,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				pts.push_back(mid);
 				pscale.push_back(kUpstreamTipScale);
 				pts.push_back(e);
-				pscale.push_back(kUpstreamTipScale);
+				pscale.push_back(backStock ? kUpstreamTipScale : 0.06f);
 			} else {
 				pts.push_back(e);
-				pscale.push_back(waterEnd ? kMouthFlareScale : kUpstreamTipScale);
+				pscale.push_back(waterEnd ? kMouthFlareScale : (backStock ? kUpstreamTipScale : 0.06f));
 			}
 		}
 		if (pts.size() < 2) return;
@@ -597,21 +620,26 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		mainPath.waterPriority = startOverride ? 1 : 0;
 		{
 			const size_t np = mainPath.pts.size();
-			mainPath.uvAlong.assign(np, uvFront);
-			float total = 0.0f;
+			std::vector<float> arc(np, 0.0f);
 			for (size_t k = 1; k < np; ++k) {
 				const float dx = wrapDelta(mainPath.pts[k].x - mainPath.pts[k - 1].x);
 				const float dy = mainPath.pts[k].y - mainPath.pts[k - 1].y;
-				total += std::sqrt(dx * dx + dy * dy);
+				arc[k] = arc[k - 1] + std::sqrt(dx * dx + dy * dy);
 			}
-			if (total > 1e-6f) {
-				float s = 0.0f;
-				for (size_t k = 1; k < np; ++k) {
-					const float dx = wrapDelta(mainPath.pts[k].x - mainPath.pts[k - 1].x);
-					const float dy = mainPath.pts[k].y - mainPath.pts[k - 1].y;
-					s += std::sqrt(dx * dx + dy * dy);
-					mainPath.uvAlong[k] = uvFront + (uvBack - uvFront) * (s / total);
+			const float total = arc.empty() ? 0.0f : arc.back();
+			for (float s : arc) {
+				const float t = total > 1e-6f ? s / total : 0.0f;
+				const float a = extendFront ? 0.48f : uvFront;
+				float u = a + (0.72f - a) * t;
+				if (extendFront) {
+					const float endU = frontStock ? kStockJoinU : (frontWet ? 1.0f : 0.0f);
+					u += (endU - u) * junction::endBlend(s, frontWet ? kWaterEndFade : 8.0f);
 				}
+				if (extendBack) {
+					const float endU = backStock ? kStockJoinU : (backWet ? 1.0f : 0.0f);
+					u += (endU - u) * junction::endBlend(total - s, backWet ? kWaterEndFade : 8.0f);
+				}
+				mainPath.uvAlong.push_back(u);
 			}
 		}
 		for (size_t oi = 0; oi < order.size(); ++oi) {
@@ -671,7 +699,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			}
 			if (order.size() >= 2)
 				makeChainPath(order, std::vector<float>(order.size(), 1.0f),
-				              degree[order.front()] == 1, degree[order.back()] == 1, 0.0f, 1.0f, nullptr, paths);
+				              degree[order.front()] == 1, degree[order.back()] == 1, 0.0f, nullptr, paths);
 			continue;
 		}
 		// Branched component: the main stem is the tree diameter between two
@@ -716,7 +744,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (stemOrder.size() < 2) continue;
 			std::vector<uint8_t> inStem(n, 0);
 			for (const size_t i : stemOrder) inStem[i] = 1;
-			makeChainPath(stemOrder, std::vector<float>(stemOrder.size(), 1.0f), true, true, 0.0f, 1.0f, nullptr, paths);
+			makeChainPath(stemOrder, std::vector<float>(stemOrder.size(), 1.0f), true, true, 0.0f, nullptr, paths);
 			const RiverPath stemMain = paths.back();
 			std::vector<uint8_t> branchSeen(n, 0);
 			for (const size_t s : stemOrder) {
@@ -762,7 +790,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 					}
 					const P2 branchStart = stemMain.pts[nj];
 					const float branchAlong = alongAt(stemMain, nj);
-					makeChainPath(br, scales, false, true, branchAlong, 0.0f, &branchStart, paths);
+					makeChainPath(br, scales, false, true, branchAlong, &branchStart, paths);
 				}
 			}
 		}
