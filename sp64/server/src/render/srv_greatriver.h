@@ -1,10 +1,8 @@
 // srv_greatriver.h - procedural Great River geometry from the renderer's plot table.
 //
 // A Great River plot is land carrying the feature whose art tag is
-// ART_DEF_FEATURE_SP_GREAT_RIVER.  Each connected component of those plots becomes one
-// continuous centre path (Catmull-Rom for unbranched chains; branch components fall back
-// to straight segments).  The same path drives the water ribbon, the terrain channel
-// and the bank decal layout, so all three agree at bends.
+// ART_DEF_FEATURE_SP_GREAT_RIVER. Each component supplies a smoothed stem and
+// optional branches. The same paths drive the water ribbons and terrain channel.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -20,6 +18,7 @@
 #include "c5r/heightfield/heightfield.h"
 #include "c5r/water/water.h"
 #include "srv_liveterrain_features.h"
+#include "srv_greatriver_clip.h"
 #include "../feed/srv_feed.h"
 
 namespace srvrender { namespace greatriver {
@@ -33,6 +32,7 @@ struct RiverPath {
 	// CLAMP sampler and their alpha fades at both ends of U, so uv1.x must stay
 	// inside 0..1 over the whole ribbon (0 = source fade, 1 = mouth fade).
 	std::vector<float> uvAlong;
+	int waterPriority = 0;     // stem, wide branch, then short thin/water connections
 };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
@@ -167,13 +167,15 @@ inline float RiverSurfaceZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 	return (std::max)(z - kRiverSurfaceDrop, g.waterZ);
 }
 
-inline void AppendRibbon(c5r::water::Mesh& m, const RiverPath& rp, float halfWidth,
+inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
+                         const RiverPath& rp, float halfWidth,
                          const std::vector<float>& zs)
 {
 	const std::vector<P2>& path = rp.pts;
 	if (path.size() < 2 || path.size() != zs.size()) return;
-	const uint32_t baseVertex = static_cast<uint32_t>(m.vb.size() / 32);
 	const size_t n = path.size();
+	std::vector<junction::Vertex> vertices;
+	vertices.reserve(n * 2);
 	std::vector<float> cum(n, 0.0f);
 	for (size_t i = 1; i < n; ++i) {
 		const float dx = path[i].x - path[i - 1].x, dy = path[i].y - path[i - 1].y;
@@ -201,28 +203,31 @@ inline void AppendRibbon(c5r::water::Mesh& m, const RiverPath& rp, float halfWid
 			// the stock thin-river mesh.
 			// uv1 (diffuse + alpha, clamp): along normalised 0..1 (fades at both
 			// ends), across 0/1.
-			const float vtx[8] = {q.x, q.y, z,
+			vertices.push_back({q.x, q.y, z,
 			                     cum[i] * kUv0AlongPerWorld,
 			                     0.5f + (side == 0 ? hw : -hw) * kUv0AcrossPerWorld,
-			                     uvAlongX, side == 0 ? 1.0f : 0.0f, 0.0f};
-			const uint8_t* bytes = reinterpret_cast<const uint8_t*>(vtx);
-			m.vb.insert(m.vb.end(), bytes, bytes + sizeof(vtx));
+			                     uvAlongX, side == 0 ? 1.0f : 0.0f, 0.0f});
 		}
 	}
+	std::vector<junction::Triangle> triangles;
+	triangles.reserve((n - 1) * 2);
 	for (size_t i = 0; i + 1 < n; ++i) {
-		const uint32_t l0 = baseVertex + static_cast<uint32_t>(i * 2), r0 = l0 + 1;
-		const uint32_t l1 = l0 + 2, r1 = l0 + 3;
-		const uint32_t tri[6] = {l0, r0, r1, l0, r1, l1};
-		const uint8_t* bytes = reinterpret_cast<const uint8_t*>(tri);
-		m.ib.insert(m.ib.end(), bytes, bytes + sizeof(tri));
+		const size_t l = i * 2;
+		triangles.push_back({vertices[l], vertices[l + 1], vertices[l + 3]});
+		triangles.push_back({vertices[l], vertices[l + 3], vertices[l + 2]});
 	}
+	coverage.append(triangles, [&](const junction::Triangle& tri) {
+		for (const auto& v : tri) {
+			const uint32_t index = static_cast<uint32_t>(m.vb.size() / 32);
+			const auto* ib = reinterpret_cast<const uint8_t*>(&index);
+			m.ib.insert(m.ib.end(), ib, ib + sizeof(index));
+			const auto* vb = reinterpret_cast<const uint8_t*>(v.data());
+			m.vb.insert(m.vb.end(), vb, vb + v.size() * sizeof(float));
+		}
+	});
 }
 
-// One or more centre paths in world sample coordinates:
-//  - an unbranched component is one Catmull-Rom curve through its tile centres,
-//    with both leaf ends extended towards the hex edge;
-//  - a branch component becomes one straight two-point path per edge plus a leaf
-//    extension (the generator avoids branches for now, so this is a fallback).
+// One or more smoothed centre paths in world sample coordinates.
 inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                        const c5r::heightfield::HeightGrid& g, std::vector<RiverPath>& paths)
 {
@@ -314,6 +319,23 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		return dx;
 	};
+	// The coastline mesh is not necessarily on the hex bisector. Find the
+	// ground/water crossing connected to the receiving water tile's centre.
+	// Limit the inset so this does not recreate a long river plate over water.
+	auto waterMouth = [&](size_t land, size_t water) -> P2 {
+		const P2 a = centre[land];
+		const float dx = wrapDelta(centre[water].x - a.x), dy = centre[water].y - a.y;
+		auto at = [&](float t) { return P2{a.x + t * dx, a.y + t * dy}; };
+		if (RiverTerrainZ(g, at(1.0f)) >= g.waterZ) return at(0.5f);
+		const float length = std::sqrt(dx * dx + dy * dy);
+		const int steps = (std::max)(2, static_cast<int>(std::ceil(length)));
+		for (int i = steps - 1; i >= 0; --i) {
+			const float t = static_cast<float>(i) / steps;
+			if (RiverTerrainZ(g, at(t)) >= g.waterZ)
+				return at((std::min)(1.0f, static_cast<float>(i + 2) / steps));
+		}
+		return at(0.5f);
+	};
 	auto leafExtension = [&](size_t leaf, size_t prev, bool& waterEnd, size_t* waterTile) -> P2 {
 		const P2& a = centre[prev];
 		const P2& b = centre[leaf];
@@ -321,9 +343,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		const float ol = std::sqrt(ox * ox + oy * oy);
 		if (ol > 1e-6f) { ox /= ol; oy /= ol; } else { ox = 1.0f; oy = 0.0f; }
 		bool haveWater = false;
-		float bestWaterDot = -2.0f, bestWaterDist = 0.0f;
+		float bestWaterDot = -2.0f;
 		size_t bestWater = static_cast<size_t>(-1);
-		P2 waterDir{ox, oy};
 		for (int d = 0; d < 6; ++d) {
 			size_t j;
 			if (!plotNeighbour(leaf, d, j) || great[j]) continue;
@@ -335,20 +356,14 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const SrvFeed::PlotRecord& r = recs[j];
 			if (r.plotType == 3) {
 				if (!haveWater || dot > bestWaterDot) {
-					haveWater = true; bestWaterDot = dot; bestWaterDist = l;
+					haveWater = true; bestWaterDot = dot;
 					bestWater = j;
-					waterDir = {dx / l, dy / l};
 				}
 			}
 		}
 		waterEnd = haveWater;
 		if (waterTile) *waterTile = haveWater ? bestWater : static_cast<size_t>(-1);
-		if (haveWater) {
-			// Stop at the land/water hex edge: extending into the water left a
-			// visible river-coloured plate over the sea/lake surface.
-			const float len = bestWaterDist * 0.5f;
-			return {b.x + waterDir.x * len, b.y + waterDir.y * len};
-		}
+		if (haveWater) return waterMouth(leaf, bestWater);
 		// Upstream continuation: the surviving thin river ends at a vertex of
 		// this hex (the edge between the two neighbours that meet there). Aim
 		// at that vertex inside the hex; never shoot past it to a far edge.
@@ -386,27 +401,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			return rp.uvAlong[(std::min)(idx, rp.uvAlong.size() - 1)];
 		return 0.0f;
 	};
-	// Start a branch on the host ribbon's edge instead of its centerline: the
-	// ribbons then touch at the bank instead of overlapping and alpha-blending
-	// twice inside the main channel.
-	auto mainEdgeStart = [&](const RiverPath& main, size_t nearI, const P2& target, P2& out) {
-		const P2& P0 = main.pts[nearI];
-		const P2& Pa = main.pts[nearI == 0 ? nearI : nearI - 1];
-		const P2& Pb = main.pts[nearI + 1 == main.pts.size() ? nearI : nearI + 1];
-		float tx = wrapDelta(Pb.x - Pa.x), ty = Pb.y - Pa.y;
-		const float tl = std::sqrt(tx * tx + ty * ty);
-		if (tl <= 1e-6f) { tx = 1.0f; ty = 0.0f; } else { tx /= tl; ty /= tl; }
-		const float dx = wrapDelta(target.x - P0.x), dy = target.y - P0.y;
-		const float dist = std::sqrt(dx * dx + dy * dy);
-		if (dist <= 1e-6f) { out = P0; return; }
-		const float ux = dx / dist, uy = dy / dist;
-		const float sinA = std::fabs(tx * uy - ty * ux);
-		const float half = kRibbonHalfWidth * (nearI < main.scale.size() ? main.scale[nearI] : 1.0f);
-		float off = half * 0.92f / (std::max)(sinA, 0.32f);
-		off = (std::min)(off, half * 2.2f);
-		if (off > dist * 0.75f) off = dist * 0.75f;
-		out = {P0.x + ux * off, P0.y + uy * off};
-	};
+	// Give sibling ribbons a common interior start; BuildMesh clips their
+	// actual triangle footprints instead of estimating where the bank lies.
 
 	// Reconnect surviving thin rivers around the converted chain. The generator
 	// clears every edge of a Great River plot, so a thin river that reaches the
@@ -449,14 +445,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (dist < 6.0f) continue;
 			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
 			// quadratic Bezier: tangential control point, then bend to the vertex
-			P2 S;
-			mainEdgeStart(main, nearI, V, S);
-			const float sdx = wrapDelta(V.x - S.x), sdy = V.y - S.y;
-			const float sdist = std::sqrt(sdx * sdx + sdy * sdy);
-			if (sdist < 5.0f) continue;
-			const P2 C{S.x + tx * sdist * 0.45f, S.y + ty * sdist * 0.45f};
+			const P2 S = P0;
+			const P2 C{S.x + tx * dist * 0.45f, S.y + ty * dist * 0.45f};
 			RiverPath br;
 			br.bankDecal = false;
+			br.waterPriority = 2;
 			const int steps = 10;
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
@@ -496,9 +489,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (!plotNeighbour(tile, d, j) || recs[j].plotType != 3) continue;
 			if (j == primaryWater) continue;
 			if (!leaf && !isLakeLike(j)) continue;
-			const P2& A = centre[tile];
-			const float ex = wrapDelta(centre[j].x - A.x), ey = centre[j].y - A.y;
-			const P2 M{A.x + ex * 0.5f, A.y + ey * 0.5f};
+			const P2 M = waterMouth(tile, j);
 			size_t nearI = 0;
 			float nearD2 = 1e30f;
 			for (size_t k = 0; k < main.pts.size(); ++k) {
@@ -517,15 +508,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float dist = std::sqrt(dx * dx + dy * dy);
 			if (dist < 6.0f) continue;
 			if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
-			P2 S;
-			mainEdgeStart(main, nearI, M, S);
-			const float sdx = wrapDelta(M.x - S.x), sdy = M.y - S.y;
-			const float sdist = std::sqrt(sdx * sdx + sdy * sdy);
-			if (sdist < 5.0f) continue;
-			const P2 C{S.x + tx * sdist * 0.45f, S.y + ty * sdist * 0.45f};
+			const P2 S = P0;
+			const P2 C{S.x + tx * dist * 0.45f, S.y + ty * dist * 0.45f};
 			RiverPath br;
 			br.bankDecal = false;
-			const float uStart = (std::min)(alongAt(main, nearI), 0.90f);
+			br.waterPriority = 2;
+			const float uStart = alongAt(main, nearI);
 			const float s0 = nearI < main.scale.size() ? main.scale[nearI] : 1.0f;
 			const float startScale = leaf ? kMouthStartScale : kBranchStartScale;
 			const float endScale = leaf ? kMouthEndScale : kBranchEndScale;
@@ -536,7 +524,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				br.pts.push_back({u * u * S.x + 2 * u * t * C.x + t * t * M.x,
 				                  u * u * S.y + 2 * u * t * C.y + t * t * M.y});
 				br.scale.push_back(s0 * (startScale + (endScale - startScale) * t));
-				br.uvAlong.push_back(uStart + (1.0f - uStart) * t);
+				// Fade at the receiving water, not across the entire connector.
+				const float fade = (std::max)(0.0f, (t - 0.75f) * 4.0f);
+				br.uvAlong.push_back(uStart + (1.0f - uStart) * fade);
 			}
 			out.push_back(std::move(br));
 		}
@@ -604,6 +594,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		std::vector<float> smoothScales;
 		Chaikin(pts, pscale, 2, smoothPts, smoothScales);
 		RiverPath mainPath = SampleSmooth(smoothPts, smoothScales, 3);
+		mainPath.waterPriority = startOverride ? 1 : 0;
 		{
 			const size_t np = mainPath.pts.size();
 			mainPath.uvAlong.assign(np, uvFront);
@@ -748,8 +739,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 							const int32_t kk = adj[cur * 6 + dd];
 							if (kk < 0) continue;
 							const size_t k = static_cast<size_t>(kk);
-							if (inStem[k]) break;
-							if (k == prev || localUsed[k]) continue;
+							if (inStem[k] || k == prev || localUsed[k] || branchSeen[k]) continue;
 							prev = cur;
 							cur = k;
 							moved = true;
@@ -758,7 +748,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 						if (!moved) break;
 					}
 					const size_t m = br.size() - 1;
-					std::vector<float> scales(br.size(), 1.0f);
+					std::vector<float> scales(br.size(), 0.82f);
 					for (size_t i = 1; i <= m; ++i) {
 						const float t = m > 1 ? static_cast<float>(i - 1) / static_cast<float>(m - 1) : 0.0f;
 						scales[i] = 0.82f + (0.45f - 0.82f) * t;
@@ -770,8 +760,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 						const float d2 = jx * jx + jy * jy;
 						if (d2 < nd2) { nd2 = d2; nj = k; }
 					}
-					P2 branchStart = centre[br[0]];
-					mainEdgeStart(stemMain, nj, centre[br[1]], branchStart);
+					const P2 branchStart = stemMain.pts[nj];
 					const float branchAlong = alongAt(stemMain, nj);
 					makeChainPath(br, scales, false, true, branchAlong, 0.0f, &branchStart, paths);
 				}
@@ -786,16 +775,18 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	out = c5r::water::Mesh();
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
-	bool any = false;
+	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
+		return a.waterPriority < b.waterPriority;
+	});
+	junction::Coverage coverage;
 	for (const RiverPath& rp : paths) {
 		if (rp.pts.size() < 2) continue;
 		std::vector<float> zs;
 		zs.reserve(rp.pts.size());
 		for (const P2& p : rp.pts) zs.push_back(RiverSurfaceZ(g, p));
-		AppendRibbon(out, rp, kRibbonHalfWidth, zs);
-		any = true;
+		AppendRibbon(out, coverage, rp, kRibbonHalfWidth, zs);
 	}
-	if (any) {
+	if (!out.ib.empty()) {
 		out.stride = 32;
 		out.indexFormat = DXGI_FORMAT_R32_UINT;
 		c5r::water::Mesh::Draw d;
