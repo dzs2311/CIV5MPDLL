@@ -73,9 +73,14 @@ int main(int argc, char** argv) {
     // mouth water block: outlet water is (32,56)
     for (int y = 55; y <= 58; ++y) for (int x = 30; x <= 35; ++x) { recs[idx(x,y)].plotType = 3; }
     for (auto& t : chain) recs[idx(t.first,t.second)].plotType = 2;
-    // preserved thin river edge at the source (38,45): NE edge bit 4 (to the SW)
-    recs[idx(38,45)].riverEdges |= 4;
-    recs[idx(35,48)].riverEdges |= 2;   // a thin river along the SW-W vertex edge of (36,48)
+    // scenario: which thin rivers meet the chain (arg 3)
+    std::string scenario = argc > 3 ? argv[3] : "all";
+    const bool scSource = scenario == "all" || scenario == "source" || scenario == "two";
+    const bool scMid1 = scenario == "all" || scenario == "mid1" || scenario == "two";
+    const bool scMid2 = scenario == "mid2" || scenario == "two";
+    if (scSource) recs[idx(38,45)].riverEdges |= 4;   // preserved thin river at the source dock (NE edge bit 4)
+    if (scMid1) recs[idx(35,48)].riverEdges |= 2;     // mid-chain tributary on the west side
+    if (scMid2) recs[idx(36,46)].riverEdges |= 2;     // second mid-chain tributary
     c5r::heightfield::HeightGrid g;
     g.mapW = W; g.mapH = H + 4; g.samplesX = W * 64; g.samplesY = (H + 4) * 64;
     g.wrapX = true;
@@ -233,7 +238,7 @@ int main(int argc, char** argv) {
     }
     if (argc > 2) {
         std::string pre = argv[2];
-        const int st = 8;
+        const int st = 2;
         const int cw = (int)g.samplesX / st, ch = (int)g.samplesY / st;
         if (FILE* tf = fopen((pre + "_terrain.bin").c_str(), "wb")) {
             for (int r = 0; r < ch; ++r) for (int c = 0; c < cw; ++c) {

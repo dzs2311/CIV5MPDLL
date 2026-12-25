@@ -1415,12 +1415,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				// Source end: taper to the stock width 1.0 over the last ~16.5 units.
 				const float srcTaper = BankSmooth((total - s) / 16.5f);
 				hw = 1.0f + (hw - 1.0f) * srcTaper;
-				// A chain that ends at the Great River (not the sea) tapers at that
-				// end too; the connector ribbon takes over there.
-				if (!realMouth) {
-					const float mouthTaper = BankSmooth(s / 16.5f);
-					hw = 1.0f + (hw - 1.0f) * mouthTaper;
-				}
+				// A chain that ends at the Great River keeps its body width right
+				// up to the dock (the stock thin river does the same before its
+				// dead-end flare); the connector starts at that same width.
 				rp.scale.push_back(hw / kRibbonHalfWidth);
 				float u1;
 				if (np <= 12) u1 = static_cast<float>(k) / static_cast<float>(np - 1);
@@ -1538,6 +1535,25 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 		}
 		return false;
 	};
+	// Inside a Great River hex, or within 'margin' world units of one. The outer
+	// bank slope is allowed to continue a little into the neighbouring tile so
+	// the bank does not end in a cliff along hex edges.
+	auto inOrNearGreatTile = [&](float px, float py, float margin) {
+		for (const GreatHex& cell : cells) {
+			if (px < cell.minx - margin || px > cell.maxx + margin || py < cell.miny - margin || py > cell.maxy + margin) continue;
+			bool closeEnough = true;
+			for (int e = 0; e < 6; ++e) {
+				const P2& a = cell.c[e];
+				const P2& b = cell.c[(e + 1) % 6];
+				const float ex = b.x - a.x, ey = b.y - a.y;
+				const float len = std::sqrt(ex * ex + ey * ey);
+				const float side = ex * (py - a.y) - ey * (px - a.x);
+				if (side < -margin * len) { closeEnough = false; break; }
+			}
+			if (closeEnough) return true;
+		}
+		return false;
+	};
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return false;
@@ -1570,7 +1586,9 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 		for (int c = c0; c <= c1; ++c) {
 			uint16_t& hv = g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)];
 			const float px = c * g.sx - g.ox;
-			if (cells.empty() || !inGreatTile(px, py)) continue;
+			if (cells.empty()) continue;
+			const bool inTile = inGreatTile(px, py);
+			if (!inTile && !inOrNearGreatTile(px, py, kCarveOuterRadius)) continue;
 			float dmin2 = 1e30f;
 			size_t bestSeg = 0;
 			float bestT = 0.0f;
@@ -1618,6 +1636,10 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			    : bs.a.rightFactor + (bs.b.rightFactor - bs.a.rightFactor) * bestT;
 			const float sc = (bs.a.scale + (bs.b.scale - bs.a.scale) * bestT) * factor;
 			if (d >= kCarveOuterRadius * sc) continue;
+			// Outside the Great River plots only the outer bank slope is allowed
+			// (never the bed or the waterline), so a foreign tile is never sunk
+			// under water but the bank slope continues smoothly across the edge.
+			if (!inTile && d <= kRibbonHalfWidth * sc) continue;
 			const float destZ = BankCarveZ(d, sc, waterZ, origZ, floorByte * g.sz);
 			if (destZ >= origZ) continue;
 			const float z = origZ + (destZ - origZ) * weight;
