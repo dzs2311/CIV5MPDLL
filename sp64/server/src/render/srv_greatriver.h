@@ -1640,8 +1640,11 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 		}
 	}
 	if (segs.empty()) return false;
-	minx -= kCarveOuterRadius; maxx += kCarveOuterRadius;
-	miny -= kCarveOuterRadius; maxy += kCarveOuterRadius;
+	// The loop also fills the old thin-river trough (below the sea plane) inside the
+	// Great River plots: it reaches wider than the bank slope.
+	static const float kTroughFillBand = 60.0f;
+	minx -= kTroughFillBand; maxx += kTroughFillBand;
+	miny -= kTroughFillBand; maxy += kTroughFillBand;
 	const int c0 = std::max(0, static_cast<int>(std::floor((minx + g.ox) / g.sx)) - 1);
 	const int c1 = std::min(static_cast<int>(g.samplesX) - 1, static_cast<int>(std::ceil((maxx + g.ox) / g.sx)) + 1);
 	const int r0 = std::max(0, static_cast<int>(std::floor((miny + g.oy) / g.sy)) - 1);
@@ -1669,7 +1672,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 				const float d2 = ex * ex + ey * ey;
 				if (d2 < dmin2) { dmin2 = d2; bestSeg = si; bestT = t; }
 			}
-			if (dmin2 > kCarveOuterRadius * kCarveOuterRadius) continue;
+			if (dmin2 > kTroughFillBand * kTroughFillBand) continue;
 			const float d = std::sqrt(dmin2);
 			const float origZ = hv * g.sz / 255.0f;
 			const Seg& bs = segs[bestSeg];
@@ -1686,7 +1689,15 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			    (std::min)(65535.0, static_cast<double>(std::ceil(floorWorld / g.sz))));
 			if (floorByte > 0 && floorByte * g.sz > waterZ - kCarveUnderSurface) --floorByte;
 			const uint16_t floorU16 = static_cast<uint16_t>(floorByte << 8);
-			if (hv < floorU16) continue;   // water / shoreline: never carve below the floor
+			if (hv < floorU16) {
+				// The EXE carved the old thin-river channel (and its wide dead-end
+				// flare) below the sea plane; with the thin river replaced by the Great
+				// River, the global sea plane showed through it as green patches inside
+				// the Great River plots. Fill that old trough up to the bed floor so the
+				// sea plane no longer shows; the live thin rivers outside are untouched.
+				if (inTile && d <= kTroughFillBand) { hv = floorU16; changed = true; }
+				continue;   // water / shoreline: never carve below the floor
+			}
 			const float weight = CoastCarveWeight(hv, g);
 			if (weight <= 0.0f) continue;
 			// Match the ribbon's linear interpolation between section widths,
