@@ -60,6 +60,7 @@ def stock_triangles(L, R, i0, i1):
     return out
 
 main_draw = []   # list of (tris, name, mcut)
+bridge_tris = []   # generated interpolated rings between main start and stock ring k
 thin_draw = []   # stock strips kept
 source_info = []
 for mi, mp in enumerate(mains):
@@ -89,30 +90,70 @@ for mi, mp in enumerate(mains):
         L, R, C, W = S["L"].copy(), S["R"].copy(), S["C"].copy(), S["W"].copy()
         if not firstIsDock:
             L, R, C, W = L[::-1].copy(), R[::-1].copy(), C[::-1].copy(), W[::-1].copy()
-        # choose main start mcut and stock seam ring k with matching width
+        # choose main start station i and first kept stock station k jointly by
+        # width match, tangent alignment and proximity; a smooth transition bridge
+        # (interpolated rings) connects main ring i to stock ring k.
+        def nrm(v):
+            L2 = np.linalg.norm(v); return v / (L2 if L2 > 1e-9 else 1.0)
         best = None
         for i in cand:
-            wM = np.linalg.norm(ML[i] - MR[i])
+            wM = np.linalg.norm(ML[i] - MR[i]); dM = nrm(MC[min(i + 1, nM - 1)] - MC[i])
             for k in range(2, len(C) - 4):
                 wT = W[k]
-                if wT < 4.5 or wT > 22.0: continue       # any stock ring that can meet the main's first normal width
-                score = abs(wM - wT) + 0.015 * (i - min(cand)) + 0.015 * k
+                if wT < 4.5 or wT > 22.0: continue
+                # stock flow downstream at k = from station k+1 toward k
+                dS = nrm(C[k] - C[k + 1])
+                cosang = float(np.dot(dS, dM))
+                dist = float(np.linalg.norm(C[k] - MC[i]))
+                score = 2.2 * abs(wM - wT) + 3.0 * (1.0 - cosang) + 0.045 * dist + 0.008 * (i - min(cand)) + 0.008 * k
                 if best is None or score < best[0]: best = (score, i, k)
         if best is None:
             used_stock.pop(si, None); mcut, k = 0, None
         else:
             _, mcut, k = best
-            # bank mapping: stock ring k -> main ring mcut without crossing
-            if np.linalg.norm(L[k] - ML[mcut]) + np.linalg.norm(R[k] - MR[mcut]) <= np.linalg.norm(L[k] - MR[mcut]) + np.linalg.norm(R[k] - ML[mcut]):
-                tl0, tr0 = ML[mcut].copy(), MR[mcut].copy(); smL, smR = L[k], R[k]
-            else:
-                tl0, tr0 = MR[mcut].copy(), ML[mcut].copy(); smL, smR = R[k], L[k]
-            # shared seam = main ring mcut (unchanged); stock ring k is snapped onto it.
-            # k is chosen so the stock ring width already equals the main ring width.
-            tL = np.vstack([tl0[None, :], L[k + 1:]]); tR = np.vstack([tr0[None, :], R[k + 1:]])
-            thin_draw.append((stock_triangles(tL, tR, 0, len(tL) - 1), "stock strip %d (welded)" % si))
-            source_info.append({"main": mi, "strip": si, "main_start_station": mcut, "stock_seam_station": k, "main_ring_w": float(np.linalg.norm(ML[mcut] - MR[mcut])), "stock_ring_w": float(W[k]), "stock_dock_dist": float(dd), "stock_stations_kept": len(tL), "seam": (tl0, tr0)})
-            print("SOURCE main %d <- stock strip %d main start=%d seam width %.2f (stock k=%d width %.2f); thin stations kept %d" % (mi, si, mcut, np.linalg.norm(ML[mcut] - MR[mcut]), k, W[k], len(tL)))
+            D = float(np.linalg.norm(C[k] - MC[mcut]))
+            Nseg = max(1, int(math.ceil(D / 1.65)))
+            dMain = nrm(MC[min(mcut + 1, nM - 1)] - MC[mcut])
+            # centreline cubic Bezier from main ring mcut to stock ring k, turning
+            # smoothly: start tangent = upstream at the main start, end tangent =
+            # upstream along the stock thin river at k.
+            P0 = MC[mcut]; P1 = C[k]
+            t0 = nrm(MC[mcut] - MC[min(mcut + 1, nM - 1)])   # upstream at main start
+            t1 = nrm(C[min(k + 1, len(C) - 1)] - C[k])       # upstream along stock at k
+            Q0 = P0 + t0 * (D / 3.0); Q1 = P1 - t1 * (D / 3.0)
+            n0 = np.array([-t0[1], t0[0]])
+            if np.dot(n0, ML[mcut] - P0) < 0: n0 = -n0
+            # which stock bank lies on the same side as main's left bank at the far
+            # end? (after the bridge turns, the stock normal can be opposite)
+            n1 = np.array([-t1[1], t1[0]])
+            if np.dot(n1, n0) < 0: n1 = -n1
+            if np.dot(n1, L[k] - P1) >= 0: tgtL, tgtR = L[k], R[k]
+            else: tgtL, tgtR = R[k], L[k]
+            hL0 = np.linalg.norm(ML[mcut] - P0); hR0 = np.linalg.norm(MR[mcut] - P0)
+            hL1 = np.linalg.norm(tgtL - P1); hR1 = np.linalg.norm(tgtR - P1)
+            rings = [(ML[mcut], MR[mcut])]
+            for j in range(1, Nseg):
+                t = j / float(Nseg); u = 1.0 - t
+                B = u*u*u*P0 + 3*u*u*t*Q0 + 3*u*t*t*Q1 + t*t*t*P1
+                dB = 3*u*u*(Q0-P0) + 6*u*t*(Q1-Q0) + 3*t*t*(P1-Q1)
+                Lt = np.linalg.norm(dB); dB = dB / (Lt if Lt > 1e-9 else 1.0)
+                nn = np.array([-dB[1], dB[0]])
+                # keep the normal continuous with the start normal; for a >90 deg
+                # turn compare with the locally expected rotated normal instead
+                ang0 = math.atan2(n0[1], n0[0]); ang1 = math.atan2(n1[1], n1[0])
+                da = (ang1 - ang0 + math.pi) % (2 * math.pi) - math.pi
+                want = ang0 + da * t
+                wa = math.atan2(nn[1], nn[0])
+                if math.cos(wa - want) < 0: nn = -nn
+                hL = hL0 + (hL1 - hL0) * t; hR = hR0 + (hR1 - hR0) * t
+                rings.append((B + nn * hL, B - nn * hR))
+            rings.append((tgtL, tgtR))
+            for j in range(len(rings) - 1):
+                a0, b0 = rings[j]; a1, b1 = rings[j + 1]
+                bridge_tris.append((a0, b0, b1)); bridge_tris.append((a0, b1, a1))
+            thin_draw.append((stock_triangles(L, R, k, len(L) - 1), "stock strip %d (welded, from station %d)" % (si, k)))
+            source_info.append({"main": mi, "strip": si, "main_start_station": mcut, "stock_seam_station": k, "main_ring_w": float(np.linalg.norm(ML[mcut] - MR[mcut])), "stock_ring_w": float(W[k]), "stock_dock_dist": float(dd), "stock_stations_kept": len(L) - k, "seam": (ML[mcut], MR[mcut]), "seam2": (L[k], R[k]), "bridge_segments": Nseg, "gap": D})
+            print("SOURCE main %d <- stock strip %d: main start=%d (w %.2f) -> stock k=%d (w %.2f), gap %.1f, bridge segs %d, tangent cos %.3f; stock stations kept %d" % (mi, si, mcut, np.linalg.norm(ML[mcut] - MR[mcut]), k, W[k], D, Nseg, float(np.dot(nrm(C[k] - C[k + 1]), dMain)), len(L) - k))
     else:
         mcut = 0
     tris = []
@@ -126,7 +167,7 @@ for si, S in enumerate(stock):
 
 main_tris = [t for tr, _, _ in main_draw for t in tr]
 thin_tris = [t for tr, _ in thin_draw for t in tr]
-print("main triangles", len(main_tris), "thin triangles", len(thin_tris), "total", len(main_tris) + len(thin_tris), "welded sources", len(source_info))
+print("main triangles", len(main_tris), "thin triangles", len(thin_tris), "bridge triangles", len(bridge_tris), "total", len(main_tris) + len(thin_tris) + len(bridge_tris), "welded sources", len(source_info))
 # bounds from terrain sample grid
 xmin, xmax = -ox, -ox + (SX - 1) * sx
 ymin, ymax = -oy, -oy + (SY - 1) * sy
@@ -153,6 +194,7 @@ def render(filename, crop=None, outw=2600, wire=False, title=""):
     def p2px(pt): return ((pt[0] - cx0) * scale, (pt[1] - cy0) * scale)
     over = Image.new("RGBA", (outw, outh), (0, 0, 0, 0)); od = ImageDraw.Draw(over)
     for a, b, c in thin_tris: od.polygon([p2px(a), p2px(b), p2px(c)], fill=(110, 166, 204, 225))
+    for a, b, c in bridge_tris: od.polygon([p2px(a), p2px(b), p2px(c)], fill=(108, 186, 170, 225))
     for a, b, c in main_tris: od.polygon([p2px(a), p2px(b), p2px(c)], fill=(84, 150, 210, 225))
     img = Image.alpha_composite(bg, over)
     if wire:
@@ -161,18 +203,21 @@ def render(filename, crop=None, outw=2600, wire=False, title=""):
             pa, pb, pc = p2px(a), p2px(b), p2px(c); dr.line([pa, pb, pb, pc, pc, pa], fill=(25, 55, 80, 255), width=1)
         for a, b, c in main_tris:
             pa, pb, pc = p2px(a), p2px(b), p2px(c); dr.line([pa, pb, pb, pc, pc, pa], fill=(18, 50, 86, 255), width=1)
+        for a, b, c in bridge_tris:
+            pa, pb, pc = p2px(a), p2px(b), p2px(c); dr.line([pa, pb, pb, pc, pc, pa], fill=(10, 95, 80, 255), width=1)
     dr = ImageDraw.Draw(img)
     for inf in source_info:
-        A, B = inf["seam"]
+        A, B = inf["seam"]; A2, B2 = inf["seam2"]
         if crop is not None:
             dr.line([p2px(A), p2px(B)], fill=(255, 225, 70, 255), width=3)
+            dr.line([p2px(A2), p2px(B2)], fill=(255, 170, 60, 255), width=3)
     if title:
         dr.rectangle([0, 0, outw, 24], fill=(18, 22, 26, 235)); dr.text((8, 5), title, fill=(235, 235, 220))
     path = os.path.join(outdir, filename); img.convert("RGB").save(path); print("saved", path, outw, outh)
 
-render("%s_fullmap_rivers.png" % tag, None, 3000, False, "ALL RIVERS OF THE MAP (real snapshot + real stock mesh): %d main tris + %d thin tris = %d tris; 3 welded sources; stock strips %d" % (len(main_tris), len(thin_tris), len(main_tris) + len(thin_tris), len(stock)))
-render("%s_fullmap_rivers_wire.png" % tag, None, 4096, True, "ALL RIVERS wireframe 4096px: %d tris; yellow = shared source seam edges" % (len(main_tris) + len(thin_tris)))
+render("%s_fullmap_rivers.png" % tag, None, 3000, False, "ALL RIVERS OF THE MAP (real snapshot + real stock mesh): %d main + %d thin + %d bridge = %d tris; 3 welded sources; stock strips %d" % (len(main_tris), len(thin_tris), len(bridge_tris), len(main_tris) + len(thin_tris) + len(bridge_tris), len(stock)))
+render("%s_fullmap_rivers_wire.png" % tag, None, 4096, True, "ALL RIVERS wireframe 4096px: %d tris; yellow/orange = shared source ring edges" % (len(main_tris) + len(thin_tris) + len(bridge_tris)))
 # closeups around each welded source
 for inf in source_info:
     A, B = inf["seam"]; cx, cy = 0.5 * (A + B); half = 130.0
-    render("%s_source_m%d.png" % (tag, inf["main"]), (cx - half, cx + half, cy - half, cy + half), 1100, True, "SOURCE local weld: main %d start station %d (ring %.2f) <- stock strip %d seam station %d (ring %.2f); yellow = shared edge" % (inf["main"], inf["main_start_station"], inf["main_ring_w"], inf["strip"], inf["stock_seam_station"], inf["stock_ring_w"]))
+    render("%s_source_m%d.png" % (tag, inf["main"]), (cx - half, cx + half, cy - half, cy + half), 1100, True, "SOURCE weld: main %d ring %d (w %.2f) <-> stock strip %d ring %d (w %.2f); bridge %d segs, gap %.1f; yellow/orange = shared ring edges" % (inf["main"], inf["main_start_station"], inf["main_ring_w"], inf["strip"], inf["stock_seam_station"], inf["stock_ring_w"], inf["bridge_segments"], inf["gap"]))

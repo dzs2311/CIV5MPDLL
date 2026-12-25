@@ -1118,10 +1118,14 @@ void Scene::updateGreatRiver()
 			if (greatriver::WriteRiverSnapshot(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, static_cast<uint32_t>(m_fieldLoadSeq)))
 				RNote("Great River: offline snapshot written next to server.exe (river-snapshot-latest.json/.bin)");
 		}
-		// A2 channel carving is OFF again: in game the 22-unit ribbon + carved banks
-		// read as too wide and too dark. The previous 16-unit ribbon on the original
-		// terrain matches the preferred look; depth/re-widening waits for the offline
-		// local weld + mouth design.
+		// Carving stays ON (it was right: the banks have real depth and shading); only
+		// the ribbon width went back from A2's 22 to the preferred 16 units.
+		if ((newLoad || maskChanged || m_greatRiverShoreDirty) &&
+		    greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid))
+		{
+			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
+			if (m_fieldTilePlots) applyField(m_fieldTilePlots);
+		}
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
 		if (newLoad || maskChanged || m_greatRiverShoreDirty)
 		{
