@@ -144,6 +144,8 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 					const float tcx = 0.5f*(T[k].L.a[0]+T[k].R.a[0]), tcy = 0.5f*(T[k].L.a[1]+T[k].R.a[1]);
 					const float chx = tcx - cx[i], chy = tcy - cy[i];
 					const float dist = std::sqrt(chx*chx + chy*chy) + 1e-6f;
+					// stay near the dock: never cut off a long stretch of the original river
+					if (dist > 55.0f || k > 60) continue;
 					const float cdx = chx / dist, cdy = chy / dist;
 					const float a1 = cdx * (-dMx) + cdy * (-dMy);
 					const float tx1 = 0.5f*(T[k+1].L.a[0]+T[k+1].R.a[0]) - tcx, ty1 = 0.5f*(T[k+1].L.a[1]+T[k+1].R.a[1]) - tcy;
@@ -185,7 +187,7 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 		}
 		// shared indices for stock ring k (the weld seam)
 		uint32_t sLk = 0, sRk = 0;
-		if (D <= 3.5f) {
+		if (D <= 5.0f) {
 			// POINT-TO-POINT: stock ring k vertices ARE the main ring mcut vertices
 			if (direct) { sLk = mL[mcut]; sRk = mR[mcut]; }
 			else { sLk = mR[mcut]; sRk = mL[mcut]; }

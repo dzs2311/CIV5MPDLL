@@ -106,12 +106,14 @@ for mi, mp in enumerate(mains):
                 cosang = float(np.dot(dS, dM))
                 chord = C[k] - MC[i]; dist = float(np.linalg.norm(chord))
                 if dist < 1e-6: dist = 1e-6
+                if dist > 55.0: continue          # stay near the dock: do not cut off a long stretch of the original river
+                if k > 60: continue
                 cd = chord / dist
                 # chord alignment: leaving main upstream along -dM and arriving at the
                 # stock ring along its upstream tangent. Both near +1 means the bridge
                 # is a gentle short taper instead of an S/omega loop.
                 a1 = float(np.dot(cd, -dM)); dUpk = nrm(C[min(k + 1, len(C) - 1)] - C[k]); a2 = float(np.dot(cd, dUpk))
-                score = 3.0 * (1.0 - a1) + 3.0 * (1.0 - a2) + 1.2 * (1.0 - cosang) + 0.45 * abs(wM - wT) + 0.045 * dist + 0.004 * (i - min(cand)) + 0.004 * k
+                score = 3.0 * (1.0 - a1) + 3.0 * (1.0 - a2) + 2.0 * (1.0 - cosang) + 0.15 * abs(wM - wT) + 0.012 * dist + 0.004 * (i - min(cand)) + 0.004 * k
                 if best is None or score < best[0]: best = (score, i, k)
         if best is None:
             used_stock.pop(si, None); mcut, k = 0, None
@@ -120,7 +122,7 @@ for mi, mp in enumerate(mains):
             D = float(np.linalg.norm(C[k] - MC[mcut]))
             direct = np.linalg.norm(ML[mcut] - L[k]) + np.linalg.norm(MR[mcut] - R[k])
             cross = np.linalg.norm(ML[mcut] - R[k]) + np.linalg.norm(MR[mcut] - L[k])
-            if D <= 3.5:
+            if D <= 5.0:
                 # POINT-TO-POINT: the distance is within one station; snap the stock
                 # ring k's two vertices onto the main ring mcut's two vertices. No
                 # bridge: main's next triangle and stock's next triangle share the
