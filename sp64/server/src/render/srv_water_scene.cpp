@@ -5,6 +5,8 @@
 #include "c5r/shaders/shadersection.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace srvrender {
@@ -18,6 +20,50 @@ const char* WaterWhyName(int w)
 }
 
 namespace {
+
+// Calibration dump: writes the tapped stock thin-river mesh (the EXE's mesh, before
+// any Great River clipping or replacement) once per load, next to server.exe, so the
+// Great River mesh generator can be calibrated against the stock geometry, UVs and
+// heights. Always written (once per load, a small text file).
+void DumpStockRiver(const cw::Mesh& m, uint32_t loadSeq)
+{
+	static uint32_t lastSeq = 0;
+	if (m.vb.empty() || loadSeq == lastSeq) return;
+	// Always dumped (once per load): a small text file next to server.exe.
+	wchar_t exePath[MAX_PATH] = {};
+	const DWORD n = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+	if (n == 0 || n >= MAX_PATH) return;
+	std::wstring dir(exePath, n);
+	const size_t slash = dir.find_last_of(L"\\/");
+	if (slash == std::wstring::npos) return;
+	dir.resize(slash);
+	wchar_t path[MAX_PATH] = {};
+	_snwprintf_s(path, _countof(path), _TRUNCATE, L"%ls\\stock-river-%u.txt", dir.c_str(), loadSeq);
+	FILE* f = nullptr;
+	if (_wfopen_s(&f, path, L"w") != 0 || !f) return;
+	const uint32_t stride = 32;
+	const uint32_t nv = static_cast<uint32_t>(m.vb.size() / stride);
+	const uint32_t isz = m.indexFormat == DXGI_FORMAT_R32_UINT ? 4 : 2;
+	const uint32_t ni = isz ? static_cast<uint32_t>(m.ib.size() / isz) : 0;
+	std::fprintf(f, "C5RV 1\nload %u\nstride %u\nindexFormat %u\nvb %u\nib %u\ndraws %zu\n", loadSeq, stride,
+	             static_cast<unsigned>(m.indexFormat), nv, ni, m.draws.size());
+	for (const cw::Mesh::Draw& d : m.draws)
+		std::fprintf(f, "draw %u %u %u %d %u %u\n", d.topology, d.startIndex, d.indexCount, d.baseVertex, d.vbOffset, d.pass);
+	const float* vf = reinterpret_cast<const float*>(m.vb.data());
+	for (uint32_t i = 0; i < nv; ++i) {
+		const float* v = vf + static_cast<size_t>(i) * 8;
+		std::fprintf(f, "v %.4f %.4f %.4f %.6f %.6f %.6f %.6f %.3f\n", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+	}
+	for (uint32_t i = 0; i < ni; ++i) {
+		uint32_t idx = 0;
+		if (isz == 4) std::memcpy(&idx, m.ib.data() + static_cast<size_t>(i) * 4, 4);
+		else { uint16_t s = 0; std::memcpy(&s, m.ib.data() + static_cast<size_t>(i) * 2, 2); idx = s; }
+		std::fprintf(f, "i %u\n", idx);
+	}
+	std::fclose(f);
+	lastSeq = loadSeq;
+	RNote("water scene: stock river mesh dumped for calibration: %ls (%u verts, %u indices, %zu draws)", path, nv, ni, m.draws.size());
+}
 
 // The EXE's river mesh builder gives the stock thin river a narrow strip along
 // its body and a quadratic flare over the last points when the river has no
@@ -616,6 +662,7 @@ void WaterScene::useImage()
 			// Keep the raw stock river mesh (to re-clip when the Great River's docks
 			// change) and clip its dead-end flare near those docks.
 			m_stockRiverRaw = m;
+			DumpStockRiver(m_stockRiverRaw, m_imageLoad);
 			if(m_greatRiverReplacesStock)
 				m = cw::Mesh();   // the unified river mesh draws the whole network instead
 			else if(!m_greatRiverDocks.empty())
