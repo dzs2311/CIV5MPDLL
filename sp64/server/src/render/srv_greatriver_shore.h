@@ -14,6 +14,31 @@
 
 namespace srvrender { namespace greatriver {
 
+// World-space bounding box (min x, min y, max x, max y) of the Great River hexes,
+// padded by one tile, for cheaply testing whether a live-terrain change touched
+// the river's shore material. Returns false when there is no Great River plot.
+inline bool GreatRiverWorldBounds(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
+                                  const c5r::heightfield::HeightGrid& g, float out[4])
+{
+	out[0] = out[1] = 1e30f;
+	out[2] = out[3] = -1e30f;
+	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h) return false;
+	const float pad = 64.0f;
+	bool any = false;
+	for (uint32_t y = 0; y < h; ++y)
+		for (uint32_t x = 0; x < w; ++x) {
+			if (!IsGreatRiver(recs[static_cast<size_t>(y) * w + x])) continue;
+			float c[2];
+			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(x), static_cast<int32_t>(y), c);
+			out[0] = (std::min)(out[0], c[0] - pad);
+			out[1] = (std::min)(out[1], c[1] - pad);
+			out[2] = (std::max)(out[2], c[0] + pad);
+			out[3] = (std::max)(out[3], c[1] + pad);
+			any = true;
+		}
+	return any;
+}
+
 inline size_t PaintLakeShore(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                              c5r::heightfield::HeightGrid& g,
                              const c5r::liveterrain::CoastStyles& styles,
@@ -37,7 +62,6 @@ inline size_t PaintLakeShore(const SrvFeed::PlotRecord* recs, size_t n, uint32_t
 	std::vector<Seg> segs;
 	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
 	for (const RiverPath& rp : paths) {
-		if (rp.waterPriority != 0) continue;   // main stems only
 		const auto sections = BuildBankSections(rp, g);
 		for (size_t i = 0; i + 1 < sections.size(); ++i) {
 			const BankSection& a = sections[i];
@@ -76,7 +100,10 @@ inline size_t PaintLakeShore(const SrvFeed::PlotRecord* recs, size_t n, uint32_t
 				if (inside) { inGreat = true; break; }
 			}
 			if (!inGreat) continue;
-			float bestD2 = 1e30f, bestS = 0.0f;
+			// Signed distance to the nearest bank edge (d - half width) over every
+			// main stem and thin-river connector: negative inside the water, positive
+			// on the land. Taking the minimum handles overlapping ribbons (a Y join).
+			float bestS = 1e30f;
 			for (const Seg& sg : segs) {
 				const float dx = sg.b.x - sg.a.x, dy = sg.b.y - sg.a.y;
 				const float dd = dx * dx + dy * dy;
@@ -84,16 +111,13 @@ inline size_t PaintLakeShore(const SrvFeed::PlotRecord* recs, size_t n, uint32_t
 				t = (std::min)(1.0f, (std::max)(0.0f, t));
 				const float qx = sg.a.x + t * dx, qy = sg.a.y + t * dy;
 				const float ex = px - qx, ey = py - qy;
-				const float d2 = ex * ex + ey * ey;
-				if (d2 >= bestD2) continue;
-				bestD2 = d2;
-				const float d = std::sqrt(d2);
+				const float d = std::sqrt(ex * ex + ey * ey);
 				const float nx = sg.na.x + (sg.nb.x - sg.na.x) * t;
 				const float ny = sg.na.y + (sg.nb.y - sg.na.y) * t;
 				const float lat = ex * nx + ey * ny;
 				const float half = lat >= 0.0f ? sg.sela + (sg.selb - sg.sela) * t
 				                               : sg.serra + (sg.serrb - sg.serra) * t;
-				bestS = d - half;   // > 0: outside the water (land side); < 0: inside
+				bestS = (std::min)(bestS, d - half);
 			}
 			uint8_t want = noMat;
 			if (bestS >= 0.0f && bestS <= hbOff) want = matHigh;

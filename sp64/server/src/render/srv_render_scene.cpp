@@ -1099,7 +1099,7 @@ void Scene::updateGreatRiver()
 	const SrvFeed::PlotRecord* p = m_fow.plotTable(n, key);
 	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX) return;
 	const uint32_t mask = greatriver::GreatRiverMaskHash(p, n);
-	if (mask == m_greatRiverMask && m_fieldLoadSeq == m_greatRiverFieldSeq) return;
+	if (mask == m_greatRiverMask && m_fieldLoadSeq == m_greatRiverFieldSeq && !m_greatRiverShoreDirty) return;
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
 	const bool maskChanged = mask != m_greatRiverMask;
 	m_greatRiverKey = key;
@@ -1113,7 +1113,8 @@ void Scene::updateGreatRiver()
 		// ground (folded in BuildPaths) and the bank is the terrain's own lake-shore
 		// material, painted with the game's coast-strip bands below.
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks);
-		if ((newLoad || maskChanged) && !m_grid.mat.empty())
+		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
+		if ((newLoad || maskChanged || m_greatRiverShoreDirty) && !m_grid.mat.empty())
 		{
 			c5r::liveterrain::CoastStyles styles;
 			c5r::liveterrain::StripMaterials mats;
@@ -1128,6 +1129,7 @@ void Scene::updateGreatRiver()
 			else
 				RNote("LOUD: Great River: lake-shore bank material not painted: %s", why.c_str());
 		}
+		m_greatRiverShoreDirty = false;
 		// No bank decals any more: the shore is the terrain's coast material.
 		m_greatRiverBankSet.reset();
 		m_greatRiverDecalsDirty = false;

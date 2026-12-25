@@ -965,7 +965,6 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			// The connector slopes from the stock thin river's level at the vertex
 			// down to the main's surface at the merge (a short ramp, no step).
 			const float zS = sI < main.zOverride.size() ? main.zOverride[sI] : RiverSurfaceZ(g, main.pts[sI]);
-			const float zV = (std::max)(RiverTerrainZ(g, Vc), g.waterZ + kWaterLift) + kRiverSurfaceBias;
 			const int steps = 16;
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
@@ -975,7 +974,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				                  w0 * start.y + w1 * C1.y + w2 * C2.y + w3 * S.y});
 				const float ease = t * t * (3.0f - 2.0f * t);
 				br.scale.push_back(kStockJoinScale + (s0 - kStockJoinScale) * ease);
-				br.zOverride.push_back(zV + (zS - zV) * t);
+				// Follow the terrain under the connector (as the main ribbon does)
+				// so the land never pokes through it, then blend smoothly into the
+				// main ribbon's surface over the last stretch of the merge.
+				float zT = (std::max)(RiverTerrainZ(g, br.pts.back()), g.waterZ + 0.06f) + 0.08f;
+				const float mergeT = BankSmooth((t - 0.55f) / 0.45f);
+				br.zOverride.push_back(zT + (zS - zT) * mergeT);
 				const float d = std::hypot(S.x - br.pts.back().x, S.y - br.pts.back().y);
 				br.uvAlong.push_back(kStockJoinU + (rootU - kStockJoinU) * junction::endBlend(d, 8.0f));
 			}
@@ -983,7 +987,6 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			out.push_back(std::move(br));
 		}
 	};
-	(void)addThinRiverBranches;   // Plan A: the automatic connector ribbons are off (see makeChainPath)
 
 	// Build one smooth chain path (with optional thin-river / water branches)
 	// and append it to out. order is the tile sequence; baseScales per tile.
@@ -1108,9 +1111,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			// Plan A (no terrain carve): the ribbon sits just above the terrain
 			// under it. The surface follows a locally smoothed terrain height
 			// (+0.08) so the water does not follow every bump, but it is also
-			// kept above the local ground at every sample so the land never pokes
-			// through the water ribbon. There is no carved bed and no running
-			// minimum: the terrain stays untouched.
+			// kept above the local ground at every sample (and above the water
+			// plane, so the sea plane never covers the ribbon on low land). There
+			// is no carved bed and no running minimum: the terrain stays untouched.
 			const size_t npz = mainPath.pts.size();
 			std::vector<float> tz(npz, 0.0f), smooth(npz, 0.0f);
 			for (size_t k = 0; k < npz; ++k) tz[k] = RiverTerrainZ(g, mainPath.pts[k]);
@@ -1123,14 +1126,17 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				smooth[k] = cnt ? sum / static_cast<float>(cnt) : tz[k];
 			}
 			for (size_t k = 0; k < npz; ++k) {
-				const float z = (std::max)(smooth[k], tz[k]) + 0.08f;
+				const float z = (std::max)((std::max)(smooth[k], tz[k]), g.waterZ + 0.06f) + 0.08f;
 				mainPath.zOverride.push_back(z);
 			}
 		}
-		// Plan A: the automatic thin-river connector ribbons are off. They were
-		// 22-unit stubs from a hex vertex to the nearest bank and produced the
-		// straight-edge wedges and thin tails; a real Y confluence needs the
-		// tributary's own centreline and a smooth merge (a later task).
+		// Reconnect surviving thin rivers that end at a vertex of the chain:
+		// each gets a tapered connector from the thin-river end into the main
+		// ribbon, heading downstream along the main bank.
+		for (size_t oi = 0; oi < order.size(); ++oi) {
+			const size_t ti = order[oi];
+			addThinRiverBranches(mainPath, ti, out);
+		}
 		out.push_back(std::move(mainPath));
 	};
 

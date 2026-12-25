@@ -835,6 +835,27 @@ void Scene::liveTerrainFinish(bool discard)
 	}
 	if(!any)
 		return;   // nothing written (each refusal has its line)
+	// The live-terrain window overwrites the height field's material layer where it
+	// writes (city founding, feature change...). If a written rectangle reaches the
+	// Great River's hexes, the lake-shore bank material painted there was replaced:
+	// updateGreatRiver (each draw) paints the shore again and rebuilds the ribbon from
+	// the new heights.
+	if(!m_grid.mat.empty() && m_greatRiverBounds[2] >= m_greatRiverBounds[0])
+	{
+		for(const c5r::terrain::SampleRect& r : job->rects)
+		{
+			const float wx0 = static_cast<float>(r.x0) * m_grid.sx - m_grid.ox;
+			const float wx1 = static_cast<float>(r.x1) * m_grid.sx - m_grid.ox;
+			const float wy0 = static_cast<float>(r.y0) * m_grid.sy - m_grid.oy;
+			const float wy1 = static_cast<float>(r.y1) * m_grid.sy - m_grid.oy;
+			if(wx1 >= m_greatRiverBounds[0] && wx0 <= m_greatRiverBounds[2] &&
+			   wy1 >= m_greatRiverBounds[1] && wy0 <= m_greatRiverBounds[3])
+			{
+				m_greatRiverShoreDirty = true;
+				break;
+			}
+		}
+	}
 	// 4904: the trees rebuild only the built plots whose trees read a written box (inclusive samples) at their onField.
 	// MC #9538 item 3: one box per written rectangle, not the change's bounding box (a window across the x seam is two
 	// rectangles at the field's ends; their bounding box is the whole width)

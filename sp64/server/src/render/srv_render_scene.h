@@ -956,6 +956,13 @@ private:
 	void updateGreatRiver();   // procedural Great River ribbon from the plot table
 	uint32_t m_greatRiverKey = 0xFFFFFFFFu, m_greatRiverFieldSeq = 0xFFFFFFFFu;
 	uint32_t m_greatRiverMask = 0xFFFFFFFFu;
+	// The live-terrain step overwrites the height field's material layer around a
+	// changed plot (city founding, feature change...). That wipes the lake-shore bank
+	// material painted on the Great River plots, so the shore must be painted again
+	// on top of the new field. Set by Scene::liveTerrainFinish when its window
+	// reaches the river; cleared by updateGreatRiver after the repaint.
+	bool m_greatRiverShoreDirty = false;
+	float m_greatRiverBounds[4] = {1e30f, 1e30f, -1e30f, -1e30f};
 	std::shared_ptr<const c5r::decal::DecalSet> m_greatRiverBankSet;
 	std::vector<std::pair<float, float>> m_greatRiverDocks;   // stock thin-river docks (world x, y)
 	bool m_greatRiverDecalsDirty = false;
