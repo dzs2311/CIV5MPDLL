@@ -988,14 +988,13 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float tl = std::sqrt(tx * tx + ty * ty);
 			if (tl <= 1e-6f) continue;
 			tx /= tl; ty /= tl;   // downstream tangent at S
-			// Attach on the main bank edge on the tributary's side.
+			// Attach on the main centreline: the connector narrows into the main
+			// ribbon from inside it, so its full width stays over water (ending on
+			// the bank spilled half the ribbon over land and showed as a pale fan).
 			P2 S = main.pts[sI];
 			if (sI < mainSections.size()) {
 				const BankSection& ms = mainSections[sI];
-				const float side = (dx * ms.normal.x + dy * ms.normal.y) >= 0.0f ? 1.0f : -1.0f;
-				const float half = side > 0.0f ? ms.leftHalf() : ms.rightHalf();
-				S = {ms.centre.x + ms.normal.x * side * half * 0.94f,
-				     ms.centre.y + ms.normal.y * side * half * 0.94f};
+				S = ms.centre;
 			}
 			// Start inside the thin river strip at its body width, run along the
 			// edge to the corner, then bend to the bank heading downstream.
@@ -1007,7 +1006,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const P2 C1 = bendVc;
 			const P2 C2{S.x - tx * chord * 0.55f, S.y - ty * chord * 0.55f};
 			RiverPath br;
-			br.bankDecal = true;   // carry the bank decals across the connector
+			// No bank decal on the connector: the stock thin river's own decals and
+			// the Great River's bank decals already meet here, a third overlapping
+			// transition strip only darkened the junction.
+			br.bankDecal = false;
 			br.waterPriority = 2;
 			const float s0 = sI < main.scale.size() ? main.scale[sI] : 1.0f;
 			const float rootU = alongAt(main, sI);
@@ -1465,11 +1467,10 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	// stays off until the thin-river generator is calibrated against the EXE's
 	// own mesh (SP_DUMP_STOCK_RIVER dump); until then the Great River ribbon and
 	// the stock thin rivers are drawn together as before.
-	// Unified mesh (thin rivers generated with the calibrated stock parameters and
-	// drawn in the same mesh as the Great River, replacing the stock river mesh)
-	// is the default; SP_UNIFIED_RIVERS=0 returns to the stock thin-river mesh.
-	bool unified = true;
-	if (const char* e = std::getenv("SP_UNIFIED_RIVERS")) unified = !(e[0] == '0' && e[1] == 0);
+	// Thin rivers use the EXE's own tapped mesh (the original look): the unified
+	// generator stays opt-in behind SP_UNIFIED_RIVERS=1 for experiments only.
+	bool unified = false;
+	if (const char* e = std::getenv("SP_UNIFIED_RIVERS")) unified = e[0] == '1' && e[1] == 0;
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths, stockDocks, unified);
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
