@@ -47,14 +47,13 @@ struct RiverPath {
 };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
-// Plan A2: a wider Great River with a real channel cross-section. The water
-// ribbon is 22 world units wide; the bed is lowered under the inner 15 units,
-// the bank rises to the waterline under the ribbon edge, and the outer slope
-// blends back to the original terrain at 24 units from the centreline.
-static const float kRibbonWidth = 22.0f;
-static const float kRibbonHalfWidth = 11.0f;
-static const float kCarveBedHalfWidth = 7.5f;
-static const float kCarveOuterRadius = 24.0f;
+// Restored to the look preferred in game: 16-unit water ribbon, no terrain carve.
+// (A2's 22-unit ribbon + carved banks made the river bed and banks too wide and
+// dark; the local weld and mouth work continues offline before touching this.)
+static const float kRibbonWidth = 16.0f;
+static const float kRibbonHalfWidth = 8.0f;
+static const float kCarveBedHalfWidth = 5.5f;
+static const float kCarveOuterRadius = 18.0f;
 static const float kCarveDepth = 1.00f;         // visible channel depth under the water surface
 static const float kRiverSurfaceDrop = 0.90f;
 static const float kCoastCarveFade = 0.65f;     // height above the receiving water plane
@@ -97,9 +96,7 @@ static const float kStockJoinU = 0.55f;
 // wide (the picture's narrow river), so the Great River's join is authored at
 // this fraction of its own 16-unit width. The stock flare itself is clipped
 // from the stock mesh near the dock by the water scene.
-// At a thin-river dock the connector starts at the stock thin river's body
-// width (half width ~3.3 world units = 0.30 of the widened Great River).
-static const float kStockJoinScale = 0.30f;
+static const float kStockJoinScale = 0.55f;
 static const float kStockJoinOverlap = 18.0f;  // how far a join reaches into the thin river (covers its fade)
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
