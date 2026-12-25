@@ -1650,6 +1650,85 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	const int r0 = std::max(0, static_cast<int>(std::floor((miny + g.oy) / g.sy)) - 1);
 	const int r1 = std::min(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((maxy + g.oy) / g.sy)) + 1);
 	bool changed = false;
+	// ---- Repair the old EXE thin-river valley inside the Great River plots ----
+	// The map's terrain was generated with a thin river there: its valley/painted
+	// flood-plain material (green patches) and shallow carve stay behind after the
+	// thin river is replaced by the Great River. Inside every Great River hex, away
+	// from our own bank slope, restore the samples to the tile's normal ground
+	// material and height (taken from the parts of the tile far from the river).
+	auto distToRiver = [&](float px, float py) {
+		float dmin2 = 1e30f;
+		for (const Seg& sg : segs) {
+			const P2& a = sg.a.centre; const P2& b = sg.b.centre;
+			const float dx = b.x - a.x, dy = b.y - a.y;
+			const float dd = dx * dx + dy * dy;
+			float t = dd > 1e-9f ? ((px - a.x) * dx + (py - a.y) * dy) / dd : 0.0f;
+			t = (std::min)(1.0f, (std::max)(0.0f, t));
+			const float ex = a.x + t * dx - px, ey = a.y + t * dy - py;
+			const float d2 = ex * ex + ey * ey;
+			if (d2 < dmin2) dmin2 = d2;
+		}
+		return std::sqrt(dmin2);
+	};
+	const bool haveMat = g.mat.size() == g.h.size();
+	for (uint32_t ty = 0; ty < h; ++ty) {
+		for (uint32_t tx = 0; tx < w; ++tx) {
+			if (!IsGreatRiver(recs[static_cast<size_t>(ty) * w + tx])) continue;
+			float cw[2];
+			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(tx), static_cast<int32_t>(ty), cw);
+			const float tcx = cw[0], tcy = cw[1];
+			const float R = 38.0f;
+			const int tc0 = (std::max)(0, static_cast<int>(std::floor((tcx - R + g.ox) / g.sx)));
+			const int tc1 = (std::min)(static_cast<int>(g.samplesX) - 1, static_cast<int>(std::ceil((tcx + R + g.ox) / g.sx)));
+			const int tr0 = (std::max)(0, static_cast<int>(std::floor((tcy - R + g.oy) / g.sy)));
+			const int tr1 = (std::min)(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((tcy + R + g.oy) / g.sy)));
+			// 1. normal ground statistics from the tile's samples far from the river
+			uint32_t matHist[256] = {};
+			uint16_t hHist[256] = {};   // high-byte histogram
+			uint32_t farN = 0;
+			for (int r = tr0; r <= tr1; ++r) {
+				const float py = r * g.sy - g.oy;
+				for (int c = tc0; c <= tc1; ++c) {
+					const float px = c * g.sx - g.ox;
+					const float ddx = (px - tcx) / 34.0f, ddy = (py - tcy) / 34.0f;
+					// rough hex membership around the tile centre
+					const float ax = std::fabs(ddx), ay = std::fabs(ddy);
+					if (ax > 0.75f || ay > 0.75f || ax + ay * 0.577f > 0.85f) continue;
+					const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
+					if (distToRiver(px, py) < 55.0f) continue;
+					const uint16_t hv = g.h[idx];
+					if ((hv >> 8) < 60) continue;   // skip sea/lake
+					++hHist[hv >> 8];
+					if (haveMat) ++matHist[g.mat[idx]];
+					++farN;
+				}
+			}
+			if (farN < 40) continue;
+			uint8_t normalMat = 0; uint32_t bestM = 0;
+			for (int k = 0; k < 256; ++k) if (matHist[k] > bestM) { bestM = matHist[k]; normalMat = static_cast<uint8_t>(k); }
+			uint16_t normalByte = 0; uint32_t bestH = 0;
+			for (int k = 0; k < 256; ++k) if (hHist[k] > bestH) { bestH = hHist[k]; normalByte = static_cast<uint16_t>(k); }
+			const uint16_t normalH = static_cast<uint16_t>(normalByte << 8);
+			// 2. restore the old valley away from our own bank slope
+			for (int r = tr0; r <= tr1; ++r) {
+				const float py = r * g.sy - g.oy;
+				for (int c = tc0; c <= tc1; ++c) {
+					const float px = c * g.sx - g.ox;
+					const float ddx = (px - tcx) / 34.0f, ddy = (py - tcy) / 34.0f;
+					const float ax = std::fabs(ddx), ay = std::fabs(ddy);
+					if (ax > 0.75f || ay > 0.75f || ax + ay * 0.577f > 0.85f) continue;
+					const float d = distToRiver(px, py);
+					if (d <= 10.5f || d > kTroughFillBand + 12.0f) continue;
+					const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
+					uint16_t& hv = g.h[idx];
+					bool ch = false;
+					if (hv < normalH) { hv = normalH; ch = true; }
+					if (haveMat && g.mat[idx] != normalMat) { g.mat[idx] = normalMat; ch = true; }
+					if (ch) changed = true;
+				}
+			}
+		}
+	}
 	for (int r = r0; r <= r1; ++r) {
 		const float py = r * g.sy - g.oy;
 		for (int c = c0; c <= c1; ++c) {

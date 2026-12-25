@@ -15,7 +15,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace srvrender { namespace greatriver {
@@ -83,6 +85,7 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 	}
 	if (stock.empty()) return false;
 	std::vector<uint8_t> used(stock.size(), 0);
+	std::vector<std::string> weldInfo;
 	Builder B;
 	auto norm2 = [](float x, float y, float& ox, float& oy) { const float l = std::sqrt(x*x + y*y); if (l > 1e-9f) { ox = x / l; oy = y / l; } else { ox = 1; oy = 0; } };
 
@@ -146,8 +149,11 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 					const float tx1 = 0.5f*(T[k+1].L.a[0]+T[k+1].R.a[0]) - tcx, ty1 = 0.5f*(T[k+1].L.a[1]+T[k+1].R.a[1]) - tcy;
 					float dUx, dUy; norm2(tx1, ty1, dUx, dUy);
 					const float a2 = cdx * dUx + cdy * dUy;
-					const float score = 3.0f*(1.0f-a1) + 3.0f*(1.0f-a2) + 1.2f*(1.0f-cosang) + 0.45f*std::fabs(wMi - wT)
-					                    + 0.045f*dist + 0.004f*static_cast<float>(i - cand.front()) + 0.004f*static_cast<float>(k);
+					// Smoothness first: the chord between the two rings must run
+					// along both rivers upstream; a gentler taper over a longer
+					// stretch (like m0) beats a tight perpendicular elbow (m2).
+					const float score = 3.0f*(1.0f-a1) + 3.0f*(1.0f-a2) + 2.0f*(1.0f-cosang) + 0.15f*std::fabs(wMi - wT)
+					                    + 0.012f*dist + 0.004f*static_cast<float>(i - cand.front()) + 0.004f*static_cast<float>(k);
 					if (score < bestScore) { bestScore = score; mcut = i; kcut = k; }
 				}
 			}
@@ -171,6 +177,12 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 		const float P1x = 0.5f*(T[kcut].L.a[0]+T[kcut].R.a[0]), P1y = 0.5f*(T[kcut].L.a[1]+T[kcut].R.a[1]);
 		const float D = std::hypot(P1x - P0x, P1y - P0y);
 		const bool direct = dist2d(M[mcut].L, T[kcut].L) + dist2d(M[mcut].R, T[kcut].R) <= dist2d(M[mcut].L, T[kcut].R) + dist2d(M[mcut].R, T[kcut].L);
+		{
+			char buf[160];
+			std::snprintf(buf, sizeof buf, "main%d start=%d(w%.1f) stock%d k=%d(w%.1f) gap=%.1f %s", static_cast<int>(mi), mcut,
+			              dist2d(M[mcut].L, M[mcut].R), bestSi, kcut, dist2d(T[kcut].L, T[kcut].R), D, direct ? "direct" : "bridge");
+			weldInfo.push_back(buf);
+		}
 		// shared indices for stock ring k (the weld seam)
 		uint32_t sLk = 0, sRk = 0;
 		if (D <= 3.5f) {
@@ -286,6 +298,9 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 	d.pass = 4;
 	out.draws.push_back(d);
 	if (why) *why = "welded mesh: " + std::to_string(B.idx.size() / 3) + " triangles, " + std::to_string(B.v.size()) + " vertices";
+	if (why) {
+		for (size_t k = 0; k < weldInfo.size(); ++k) *why += (k ? "; " : " | ") + weldInfo[k];
+	}
 	return true;
 }
 
