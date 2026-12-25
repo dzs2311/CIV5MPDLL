@@ -1566,7 +1566,7 @@ inline bool WriteRiverSnapshot(const SrvFeed::PlotRecord* recs, size_t n, uint32
 // is shallow; the visible shoulder rises from the ribbon edge to the original
 // terrain at the outer radius.
 inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                         c5r::heightfield::HeightGrid& g)
+                         c5r::heightfield::HeightGrid& g, const std::vector<int>* mainStarts = nullptr)
 {
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
 	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
@@ -1615,6 +1615,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	struct Seg { BankSection a, b; };
 	std::vector<Seg> segs;
 	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
+	int mainIdx = 0;
 	for (const RiverPath& rp : paths) {
 		// Only the Great River stems (and wide branches) are carved. The short
 		// connector ribbons that merge into the main at a tributary dock are not:
@@ -1623,7 +1624,12 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 		// main channel's own bed at the junction instead.
 		if (rp.waterPriority > 1) continue;
 		const auto sections = BuildBankSections(rp, g);
-		for (size_t i = 0; i + 1 < sections.size(); ++i) {
+		int start = 0;
+		if (mainStarts && mainIdx < static_cast<int>(mainStarts->size())) {
+			start = (std::max)(0, (std::min)((*mainStarts)[mainIdx], static_cast<int>(sections.size()) - 1));
+		}
+		++mainIdx;
+		for (size_t i = static_cast<size_t>(start); i + 1 < sections.size(); ++i) {
 			const P2& a = sections[i].centre;
 			const P2& b = sections[i + 1].centre;
 			segs.push_back({sections[i], sections[i + 1]});

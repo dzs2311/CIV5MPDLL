@@ -1117,6 +1117,7 @@ void Scene::updateGreatRiver()
 	c5r::water::Mesh mesh;
 	std::vector<greatriver::P2> stockDocks;
 	bool welded = false;
+	std::vector<int> mainStarts;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
 		// Plan A: the terrain is not carved. The ribbon sits just above the local
@@ -1126,7 +1127,7 @@ void Scene::updateGreatRiver()
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations);
 		{
 			c5r::water::Mesh weldedMesh; std::string weldWhy;
-			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy))
+			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &mainStarts))
 			{
 				mesh = std::move(weldedMesh);
 				welded = true;
@@ -1141,7 +1142,7 @@ void Scene::updateGreatRiver()
 		// Carving stays ON (it was right: the banks have real depth and shading); only
 		// the ribbon width went back from A2's 22 to the preferred 16 units.
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
-		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid))
+		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &mainStarts : nullptr))
 		{
 			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
 			if (m_fieldTilePlots) applyField(m_fieldTilePlots);

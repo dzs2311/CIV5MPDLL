@@ -36,7 +36,8 @@ struct Builder {
 } // namespace weld
 
 inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<uint32_t>& mainStations,
-                                 const c5r::water::Mesh& stockRaw, c5r::water::Mesh& out, std::string* why = nullptr)
+                                 const c5r::water::Mesh& stockRaw, c5r::water::Mesh& out, std::string* why = nullptr,
+                                 std::vector<int>* mainStarts = nullptr)
 {
 	using namespace weld;
 	out = c5r::water::Mesh();
@@ -94,6 +95,7 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 			std::vector<uint32_t> li(S), ri(S);
 			for (int i = 0; i < S; ++i) { li[i] = B.add(M[i].L); ri[i] = B.add(M[i].R); }
 			for (int i = 0; i + 1 < S; ++i) { B.tri(li[i], ri[i], ri[i+1]); B.tri(li[i], ri[i+1], li[i+1]); }
+			if (mainStarts) mainStarts->push_back(0);
 			continue;
 		}
 		std::vector<float> cx(S), cy(S), wM(S);
@@ -155,8 +157,9 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 		std::vector<uint32_t> mL(S), mR(S);
 		for (int i = mcut; i < S; ++i) { mL[i] = B.add(M[i].L); mR[i] = B.add(M[i].R); }
 		for (int i = mcut; i + 1 < S; ++i) { B.tri(mL[i], mR[i], mR[i+1]); B.tri(mL[i], mR[i+1], mL[i+1]); }
-		if (bestSi < 0) continue;
+		if (bestSi < 0) { if (mainStarts) mainStarts->push_back(mcut); continue; }
 		used[bestSi] = 1;
+		if (mainStarts) mainStarts->push_back(mcut);
 		std::vector<Ring> T = stock[bestSi];
 		{
 			const float d0 = std::hypot(0.5f*(T.front().L.a[0]+T.front().R.a[0]) - cx[0], 0.5f*(T.front().L.a[1]+T.front().R.a[1]) - cy[0]);
@@ -229,6 +232,29 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 			}
 		}
 		// stock strip triangles from ring kcut onward (ring kcut uses shared sLk/sRk)
+		// Keep the discarded dock-side stations 0..k-1 as a narrowed cover strip: the
+		// original terrain there is a real river-bed valley and removing the stock
+		// mesh exposed it as green patches in game. Their width is capped to the body
+		// width and they share ring kcut with the weld, so the valley stays covered.
+		{
+			const float wK = dist2d(T[kcut].L, T[kcut].R);
+			const float capHalf = (std::max)(wK, 8.0f) * 0.5f;
+			std::vector<uint32_t> pL(kcut), pR(kcut);
+			for (int i = 0; i < kcut; ++i) {
+				const float ccx = 0.5f * (T[i].L.a[0] + T[i].R.a[0]), ccy = 0.5f * (T[i].L.a[1] + T[i].R.a[1]);
+				const float h = 0.5f * dist2d(T[i].L, T[i].R);
+				const float f = (h > capHalf && h > 1e-6f) ? capHalf / h : 1.0f;
+				Vtx nl = T[i].L, nr = T[i].R;
+				nl.a[0] = ccx + (nl.a[0] - ccx) * f; nl.a[1] = ccy + (nl.a[1] - ccy) * f;
+				nr.a[0] = ccx + (nr.a[0] - ccx) * f; nr.a[1] = ccy + (nr.a[1] - ccy) * f;
+				pL[i] = B.add(nl); pR[i] = B.add(nr);
+			}
+			for (int i = 0; i < kcut; ++i) {
+				const uint32_t nL = (i + 1 < kcut) ? pL[i + 1] : sLk;
+				const uint32_t nR = (i + 1 < kcut) ? pR[i + 1] : sRk;
+				B.tri(pL[i], nL, nR); B.tri(pL[i], nR, pR[i]);
+			}
+		}
 		uint32_t prevL = sLk, prevR = sRk;
 		for (int i = kcut + 1; i < TN; ++i) {
 			const uint32_t curL = B.add(T[i].L), curR = B.add(T[i].R);
