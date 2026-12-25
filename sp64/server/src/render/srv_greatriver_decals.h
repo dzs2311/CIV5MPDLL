@@ -67,9 +67,37 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	if (paths.empty()) return;
 	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, true);
 	if (cells.empty()) return;
+	// World-space hexes, to find where a main stem leaves the Great River plots
+	// (the decal is clipped to those, so the mouth taper must finish there).
+	const std::vector<GreatHex> cellsW = BuildGreatHexes(recs, w, h, g, false);
+	auto inGreatWorld = [&](const P2& p) {
+		for (const GreatHex& cell : cellsW) {
+			if (p.x < cell.minx || p.x > cell.maxx || p.y < cell.miny || p.y > cell.maxy) continue;
+			bool inside = true;
+			for (int e = 0; e < 6; ++e) {
+				const P2& a = cell.c[e];
+				const P2& b = cell.c[(e + 1) % 6];
+				if ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) < -0.01f) { inside = false; break; }
+			}
+			if (inside) return true;
+		}
+		return false;
+	};
 	// World length over which a main stem's bank changes from the thin-river
 	// look (at its docked source) to the lake-shore look.
 	static const float kTransitionLen = 32.0f;
+	// The bank strip narrows at both ends of a main stem: at the source it starts
+	// at the thin river's bank size and grows to the full width over the
+	// transition length; at the mouth it tapers to nothing over the last stretch
+	// so it fades into the sea/lake shore instead of ending in a straight sand bar.
+	static const float kSourceTaperLen = 30.0f;
+	static const float kMouthTaperLen = 26.0f;
+	static const float kThinBankOuter = 7.0f;
+	static const float kThinBankInner = 1.6f;
+	auto smooth01 = [](float t) {
+		t = (std::max)(0.0f, (std::min)(1.0f, t));
+		return t * t * (3.0f - 2.0f * t);
+	};
 
 	auto toSample = [&g](const P2& p) -> P2 {
 		return {(p.x + g.ox) / g.sx, (p.y + g.oy) / g.sy};
@@ -84,6 +112,13 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 		for (size_t i = 1; i < np; ++i) cum[i] = sections[i].along;
 		const float totalAlong = cum.empty() ? 0.0f : cum.back();
 		const bool isMain = rp.waterPriority == 0;
+		// Along-coordinate where the main stem leaves the Great River plots.
+		float mouthTaperEnd = totalAlong;
+		if (isMain) {
+			for (size_t i = np; i-- > 0;) {
+				if (inGreatWorld(sections[i].centre)) { mouthTaperEnd = cum[i]; break; }
+			}
+		}
 		for (int side = -1; side <= 1; side += 2) {
 			std::vector<P2> inner(np), outer(np);
 			for (size_t i = 0; i < np; ++i) {
@@ -94,8 +129,18 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				// water alpha fades out over the outer ~30% of the ribbon, so a
 				// decal starting at the ribbon edge left a strip of bare land
 				// between the visible water and the bank. 0.5 = under the fade.
-				const float innerR = 0.5f * (side > 0 ? s.leftHalf() : s.rightHalf());
-				const float outerR = kCarveOuterRadius * s.scale * f;
+				float innerR = 0.5f * (side > 0 ? s.leftHalf() : s.rightHalf());
+				float outerR = kCarveOuterRadius * s.scale * f;
+				if (isMain) {
+					// Source: match the thin river's bank width, then grow to full.
+					const float ts = smooth01(cum[i] / kSourceTaperLen);
+					outerR = kThinBankOuter + (outerR - kThinBankOuter) * ts;
+					innerR = kThinBankInner + (innerR - kThinBankInner) * ts;
+					// Mouth: taper the strip to zero over the last stretch.
+					const float tm = smooth01((mouthTaperEnd - cum[i]) / kMouthTaperLen);
+					outerR *= tm;
+					innerR *= tm;
+				}
 				inner[i] = toSample({s.centre.x + nrm.x * innerR, s.centre.y + nrm.y * innerR});
 				outer[i] = toSample({s.centre.x + nrm.x * outerR, s.centre.y + nrm.y * outerR});
 			}
