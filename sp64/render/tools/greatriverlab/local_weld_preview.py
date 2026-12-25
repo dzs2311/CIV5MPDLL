@@ -120,6 +120,12 @@ for ti, T in enumerate(thins):
             d2 = np.linalg.norm(MC[-1] - MC[i + j])
             if d2 >= dpl: ok = False; break
             dpl = d2
+        # the stations must also be at normal spacing (not the clustered hairpin
+        # tail where main stations sit 0.1-0.6 units apart and sliver triangles
+        # fold over each other)
+        if ok:
+            for j in range(0, 10):
+                if np.linalg.norm(MC[i + j + 1] - MC[i + j]) < 1.15: ok = False; break
         if ok: cand.append(i)
     if not cand: continue
     best = None
