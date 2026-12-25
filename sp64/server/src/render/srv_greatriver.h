@@ -146,6 +146,33 @@ inline RiverPath SampleSmooth(const std::vector<P2>& pts, const std::vector<floa
 	return out;
 }
 
+// Uniform arc-length resampling of a polyline at 'spacing' world units.
+inline std::vector<P2> ResampleUniform(const std::vector<P2>& pts, float spacing)
+{
+	std::vector<P2> out;
+	if (pts.size() < 2) return pts;
+	std::vector<float> cum(pts.size(), 0.0f);
+	for (size_t i = 1; i < pts.size(); ++i)
+		cum[i] = cum[i - 1] + std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+	const float total = cum.back();
+	if (total <= spacing * 1.5f) { out.push_back(pts.front()); out.push_back(pts.back()); return out; }
+	out.push_back(pts.front());
+	size_t seg = 1;
+	for (float d = spacing; d < total - 0.2f; d += spacing) {
+		while (seg < pts.size() && cum[seg] < d) ++seg;
+		if (seg >= pts.size()) break;
+		const float segLen = cum[seg] - cum[seg - 1];
+		const float t = segLen > 1e-6f ? (d - cum[seg - 1]) / segLen : 0.0f;
+		out.push_back({pts[seg - 1].x + (pts[seg].x - pts[seg - 1].x) * t,
+		               pts[seg - 1].y + (pts[seg].y - pts[seg - 1].y) * t});
+	}
+	if (std::hypot(out.back().x - pts.back().x, out.back().y - pts.back().y) > spacing * 0.25f)
+		out.push_back(pts.back());
+	else
+		out.back() = pts.back();
+	return out;
+}
+
 // Corner cutting (Chaikin) on the control polyline produces the broader,
 // natural meanders a wide river needs instead of the tight tile-centre turns.
 // Endpoints stay fixed so mouth/continuation connections are preserved.
@@ -487,9 +514,20 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 				const float weight = (*junctionBanks)[i][side];
 				across += (0.5f - across) * weight;
 			}
+			// Stock thin-river uv0 across: 0.5 +- (0.102 + 0.0395 * half width).
+			// Use that for the calibrated thin-river chains.
+			const float uv0Across = (rp.waterPriority == 3)
+			    ? 0.5f + (side == 0 ? 1.0f : -1.0f) * (0.102f + 0.0395f * (side == 0 ? leftHalf : rightHalf))
+			    : 0.5f + (side == 0 ? leftHalf : -rightHalf) * kUv0AcrossPerWorld;
+			// Thin-river chains are stored mouth -> source (along grows upstream),
+			// matching the stock mesh where u0 is 0 at the mouth and grows upstream;
+			// the Great River main stem runs source -> mouth and uses total - along.
+			const float uv0Along = (rp.waterPriority == 3)
+			    ? bank.along * kUv0AlongPerWorld
+			    : (sections.back().along - bank.along) * kUv0AlongPerWorld;
 			vertices.push_back({q.x, q.y, bank.surfaceZ,
-			                     (sections.back().along - bank.along) * kUv0AlongPerWorld,
-			                     0.5f + (side == 0 ? leftHalf : -rightHalf) * kUv0AcrossPerWorld,
+			                     uv0Along,
+			                     uv0Across,
 			                     1.0f - uvAlongX, across, 0.0f});
 		}
 	}
@@ -1316,39 +1354,69 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			}
 			return pts;
 		};
-		auto emitThin = [&](const std::vector<P2>& corners) {
-			if (corners.size() < 2) return;
+		auto emitThin = [&](const std::vector<P2>& cornersIn) {
+			if (cornersIn.size() < 2) return;
+			// Calibrated against the stock thin-river mesh (stock-river dump):
+			// station spacing 1.63-1.8, body half width 1.3-4.6 (median ~3) with a
+			// gentle width wave, mouth flare from half width 12.55 decaying over
+			// ~40 stations, source taper to half width 1.0 in the last 10 stations,
+			// u1 0 -> 0.5 over 38 stations, 0.5 body, 0.5 -> 1 over the last 10,
+			// u0 = arc length * 0.0111 from the mouth, v0 across 0.5 +-
+			// (0.102 + 0.0395 * half), surface = running min of the terrain from the
+			// source down to the mouth.
+			std::vector<P2> corners = cornersIn;
+			// Orient mouth (low ground) -> source (high ground).
+			if (RiverTerrainZ(g, corners.front()) > RiverTerrainZ(g, corners.back()))
+				std::reverse(corners.begin(), corners.end());
+			std::vector<P2> chPts;
+			std::vector<float> chScales;
+			Chaikin(corners, std::vector<float>(corners.size(), 1.0f), 2, chPts, chScales);
+			const RiverPath sm = SampleSmooth(chPts, chScales, 6);
+			std::vector<P2> pts = ResampleUniform(sm.pts, 1.66f);
+			if (pts.size() < 2) return;
+			const size_t np = pts.size();
+			std::vector<float> arc(np, 0.0f);
+			for (size_t k = 1; k < np; ++k)
+				arc[k] = arc[k - 1] + std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+			const float total = arc.back();
+			const bool realMouth = RiverTerrainZ(g, pts.front()) <= g.waterZ + 0.6f;
+			std::vector<float> tz(np), runZ(np);
+			for (size_t k = 0; k < np; ++k) tz[k] = RiverTerrainZ(g, pts[k]);
+			float run = 1e30f;
+			for (size_t k = np; k-- > 0;) {
+				if (tz[k] < run) run = tz[k];
+				runZ[k] = run;
+			}
+			const size_t downCount = (std::min)(static_cast<size_t>(10), np - 1);
+			const size_t upCount = (std::min)(static_cast<size_t>(38), np - 1 - downCount);
 			RiverPath rp;
 			rp.waterPriority = 3;
 			rp.bankDecal = false;
-			// Subdivide every edge so the surface follows the terrain and the
-			// strip stays straight along the hex edge (as the stock body does).
-			for (size_t k = 0; k + 1 < corners.size(); ++k) {
-				const P2 a = corners[k], b = corners[k + 1];
-				const float dx = wrapDelta(b.x - a.x), dy = b.y - a.y;
-				const float len = std::sqrt(dx * dx + dy * dy);
-				const int steps = (std::max)(1, static_cast<int>(std::ceil(len / 8.0f)));
-				for (int s = 0; s < steps; ++s) {
-					const float t = static_cast<float>(s) / (steps > 0 ? steps : 1);
-					rp.pts.push_back({a.x + dx * t, a.y + dy * t});
-					rp.scale.push_back(kStockJoinScale);
-				}
-			}
-			rp.pts.push_back(corners.back());
-			rp.scale.push_back(kStockJoinScale);
-			const size_t np = rp.pts.size();
-			std::vector<float> arc(np, 0.0f);
-			for (size_t k = 1; k < np; ++k) {
-				const float dx = wrapDelta(rp.pts[k].x - rp.pts[k - 1].x);
-				const float dy = rp.pts[k].y - rp.pts[k - 1].y;
-				arc[k] = arc[k - 1] + std::sqrt(dx * dx + dy * dy);
-			}
-			const float total = arc.back();
+			rp.pts = pts;
 			for (size_t k = 0; k < np; ++k) {
-				const float t = total > 1e-6f ? arc[k] / total : 0.0f;
-				rp.uvAlong.push_back(0.48f + (0.72f - 0.48f) * t);
-				const float tz = RiverTerrainZ(g, rp.pts[k]);
-				rp.zOverride.push_back((std::max)((std::max)(tz, g.waterZ + 0.06f), tz) + 0.08f);
+				const float s = arc[k];
+				float hw = 3.0f + 1.15f * std::sin(s / 17.0f + 0.5f) + 0.55f * std::sin(s / 7.3f + 1.1f);
+				hw = (std::max)(1.3f, (std::min)(4.6f, hw));
+				if (realMouth) hw += (12.55f - hw) * std::exp(-s / 26.0f);
+				// Source end: taper to the stock width 1.0 over the last ~16.5 units.
+				const float srcTaper = BankSmooth((total - s) / 16.5f);
+				hw = 1.0f + (hw - 1.0f) * srcTaper;
+				// A chain that ends at the Great River (not the sea) tapers at that
+				// end too; the connector ribbon takes over there.
+				if (!realMouth) {
+					const float mouthTaper = BankSmooth(s / 16.5f);
+					hw = 1.0f + (hw - 1.0f) * mouthTaper;
+				}
+				rp.scale.push_back(hw / kRibbonHalfWidth);
+				float u1;
+				if (np <= 12) u1 = static_cast<float>(k) / static_cast<float>(np - 1);
+				else if (upCount > 0 && k <= upCount) u1 = 0.5f * static_cast<float>(k) / static_cast<float>(upCount);
+				else if (k + downCount >= np)
+					u1 = 0.5f + 0.5f * static_cast<float>(k - (np - 1 - downCount)) / static_cast<float>(downCount);
+				else u1 = 0.5f;
+				// AppendRibbon stores 1 - uvAlong into uv1.x.
+				rp.uvAlong.push_back(1.0f - (std::max)(0.0f, (std::min)(1.0f, u1)));
+				rp.zOverride.push_back(runZ[k]);
 			}
 			paths.push_back(std::move(rp));
 		};
@@ -1397,8 +1465,11 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	// stays off until the thin-river generator is calibrated against the EXE's
 	// own mesh (SP_DUMP_STOCK_RIVER dump); until then the Great River ribbon and
 	// the stock thin rivers are drawn together as before.
-	bool unified = false;
-	if (const char* e = std::getenv("SP_UNIFIED_RIVERS")) unified = e[0] == '1' && e[1] == 0;
+	// Unified mesh (thin rivers generated with the calibrated stock parameters and
+	// drawn in the same mesh as the Great River, replacing the stock river mesh)
+	// is the default; SP_UNIFIED_RIVERS=0 returns to the stock thin-river mesh.
+	bool unified = true;
+	if (const char* e = std::getenv("SP_UNIFIED_RIVERS")) unified = !(e[0] == '0' && e[1] == 0);
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths, stockDocks, unified);
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {

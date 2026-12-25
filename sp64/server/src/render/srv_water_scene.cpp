@@ -481,8 +481,8 @@ void WaterScene::setGreatRiverMesh(const c5r::water::Mesh& m, const std::vector<
 	// Great River alike): the tapped stock river mesh is replaced by it, not
 	// drawn alongside (that would double-draw every thin river).
 	{
-		bool unified = false;
-		if (const char* e = std::getenv("SP_UNIFIED_RIVERS")) unified = e[0] == '1' && e[1] == 0;
+		bool unified = true;
+		if (const char* e = std::getenv("SP_UNIFIED_RIVERS")) unified = !(e[0] == '0' && e[1] == 0);
 		m_greatRiverReplacesStock = unified && !m.vb.empty();
 	}
 	if (m_mod && m_modOk) {
