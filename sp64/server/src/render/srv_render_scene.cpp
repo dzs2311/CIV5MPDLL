@@ -1118,16 +1118,20 @@ void Scene::updateGreatRiver()
 	std::vector<greatriver::P2> stockDocks;
 	bool welded = false;
 	std::vector<int> mainStarts;
+	std::vector<std::pair<greatriver::P2, greatriver::P2>> connectors;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
 		// Plan A: the terrain is not carved. The ribbon sits just above the local
 		// ground (folded in BuildPaths) and the bank is drawn by decals: lake-shore
 		// look along the Great River, transition look where it meets a thin river.
 		std::vector<uint32_t> mainStations;
-		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations);
+		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations, &connectors);
 		{
 			c5r::water::Mesh weldedMesh; std::string weldWhy;
-			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &mainStarts))
+			std::vector<greatriver::RiverConnector> conns;
+			conns.reserve(connectors.size());
+			for (const auto& c : connectors) conns.push_back(greatriver::RiverConnector{c.first.x, c.first.y, c.second.x, c.second.y});
+			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &mainStarts, &conns))
 			{
 				mesh = std::move(weldedMesh);
 				welded = true;

@@ -1469,7 +1469,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 
 inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                       const c5r::heightfield::HeightGrid& g, c5r::water::Mesh& out,
-                      std::vector<P2>* stockDocks = nullptr, std::vector<uint32_t>* mainStations = nullptr)
+                      std::vector<P2>* stockDocks = nullptr, std::vector<uint32_t>* mainStations = nullptr,
+                      std::vector<std::pair<P2, P2>>* connectors = nullptr)
 {
 	out = c5r::water::Mesh();
 	// The unified mesh (thin rivers included, replacing the stock river mesh)
@@ -1491,6 +1492,7 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	{
 		const auto sections = BuildBankSections(rp, g);
 		if (mainStations && rp.waterPriority <= 1) mainStations->push_back(static_cast<uint32_t>(sections.size()));
+		if (connectors && rp.waterPriority == 2 && rp.pts.size() >= 2) connectors->push_back({rp.pts.front(), rp.pts.back()});
 		if (rp.waterPriority == 0) {
 			const auto weights = JunctionBankWeights(rp, sections, paths);
 			AppendRibbon(out, coverage, rp, sections, &weights, nullptr, false);
