@@ -606,12 +606,12 @@ void WaterScene::useImage()
 			for(int k = 0; k < 4; ++k)
 				memcpy(m.ownConstants.data() + 4 * (5 * k), &one, 4);
 		}
-		if(sys == cw::System::River)
+		if(sys == cw::System::River && !bad)
 		{
 			// Keep the raw stock river mesh (to re-clip when the Great River's docks
 			// change) and clip its dead-end flare near those docks.
 			m_stockRiverRaw = m;
-			if(!bad && !m_greatRiverDocks.empty())
+			if(!m_greatRiverDocks.empty())
 				m = ClipStockRiverFlare(m, m_greatRiverDocks);
 		}
 		if(bad)
