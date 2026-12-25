@@ -1511,6 +1511,59 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	}
 }
 
+// Offline development snapshot: writes the real map inputs the local weld and
+// mouth work need next to server.exe:
+//   river-snapshot-latest.json   grid meta + every generated path section
+//                                (main stems and connectors; thin rivers come from
+//                                the separate stock-river dump next to it)
+//   river-snapshot-latest.bin    terrain heights (uint16, every 2nd sample)
+// Called from updateGreatRiver on a new load / mask change only.
+inline bool WriteRiverSnapshot(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
+                               const c5r::heightfield::HeightGrid& g, uint32_t tag)
+{
+	if (!recs || !g.h.size() || !g.samplesX || !g.samplesY) return false;
+	wchar_t exePath[MAX_PATH] = {};
+	const DWORD en = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+	if (en == 0 || en >= MAX_PATH) return false;
+	std::wstring dir(exePath, en);
+	const size_t slash = dir.find_last_of(L"\\/");
+	if (slash == std::wstring::npos) return false;
+	dir.resize(slash);
+	const std::wstring jpath = dir + L"\\river-snapshot-latest.json";
+	const std::wstring bpath = dir + L"\\river-snapshot-latest.bin";
+	const uint32_t st = 2;
+	{
+		FILE* f = nullptr;
+		if (_wfopen_s(&f, bpath.c_str(), L"wb") != 0 || !f) return false;
+		for (uint32_t r = 0; r < g.samplesY; r += st)
+			for (uint32_t c = 0; c < g.samplesX; c += st) {
+				const uint16_t v = g.h[g.index(c, r)];
+				fwrite(&v, 2, 1, f);
+			}
+		fclose(f);
+	}
+	std::vector<RiverPath> paths;
+	BuildPaths(recs, n, w, h, g, paths, nullptr, false);
+	FILE* f = nullptr;
+	if (_wfopen_s(&f, jpath.c_str(), L"wb") != 0 || !f) return false;
+	fprintf(f, "{\n\"tag\":%u,\"stride\":%u,\"mapW\":%u,\"mapH\":%u,\"samplesX\":%u,\"samplesY\":%u,",
+	        tag, st, w, h, g.samplesX, g.samplesY);
+	fprintf(f, "\"sx\":%.6f,\"sy\":%.6f,\"sz\":%.6f,\"ox\":%.6f,\"oy\":%.6f,\"waterZ\":%.6f,\"wrapX\":%d,\"terrainBytes\":%zu,\n\"paths\":[\n",
+	        g.sx, g.sy, g.sz, g.ox, g.oy, g.waterZ, (int)g.wrapX, g.h.size() * 2);
+	for (size_t pi = 0; pi < paths.size(); ++pi) {
+		const RiverPath& rp = paths[pi];
+		const auto sec = BuildBankSections(rp, g);
+		fprintf(f, "{\"prio\":%d,\"bank\":%d,\"pts\":[", rp.waterPriority, (int)rp.bankDecal);
+		for (size_t k = 0; k < sec.size(); ++k)
+			fprintf(f, "%s[%.3f,%.3f,%.4f,%.4f,%.4f,%.4f]", k ? "," : "", sec[k].centre.x, sec[k].centre.y,
+			        sec[k].scale, sec[k].surfaceZ, sec[k].leftFactor, sec[k].rightFactor);
+		fprintf(f, "]}%s\n", pi + 1 < paths.size() ? "," : "");
+	}
+	fprintf(f, "]}\n");
+	fclose(f);
+	return true;
+}
+
 // Carve underneath the same cross sections as the ribbon. The submerged bed
 // is shallow; the visible shoulder rises from the ribbon edge to the original
 // terrain at the outer radius.
