@@ -1027,7 +1027,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			// The connector slopes from the stock thin river's level at the vertex
 			// down to the main's surface at the merge (a short ramp, no step).
 			const float zS = sI < main.zOverride.size() ? main.zOverride[sI] : RiverSurfaceZ(g, main.pts[sI]);
-			const int steps = 16;
+			// ~1.6 world units per station on the connector (stock density).
+			const int steps = 44;
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
 				const float u = 1.0f - t;
@@ -1146,7 +1147,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		std::vector<P2> smoothPts;
 		std::vector<float> smoothScales;
 		Chaikin(pts, pscale, 2, smoothPts, smoothScales);
-		RiverPath mainPath = SampleSmooth(smoothPts, smoothScales, 3);
+		// Station density close to the stock thin-river mesh (~1.6-1.8 world
+		// units per station): steps 10 on the smoothed control points of a chain.
+		RiverPath mainPath = SampleSmooth(smoothPts, smoothScales, 10);
 		mainPath.waterPriority = startOverride ? 1 : 0;
 		{
 			const size_t np = mainPath.pts.size();
