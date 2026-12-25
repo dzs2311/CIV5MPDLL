@@ -1131,7 +1131,7 @@ void Scene::updateGreatRiver()
 			std::vector<greatriver::RiverConnector> conns;
 			conns.reserve(connectors.size());
 			for (const auto& c : connectors) conns.push_back(greatriver::RiverConnector{c.first.x, c.first.y, c.second.x, c.second.y});
-			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &mainStarts, &conns))
+			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &mainStarts, &conns, &m_grid))
 			{
 				mesh = std::move(weldedMesh);
 				welded = true;
