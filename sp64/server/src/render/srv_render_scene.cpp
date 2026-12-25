@@ -1110,29 +1110,19 @@ void Scene::updateGreatRiver()
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
 		// Plan A: the terrain is not carved. The ribbon sits just above the local
-		// ground (folded in BuildPaths) and the bank is the terrain's own lake-shore
-		// material, painted with the game's coast-strip bands below.
+		// ground (folded in BuildPaths) and the bank is drawn by decals: lake-shore
+		// look along the Great River, transition look where it meets a thin river.
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks);
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
-		if ((newLoad || maskChanged || m_greatRiverShoreDirty) && !m_grid.mat.empty())
+		if (newLoad || maskChanged || m_greatRiverShoreDirty)
 		{
-			c5r::liveterrain::CoastStyles styles;
-			c5r::liveterrain::StripMaterials mats;
-			std::string why;
-			if (liveterrain::LoadCoastStripInputs(m_opt.install, styles, mats, why))
-			{
-				const size_t painted = greatriver::PaintLakeShore(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, styles, mats);
-				if (painted && m_fieldTilePlots)
-					applyField(m_fieldTilePlots);
-				RNote("Great River: lake-shore bank material painted on %zu sample(s) (coast-strip bands of the Default style, heights unchanged)", painted);
-			}
-			else
-				RNote("LOUD: Great River: lake-shore bank material not painted: %s", why.c_str());
+			std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
+			greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
+			RNote("Great River: %zu bank decal(s) built (lake-shore look, transition at thin-river joins)", bank->decals.size());
+			m_greatRiverBankSet = bank;
+			m_greatRiverDecalsDirty = true;
 		}
 		m_greatRiverShoreDirty = false;
-		// No bank decals any more: the shore is the terrain's coast material.
-		m_greatRiverBankSet.reset();
-		m_greatRiverDecalsDirty = false;
 	}
 	std::vector<RiverDock> docks;
 	docks.reserve(stockDocks.size());

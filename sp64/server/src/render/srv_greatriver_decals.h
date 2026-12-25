@@ -54,14 +54,22 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
                             const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out)
 {
 	out = c5r::decal::DecalSet();
-	out.textures.push_back("riverbank_d.dds");
+	// 0: the lake-shore bank look (sand/soil texture, same alpha profile as
+	// riverbank_d.dds); 1-2: height/spec slots; 3: the transition bank texture
+	// (thin-river bank look at U=0, lake-shore bank look at U=1).
+	out.textures.push_back("sp_lakeshore_bank_d.dds");
 	out.textures.push_back("grey.dds");
 	out.textures.push_back("blank_texture.dds");
+	out.textures.push_back("sp_bank_transition_d.dds");
+	const uint32_t texLake = 0, texTrans = 3;
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return;
 	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, true);
 	if (cells.empty()) return;
+	// World length over which a main stem's bank changes from the thin-river
+	// look (at its docked source) to the lake-shore look.
+	static const float kTransitionLen = 32.0f;
 
 	auto toSample = [&g](const P2& p) -> P2 {
 		return {(p.x + g.ox) / g.sx, (p.y + g.oy) / g.sy};
@@ -74,6 +82,8 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 		const size_t np = sections.size();
 		std::vector<float> cum(np, 0.0f);
 		for (size_t i = 1; i < np; ++i) cum[i] = sections[i].along;
+		const float totalAlong = cum.empty() ? 0.0f : cum.back();
+		const bool isMain = rp.waterPriority == 0;
 		for (int side = -1; side <= 1; side += 2) {
 			std::vector<P2> inner(np), outer(np);
 			for (size_t i = 0; i < np; ++i) {
@@ -91,20 +101,66 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 			}
 			std::vector<BankRawVertex> raw;
 			raw.reserve((np - 1) * 6);
-			float u = 0.0f;
+			uint32_t runTex = 0xFFFFFFFFu;
+			float runMinX = 1e30f, runMaxX = -1e30f, runMinY = 1e30f, runMaxY = -1e30f;
+			// Flush the accumulated run as one decal.
+			auto flush = [&]() {
+				if (raw.empty() || runTex == 0xFFFFFFFFu) { raw.clear(); return; }
+				if (runMaxX > runMinX && runMaxY > runMinY) {
+					c5r::decal::Decal dec;
+					dec.rect[0] = runMinX; dec.rect[1] = runMinY; dec.rect[2] = runMaxX; dec.rect[3] = runMaxY;
+					dec.priority = 0.4f;
+					dec.pass = 0;
+					dec.texture[0] = runTex; dec.texture[1] = 1; dec.texture[2] = 2;
+					dec.firstVertex = static_cast<uint32_t>(out.vertices.size());
+					dec.vertexCount = static_cast<uint32_t>(raw.size());
+					dec.listOrder = static_cast<uint32_t>(out.decals.size());
+					const float ix = 1.0f / (runMaxX - runMinX), iy = 1.0f / (runMaxY - runMinY);
+					for (const BankRawVertex& v : raw) {
+						out.vertices.push_back(c5r::decal::DecalVertex{
+							c5r::bake::floatToHalf((v.x - runMinX) * ix),
+							c5r::bake::floatToHalf((v.y - runMinY) * iy),
+							c5r::bake::floatToHalf(v.u),
+							c5r::bake::floatToHalf(v.v)});
+					}
+					out.decals.push_back(dec);
+				}
+				raw.clear();
+				runTex = 0xFFFFFFFFu;
+				runMinX = 1e30f; runMaxX = -1e30f; runMinY = 1e30f; runMaxY = -1e30f;
+			};
+			auto uOf = [&](uint32_t tex, size_t seg, float along, float sf) {
+				if (tex == texTrans) {
+					if (isMain) {
+						const float a = (std::max)(0.0f, cum[seg]);
+						return (std::min)(1.0f, a / kTransitionLen);
+					}
+					return totalAlong > 1e-3f ? (std::min)(1.0f, along / totalAlong) : 0.0f;
+				}
+				return (along - cum[seg]) * kBankUvPerWorld / sf;
+			};
 			for (size_t i = 0; i + 1 < np; ++i) {
 				const float f0 = side > 0 ? sections[i].leftFactor : sections[i].rightFactor;
 				const float f1 = side > 0 ? sections[i + 1].leftFactor : sections[i + 1].rightFactor;
 				const float sf = (std::max)(0.05f, 0.5f * (sections[i].scale * f0 + sections[i + 1].scale * f1));
-				const float u0 = u;
-				const float u1 = u0 + (cum[i + 1] - cum[i]) * kBankUvPerWorld / sf;
-				u = u1;
+				const float mid = 0.5f * (cum[i] + cum[i + 1]);
+				uint32_t tex;
+				if (!isMain) tex = texTrans;                       // connector: thin-river look -> lake-shore look
+				else if (mid < kTransitionLen) tex = texTrans;     // main stem's docked source
+				else tex = texLake;
+				if (tex != runTex) { flush(); runTex = tex; }
+				const float u0 = uOf(tex, i, cum[i], sf);
+				const float u1 = uOf(tex, i, cum[i + 1], sf);
 				const BankRawVertex a{inner[i].x, inner[i].y, u0, kVWaterEdge};
 				const BankRawVertex b{outer[i].x, outer[i].y, u0, kVLandEdge};
 				const BankRawVertex c{outer[i + 1].x, outer[i + 1].y, u1, kVLandEdge};
 				const BankRawVertex d{inner[i + 1].x, inner[i + 1].y, u1, kVWaterEdge};
 				const BankRawVertex quad[2][3] = {{a, b, c}, {a, c, d}};
 				for (const BankRawVertex* t : quad) {
+					runMinX = (std::min)(runMinX, (std::min)(t[0].x, (std::min)(t[1].x, t[2].x)));
+					runMaxX = (std::max)(runMaxX, (std::max)(t[0].x, (std::max)(t[1].x, t[2].x)));
+					runMinY = (std::min)(runMinY, (std::min)(t[0].y, (std::min)(t[1].y, t[2].y)));
+					runMaxY = (std::max)(runMaxY, (std::max)(t[0].y, (std::max)(t[1].y, t[2].y)));
 					float tri[3][4];
 					for (int k = 0; k < 3; ++k) {
 						tri[k][0] = t[k].x;
@@ -119,30 +175,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 					});
 				}
 			}
-			if (raw.empty()) continue;
-			float minx = raw[0].x, maxx = raw[0].x, miny = raw[0].y, maxy = raw[0].y;
-			for (const BankRawVertex& v : raw) {
-				minx = (std::min)(minx, v.x); maxx = (std::max)(maxx, v.x);
-				miny = (std::min)(miny, v.y); maxy = (std::max)(maxy, v.y);
-			}
-			if (!(maxx > minx && maxy > miny)) continue;
-			c5r::decal::Decal dec;
-			dec.rect[0] = minx; dec.rect[1] = miny; dec.rect[2] = maxx; dec.rect[3] = maxy;
-			dec.priority = 0.4f;
-			dec.pass = 0;
-			dec.texture[0] = 0; dec.texture[1] = 1; dec.texture[2] = 2;
-			dec.firstVertex = static_cast<uint32_t>(out.vertices.size());
-			dec.vertexCount = static_cast<uint32_t>(raw.size());
-			dec.listOrder = static_cast<uint32_t>(out.decals.size());
-			const float ix = 1.0f / (maxx - minx), iy = 1.0f / (maxy - miny);
-			for (const BankRawVertex& v : raw) {
-				out.vertices.push_back(c5r::decal::DecalVertex{
-					c5r::bake::floatToHalf((v.x - minx) * ix),
-					c5r::bake::floatToHalf((v.y - miny) * iy),
-					c5r::bake::floatToHalf(v.u),
-					c5r::bake::floatToHalf(v.v)});
-			}
-			out.decals.push_back(dec);
+			flush();
 		}
 	}
 }
@@ -316,17 +349,16 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 			clearTex = static_cast<uint32_t>(m->textures.size());
 			m->textures.push_back("blank_texture_spec_decal.dds");
 		}
-		// Plan A, step 2: around every stock join (a thin river that ends at the
-		// Great River dock) clear ALL stock riverbank decal strips, not only the
-		// endcaps. The thin river's water is clipped at the dock (ClipStockRiverFlare)
-		// and the Great River ribbon takes over; a strip left behind was the dry
-		// brown riverbed along the last stretch of the thin river.
-		const float endcapReach = 48.0f, endcapReach2 = endcapReach * endcapReach;
+		// Only the stock ENDCAP decal (the brown triangle at the dead end of the
+		// thin river) is hidden near a dock. The stock riverbank strips along the
+		// thin river stay: the transition bank decals of the connector start with
+		// the same riverbank look and blend into the lake-shore look.
+		const float endcapReach = 30.0f, endcapReach2 = endcapReach * endcapReach;
 		for (uint32_t i = 0; i < nk; ++i) {
 			c5r::decal::Decal& d = m->decals[i];
 			if (d.texture[0] == c5r::decal::kNoTexture || d.texture[0] >= m->textures.size()) continue;
 			const std::string nm = LowerCopy(m->textures[d.texture[0]]);
-			if (nm.find("riverbank") == std::string::npos) continue;
+			if (nm.find("endcap") == std::string::npos || nm.find("riverbank") == std::string::npos) continue;
 			const float cx = (d.rect[0] + d.rect[2]) * 0.5f, cy = (d.rect[1] + d.rect[3]) * 0.5f;
 			bool hit = false;
 			for (const P2& dock : *stockDocks) {
