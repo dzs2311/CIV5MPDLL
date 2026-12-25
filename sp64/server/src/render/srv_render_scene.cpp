@@ -1104,28 +1104,33 @@ void Scene::updateGreatRiver()
 	m_greatRiverKey = key;
 	m_greatRiverFieldSeq = m_fieldLoadSeq;
 	m_greatRiverMask = mask;
+	c5r::water::Mesh mesh;
 	std::vector<greatriver::P2> stockDocks;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
-		// Lake-style Great River: the channel is carved into the terrain field, the
-		// bed below the water plane and the banks above it, and the engine's own
-		// water (drawn from the field wherever the terrain is below waterZ) is the
-		// river surface. No procedural ribbon, no bank decals: one water surface.
-		// Only do this when the load or the Great River mask changes; a general
-		// plot table update must not rebuild the whole terrain field every time.
+		// Build the surface from the un-carved terrain heights first so the
+		// water follows the land level, then lower the channel under it.
+		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks);
+		// Visual only: lower a narrow channel through the Great River tiles and
+		// re-apply the field so the terrain mesh gives the river real banks. Only
+		// do this when the load or the Great River mask changes; a general plot
+		// table update must not rebuild the whole terrain field every time.
 		if ((newLoad || maskChanged) &&
-		    greatriver::CarveLakeChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, &stockDocks) && m_fieldTilePlots)
+		    greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid) && m_fieldTilePlots)
 			applyField(m_fieldTilePlots);
-		m_greatRiverBankSet.reset();
-		m_greatRiverDecalsDirty = false;
+		// Bank decals: the stock riverbank texture along the same curved bank
+		// sections as the water ribbon and the terrain carve.
+		std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
+		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
+		m_greatRiverBankSet = bank;
+		m_greatRiverDecalsDirty = true;
 	}
 	std::vector<RiverDock> docks;
 	docks.reserve(stockDocks.size());
 	for (const greatriver::P2& d : stockDocks) docks.push_back(RiverDock{d.x, d.y});
 	m_greatRiverDocks.clear();
 	for (const greatriver::P2& d : stockDocks) m_greatRiverDocks.push_back({d.x, d.y});
-	c5r::water::Mesh noExtraRiver;
-	m_water.setGreatRiverMesh(noExtraRiver, docks);
+	m_water.setGreatRiverMesh(mesh, docks);
 }
 
 c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w, uint32_t h,
