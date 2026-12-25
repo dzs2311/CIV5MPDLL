@@ -1114,6 +1114,16 @@ void Scene::updateGreatRiver()
 		// look along the Great River, transition look where it meets a thin river.
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks);
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
+		// Plan A2: lower a real channel under the Great River ribbon (built above
+		// from the un-carved terrain, so its surface follows the land level) and
+		// re-apply the terrain field. The bank slope gives the river depth and
+		// shading instead of a flat ribbon painted on the ground.
+		if ((newLoad || maskChanged || m_greatRiverShoreDirty) &&
+		    greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid))
+		{
+			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
+			if (m_fieldTilePlots) applyField(m_fieldTilePlots);
+		}
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
 		if (newLoad || maskChanged || m_greatRiverShoreDirty)
 		{
