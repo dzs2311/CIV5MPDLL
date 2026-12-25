@@ -138,7 +138,13 @@ for ti, T in enumerate(thins):
             if best is None or score < best[0]: best = (score, i, k)
     _, mcut, k = best
     main_start = max(main_start, mcut)
-    tl = [ML[mcut]] + list(TLb[k + 1:]); tr = [MR[mcut]] + list(TRb[k + 1:])
+    # main runs downstream, the kept thin stations run upstream: their bank sides
+    # can be opposite. Map thin ring k onto main ring mcut without crossing.
+    if np.linalg.norm(TLb[k] - ML[mcut]) + np.linalg.norm(TRb[k] - MR[mcut]) <= np.linalg.norm(TLb[k] - MR[mcut]) + np.linalg.norm(TRb[k] - ML[mcut]):
+        tl0, tr0 = ML[mcut], MR[mcut]
+    else:
+        tl0, tr0 = MR[mcut], ML[mcut]
+    tl = [tl0] + list(TLb[k + 1:]); tr = [tr0] + list(TRb[k + 1:])
     for i in range(len(tl) - 1): thin_tris.append((tl[i], tr[i], tr[i + 1])); thin_tris.append((tl[i], tr[i + 1], tl[i + 1]))
     shared_pts += [ML[mcut], MR[mcut]]
     plans.append(("source", k, np.linalg.norm(TLb[k] - TRb[k]), mcut, mcut, 0, np.linalg.norm(ML[mcut] - MR[mcut]), len(tl), 0, ML[mcut], MR[mcut]))
