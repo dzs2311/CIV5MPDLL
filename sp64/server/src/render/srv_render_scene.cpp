@@ -1099,9 +1099,17 @@ void Scene::updateGreatRiver()
 	const SrvFeed::PlotRecord* p = m_fow.plotTable(n, key);
 	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX) return;
 	const uint32_t mask = greatriver::GreatRiverMaskHash(p, n);
-	if (mask == m_greatRiverMask && m_fieldLoadSeq == m_greatRiverFieldSeq && !m_greatRiverShoreDirty) return;
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
 	const bool maskChanged = mask != m_greatRiverMask;
+	if (!newLoad && !maskChanged)
+	{
+		// Dirty only: either the live terrain job raised it after our own
+		// applyField, or an external edit touched the bounds. Never carve or
+		// rebuild the mesh here: re-carving + applyField was an endless loop and
+		// rebuilding from the already carved terrain sank the surface into the bed.
+		m_greatRiverShoreDirty = false;
+		return;
+	}
 	m_greatRiverKey = key;
 	m_greatRiverFieldSeq = m_fieldLoadSeq;
 	m_greatRiverMask = mask;
@@ -1114,27 +1122,25 @@ void Scene::updateGreatRiver()
 		// look along the Great River, transition look where it meets a thin river.
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks);
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
-		if (newLoad || maskChanged) {
-			if (greatriver::WriteRiverSnapshot(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, static_cast<uint32_t>(m_fieldLoadSeq)))
-				RNote("Great River: offline snapshot written next to server.exe (river-snapshot-latest.json/.bin)");
-		}
+		if (greatriver::WriteRiverSnapshot(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, static_cast<uint32_t>(m_fieldLoadSeq)))
+			RNote("Great River: offline snapshot written next to server.exe (river-snapshot-latest.json/.bin)");
 		// Carving stays ON (it was right: the banks have real depth and shading); only
 		// the ribbon width went back from A2's 22 to the preferred 16 units.
-		if ((newLoad || maskChanged || m_greatRiverShoreDirty) &&
-		    greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid))
+		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
+		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid))
 		{
 			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
 			if (m_fieldTilePlots) applyField(m_fieldTilePlots);
+			// absorb our own field update: its field seq / dirty flag must not make
+			// the next draw rebuild the mesh from the carved heights
+			m_greatRiverFieldSeq = m_fieldLoadSeq;
+			m_greatRiverShoreDirty = false;
 		}
-		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
-		if (newLoad || maskChanged || m_greatRiverShoreDirty)
-		{
-			std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
-			greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
-			RNote("Great River: %zu bank decal(s) built (lake-shore look, transition at thin-river joins)", bank->decals.size());
-			m_greatRiverBankSet = bank;
-			m_greatRiverDecalsDirty = true;
-		}
+		std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
+		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
+		RNote("Great River: %zu bank decal(s) built (lake-shore look, transition at thin-river joins)", bank->decals.size());
+		m_greatRiverBankSet = bank;
+		m_greatRiverDecalsDirty = true;
 		m_greatRiverShoreDirty = false;
 	}
 	std::vector<RiverDock> docks;
