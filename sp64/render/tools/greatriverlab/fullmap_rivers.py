@@ -50,6 +50,53 @@ def banks(pts):
 
 snap_paths = snap["paths"]
 mains = [p for p in snap_paths if p["prio"] == 0]
+
+# ---- offline equivalent of the runtime valley restore (CarveChannel) ----
+# The snapshot is taken BEFORE the runtime carve/restore, so its terrain still has
+# the EXE's old thin-river valley (shallow trench, lower than the tile's normal
+# ground). Apply the same restore the runtime does: per Great River tile, the mode
+# of all land sample heights is the normal ground; land samples 10.5..72 units from
+# the main path are raised to it. Sea/lake samples are never touched.
+mains_xy = [np.array([[q[0], q[1]] for q in p["pts"]], np.float64) for p in mains]
+def _dist_to_main(px, py, M):
+    best = 1e18
+    for k in range(len(M) - 1):
+        a = M[k]; b = M[k + 1]; dx = b[0] - a[0]; dy = b[1] - a[1]; dd = dx * dx + dy * dy
+        t = 0.0 if dd < 1e-12 else max(0.0, min(1.0, ((px - a[0]) * dx + (py - a[1]) * dy) / dd))
+        ex = a[0] + t * dx - px; ey = a[1] + t * dy - py
+        d2 = ex * ex + ey * ey
+        if d2 < best: best = d2
+    return math.sqrt(best)
+import collections as _collections
+_tiles = set()
+for ty in range(0, SY // 64):
+    for tx in range(0, SX // 64):
+        hx = tx - (ty >> 1); wx = hx * 64 + ty * 32 + 32 - ox; wy = ((ty * 64 + 128) * sy) - oy
+        for M in mains_xy:
+            if np.min(np.hypot(M[:, 0] - wx, M[:, 1] - wy)) < 38.0: _tiles.add((tx, ty)); break
+_restored = 0
+for tx, ty in sorted(_tiles):
+    hx = tx - (ty >> 1); tcx = hx * 64 + ty * 32 + 32 - ox; tcy = ((ty * 64 + 128) * sy) - oy
+    M = min(mains_xy, key=lambda m: np.min(np.hypot(m[:, 0] - tcx, m[:, 1] - tcy)))
+    R = 38.0
+    tc0 = max(0, int(math.floor((tcx - R + ox) / (sx * st)))); tc1 = min(cw - 1, int(math.ceil((tcx + R + ox) / (sx * st))))
+    tr0 = max(0, int(math.floor((tcy - R + oy) / (sy * st)))); tr1 = min(ch - 1, int(math.ceil((tcy + R + oy) / (sy * st))))
+    hist = _collections.Counter(); land = 0; cells = []
+    for r in range(tr0, tr1 + 1):
+        py = (r * st) * sy - oy
+        for c in range(tc0, tc1 + 1):
+            px = (c * st) * sx - ox
+            ddx = (px - tcx) / 34.0; ddy = (py - tcy) / 34.0; ax = abs(ddx); ay = abs(ddy)
+            if ax > 0.75 or ay > 0.75 or ax + ay * 0.577 > 0.85: continue
+            di = _dist_to_main(px, py, M); hb = int(th[r, c]) >> 8
+            if hb * 0.2 < waterZ + 0.3: continue
+            hist[hb] += 1; land += 1; cells.append((r, c, di, hb))
+    if land < 80: continue
+    normalByte = hist.most_common(1)[0][0]
+    for r, c, di, hb in cells:
+        if 10.5 < di <= 72.0 and hb < normalByte:
+            th[r, c] = float(normalByte << 8); _restored += 1
+print("offline valley restore: tiles", len(_tiles), "land samples raised", _restored)
 used_stock = {}
 
 def stock_triangles(L, R, i0, i1):
