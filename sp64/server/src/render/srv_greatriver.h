@@ -52,8 +52,8 @@ static const float kCoastCarveFade = 0.65f;     // height above the receiving wa
 // The global sea/lake water plane is drawn after the terrain at g.waterZ. Any
 // carved terrain below it shows the sea plane ("thick channel") instead of the
 // river water, so the river surface and the carved bed must stay above it.
-static const float kWaterLift = 0.10f;          // river surface minimum above the water plane
-static const float kCarveFloorLift = 0.03f;     // carved terrain minimum above the water plane
+static const float kWaterLift = 0.16f;          // river surface minimum above the water plane
+static const float kCarveFloorLift = 0.08f;     // carved terrain minimum above the water plane (depth-buffer safe)
 static const float kCarveUnderSurface = 0.02f;  // bed at least this far below the water surface
 static const float kRiverSurfaceBias = 0.02f;   // our ribbon sits just above the stock river mesh at the join
 // Stock thin-river uv0 calibration from the tapped mesh vertices: uv0 is an
