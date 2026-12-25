@@ -35,6 +35,10 @@ struct RiverPath {
 	// inside 0..1 over the whole ribbon (0 = source fade, 1 = mouth fade).
 	std::vector<float> uvAlong;
 	int waterPriority = 0;     // stem, wide branch, then short thin/water connections
+	// Optional surface height per point (empty = terrain - drop). Stock joins use
+	// it: the tapped terrain under a thin river is its carved trough, so the
+	// terrain-derived height there would sink the Great River surface.
+	std::vector<float> zOverride;
 };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
@@ -58,13 +62,17 @@ static const float kUpstreamTipScale = 0.30f;
 static const float kMouthFlareScale = 1.0f;
 static const float kUpstreamPrevScale = 0.78f;
 static const float kUpstreamLeafScale = 0.50f;
-// A thin-river branch leaves the main channel tangentially and stays narrow.
-static const float kBranchStartScale = 0.55f;
-static const float kBranchEndScale = 0.30f;
 static const float kUpstreamTaperStop = 28.0f;   // taper completes before the hex edge
 static const float kStockJoinInset = 3.0f;
 static const float kWaterEndFade = 5.0f;
 static const float kStockJoinU = 0.55f;
+// The stock thin-river mesh is a 27.6 world-unit-wide strip: the tapped VB's two
+// side vertices of one station are 27.6 apart and uv0 across spans 1.304 at
+// 0.0473 per unit. Its end is that full-width cut, so a join narrower than this
+// left a triangular gap between the stock river and the Great River.
+static const float kStockRiverWidth = 27.6f;
+static const float kStockJoinScale = kStockRiverWidth / kRibbonWidth;
+static const float kStockJoinOverlap = 18.0f;  // how far a join reaches into the thin river (covers its fade)
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
 {
@@ -227,8 +235,9 @@ inline std::vector<BankSection> BuildBankSections(const RiverPath& rp, const c5r
 		const float fL = 1.0f + endFade * (std::max)(-0.22f, (std::min)(0.22f, aL));
 		const float fR = 1.0f + endFade * (std::max)(-0.22f, (std::min)(0.22f, aR));
 		const P2& p = path[i];
+		const float surfaceZ = i < rp.zOverride.size() ? rp.zOverride[i] : RiverSurfaceZ(g, p);
 		sections.push_back({{p.x + normal.x * shift, p.y + normal.y * shift}, normal,
-		                    s, scale, RiverSurfaceZ(g, p), fL, fR});
+		                    s, scale, surfaceZ, fL, fR});
 	}
 	return sections;
 }
@@ -509,8 +518,35 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		return count;
 	};
-	auto leafExtension = [&](size_t leaf, size_t prev, bool& waterEnd, size_t* waterTile, bool& stockEnd) -> P2 {
+	auto vertexCorner = [&](size_t tile, int v, P2& out) -> bool {
+		size_t A, B;
+		if (!plotNeighbour(tile, v, A) || !plotNeighbour(tile, (v + 1) % 6, B)) return false;
+		const P2& c = centre[tile];
+		const float ax = wrapDelta(centre[A].x - c.x), ay = centre[A].y - c.y;
+		const float bx = wrapDelta(centre[B].x - c.x), by = centre[B].y - c.y;
+		out = {c.x + (ax + bx) / 3.0f, c.y + (ay + by) / 3.0f};
+		return true;
+	};
+	// True when another surviving thin-river edge (other than the pair
+	// (tile, skip)) meets vertex v of the tile (the vertex between neighbours v
+	// and v+1). Tells the upstream end of a preserved edge from the end where
+	// the river enters the Great River.
+	auto otherRiverAtVertex = [&](size_t tile, int v, size_t skip) -> bool {
+		size_t A, B;
+		if (!plotNeighbour(tile, v, A) || !plotNeighbour(tile, (v + 1) % 6, B)) return false;
+		if (A != skip && edgeRiver(tile, v)) return true;
+		if (B != skip && edgeRiver(tile, (v + 1) % 6)) return true;
+		const int dAB = directionBetween(A, B);
+		if (A != skip && B != skip && dAB >= 0 && edgeRiver(A, dAB)) return true;
+		return false;
+	};
+	// downDir: the downstream direction of the thin river at the dock (towards
+	// the Great River), so the join's first cut can be perpendicular to the
+	// same line as the stock strip's end cut.
+	auto leafExtension = [&](size_t leaf, size_t prev, bool& waterEnd, size_t* waterTile, bool& stockEnd,
+	                         P2* downDir) -> P2 {
 		stockEnd = false;
+		if (downDir) *downDir = {0.0f, 0.0f};
 		const P2& a = centre[prev];
 		const P2& b = centre[leaf];
 		float ox = wrapDelta(b.x - a.x), oy = b.y - a.y;
@@ -545,6 +581,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		bool direct = false;
 		float bestDirectDot = -2.0f;
 		P2 directEnd = b;
+		P2 directDown{0.0f, 0.0f};
 		for (int d = 0; d < 6; ++d) {
 			size_t j;
 			if (!plotNeighbour(leaf, d, j) || great[j] || recs[j].plotType == 3 || !edgeRiver(leaf, d)) continue;
@@ -558,9 +595,28 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				P2 v[2];
 				const int nv = sharedEdgeVertices(leaf, j, v);
 				if (nv == 2) {
-					const float d0 = (v[0].x - a.x) * (v[0].x - a.x) + (v[0].y - a.y) * (v[0].y - a.y);
-					const float d1 = (v[1].x - a.x) * (v[1].x - a.x) + (v[1].y - a.y) * (v[1].y - a.y);
-					directEnd = stockDock(leaf, j, d0 <= d1 ? v[0] : v[1]);
+					// The preserved edge is on the chain tile itself. Its two
+					// vertices are neighbours d and d-1 around the tile; the
+					// downstream one (where the thin river enters the Great
+					// River) is the one with no other thin river edge.
+					const int va = d, vb = (d + 5) % 6;
+					P2 ca, cb;
+					const bool oa = otherRiverAtVertex(leaf, va, j);
+					const bool ob = otherRiverAtVertex(leaf, vb, j);
+					P2 vc, vf;
+					if (oa != ob && vertexCorner(leaf, va, ca) && vertexCorner(leaf, vb, cb)) {
+						vc = oa ? cb : ca;
+						vf = oa ? ca : cb;
+					} else {
+						const float d0 = (v[0].x - a.x) * (v[0].x - a.x) + (v[0].y - a.y) * (v[0].y - a.y);
+						const float d1 = (v[1].x - a.x) * (v[1].x - a.x) + (v[1].y - a.y) * (v[1].y - a.y);
+						vc = d0 <= d1 ? v[0] : v[1];
+						vf = d0 <= d1 ? v[1] : v[0];
+					}
+					directEnd = stockDock(leaf, j, vc);
+					const float ux = vc.x - vf.x, uy = vc.y - vf.y;
+					const float ul = std::sqrt(ux * ux + uy * uy);
+					if (ul > 1e-6f) directDown = {ux / ul, uy / ul};
 				} else {
 					directEnd = {b.x + dx * 0.5f, b.y + dy * 0.5f};
 				}
@@ -568,6 +624,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		if (direct) {
 			stockEnd = true;
+			if (downDir) *downDir = directDown;
 			return directEnd;
 		}
 		// Upstream continuation: the surviving thin river ends at a vertex of
@@ -576,6 +633,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		bool haveVertex = false;
 		float bestVertexDot = -2.0f;
 		P2 vertexEnd{b.x, b.y};
+		P2 vertexDown{0.0f, 0.0f};
 		for (int v = 0; v < 6; ++v) {
 			size_t A, B;
 			if (!plotNeighbour(leaf, v, A) || !plotNeighbour(leaf, (v + 1) % 6, B)) continue;
@@ -592,10 +650,22 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float vdot = (vx * ox + vy * oy) / vl;
 			if (!haveVertex || vdot > bestVertexDot) {
 				haveVertex = true; bestVertexDot = vdot; vertexEnd = stockDock(A, B, V);
+				// The other end of the edge (A, B) is upstream; the river
+				// arrives from there into V.
+				P2 e2[2];
+				vertexDown = {0.0f, 0.0f};
+				if (sharedEdgeVertices(A, B, e2) == 2) {
+					const P2& other = (std::fabs(e2[0].x - V.x) < 0.01f && std::fabs(e2[0].y - V.y) < 0.01f)
+					    ? e2[1] : e2[0];
+					const float ux = V.x - other.x, uy = V.y - other.y;
+					const float ul = std::sqrt(ux * ux + uy * uy);
+					if (ul > 1e-6f) vertexDown = {ux / ul, uy / ul};
+				}
 			}
 		}
 		if (haveVertex) {
 			stockEnd = true;
+			if (downDir) *downDir = vertexDown;
 			return vertexEnd;
 		}
 		return b;
@@ -639,34 +709,37 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const std::pair<size_t, size_t> edgeKey = (std::min)(A, B) == A
 			    ? std::make_pair(A, B) : std::make_pair(B, A);
 			if (usedThinEdges.count(edgeKey)) continue;
-			const P2& g = centre[tile];
-			const float ax = wrapDelta(centre[A].x - g.x), ay = centre[A].y - g.y;
-			const float bx = wrapDelta(centre[B].x - g.x), by = centre[B].y - g.y;
-			const P2 V = stockDock(A, B, {g.x + (ax + bx) / 3.0f, g.y + (ay + by) / 3.0f});
-			// endpoints already connect through leafExtension
-			const float dfx = wrapDelta(V.x - main.pts.front().x), dfy = V.y - main.pts.front().y;
-			const float dbx = wrapDelta(V.x - main.pts.back().x), dby = V.y - main.pts.back().y;
-			if (dfx * dfx + dfy * dfy < 36.0f || dbx * dbx + dby * dby < 36.0f) continue;
-			// Tributary direction at the vertex: from the other end of the stock
-			// edge into V (the thin river flows towards the Great River).
-			float tdx = 0.0f, tdy = 0.0f;
+			const P2& own = centre[tile];
+			const float ax = wrapDelta(centre[A].x - own.x), ay = centre[A].y - own.y;
+			const float bx = wrapDelta(centre[B].x - own.x), by = centre[B].y - own.y;
+			const P2 corner{own.x + (ax + bx) / 3.0f, own.y + (ay + by) / 3.0f};
 			P2 edgeV[2];
-			if (sharedEdgeVertices(A, B, edgeV) == 2) {
-				const P2& other = (std::fabs(edgeV[0].x - V.x) < 0.01f && std::fabs(edgeV[0].y - V.y) < 0.01f)
-				    ? edgeV[1] : edgeV[0];
-				tdx = V.x - other.x; tdy = V.y - other.y;
-				const float tl2 = std::sqrt(tdx * tdx + tdy * tdy);
-				if (tl2 > 1e-6f) { tdx /= tl2; tdy /= tl2; }
-			}
+			if (sharedEdgeVertices(A, B, edgeV) != 2) continue;
+			// Vc: the corner at the chain tile. Vfar: the other end of the thin
+			// river edge (upstream). The river flows Vfar -> Vc.
+			const float q0 = (edgeV[0].x - corner.x) * (edgeV[0].x - corner.x) +
+			                 (edgeV[0].y - corner.y) * (edgeV[0].y - corner.y);
+			const float q1 = (edgeV[1].x - corner.x) * (edgeV[1].x - corner.x) +
+			                 (edgeV[1].y - corner.y) * (edgeV[1].y - corner.y);
+			const P2 Vc = q0 <= q1 ? edgeV[0] : edgeV[1];
+			const P2 Vfar = q0 <= q1 ? edgeV[1] : edgeV[0];
+			float ux = Vc.x - Vfar.x, uy = Vc.y - Vfar.y;
+			const float uLen = std::sqrt(ux * ux + uy * uy);
+			if (uLen <= 1e-6f) continue;
+			ux /= uLen; uy /= uLen;   // downstream along the thin river edge
+			// endpoints already connect through leafExtension
+			const float dfx = wrapDelta(Vc.x - main.pts.front().x), dfy = Vc.y - main.pts.front().y;
+			const float dbx = wrapDelta(Vc.x - main.pts.back().x), dby = Vc.y - main.pts.back().y;
+			if (dfx * dfx + dfy * dfy < 36.0f || dbx * dbx + dby * dby < 36.0f) continue;
 			size_t nearI = 0;
 			float nearD2 = 1e30f;
 			for (size_t k = 0; k < main.pts.size(); ++k) {
-				const float ex = wrapDelta(V.x - main.pts[k].x), ey = V.y - main.pts[k].y;
+				const float ex = wrapDelta(Vc.x - main.pts[k].x), ey = Vc.y - main.pts[k].y;
 				const float d2 = ex * ex + ey * ey;
 				if (d2 < nearD2) { nearD2 = d2; nearI = k; }
 			}
 			const P2& P0 = main.pts[nearI];
-			const float dx = wrapDelta(V.x - P0.x), dy = V.y - P0.y;
+			const float dx = wrapDelta(Vc.x - P0.x), dy = Vc.y - P0.y;
 			const float dist = std::sqrt(dx * dx + dy * dy);
 			if (dist < 6.0f) continue;
 			// Main index increases from source to mouth, so increasing index is
@@ -695,25 +768,35 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				S = {ms.centre.x + ms.normal.x * side * half * 0.94f,
 				     ms.centre.y + ms.normal.y * side * half * 0.94f};
 			}
-			const float chord = std::hypot(V.x - S.x, V.y - S.y);
-			if (chord < 4.0f) continue;
-			// Cubic Bezier from the thin river (V) to the bank (S): leaves V along
-			// the tributary, merges into the main along its downstream tangent.
-			const P2 C1{V.x + tdx * chord * 0.40f, V.y + tdy * chord * 0.40f};
+			// Start inside the thin river strip at the stock width, run along the
+			// edge to the corner, then bend to the bank heading downstream. The
+			// stock strip is 27.6 wide and ends in a full-width cut: a narrower
+			// join left a triangular gap between the two rivers.
+			const float overlap = (std::min)(kStockJoinOverlap, uLen * 0.4f);
+			const P2 start{Vc.x - ux * overlap, Vc.y - uy * overlap};
+			const P2 bendVc{Vc.x + ux * overlap, Vc.y + uy * overlap};
+			const float chord = std::hypot(S.x - start.x, S.y - start.y);
+			if (chord < 6.0f) continue;
+			const P2 C1 = bendVc;
 			const P2 C2{S.x - tx * chord * 0.55f, S.y - ty * chord * 0.55f};
 			RiverPath br;
 			br.bankDecal = false;
 			br.waterPriority = 2;
-			const int steps = 14;
 			const float s0 = sI < main.scale.size() ? main.scale[sI] : 1.0f;
 			const float rootU = alongAt(main, sI);
+			// A thin river's end lies in the tapped terrain's river trough; hold
+			// the join at the Great River's surface level instead of the trough's.
+			const float zS = RiverSurfaceZ(g, main.pts[sI]);
+			const int steps = 16;
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
 				const float u = 1.0f - t;
 				const float w0 = u * u * u, w1 = 3.0f * u * u * t, w2 = 3.0f * u * t * t, w3 = t * t * t;
-				br.pts.push_back({w0 * V.x + w1 * C1.x + w2 * C2.x + w3 * S.x,
-				                  w0 * V.y + w1 * C1.y + w2 * C2.y + w3 * S.y});
-				br.scale.push_back(s0 * (kBranchEndScale + (kBranchStartScale - kBranchEndScale) * t));
+				br.pts.push_back({w0 * start.x + w1 * C1.x + w2 * C2.x + w3 * S.x,
+				                  w0 * start.y + w1 * C1.y + w2 * C2.y + w3 * S.y});
+				const float ease = t * t * (3.0f - 2.0f * t);
+				br.scale.push_back(kStockJoinScale + (s0 - kStockJoinScale) * ease);
+				br.zOverride.push_back(zS);
 				const float d = std::hypot(S.x - br.pts.back().x, S.y - br.pts.back().y);
 				br.uvAlong.push_back(kStockJoinU + (rootU - kStockJoinU) * junction::endBlend(d, 8.0f));
 			}
@@ -736,50 +819,59 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		bool frontStock = false, backStock = false;
 		bool frontWet = false, backWet = false;
+		float frontZReach = 0.0f;   // distance over which a stock join keeps the Great River level
 		if (extendFront) {
 			bool& waterEnd = frontWet;
-			const P2 e = leafExtension(order.front(), order[1], waterEnd, nullptr, frontStock);
+			P2 downDir{0.0f, 0.0f};
+			const P2 e = leafExtension(order.front(), order[1], waterEnd, nullptr, frontStock, &downDir);
 			if (!waterEnd && !frontStock) return;
 			const P2& leaf = centre[order.front()];
-			const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
-			const float l = std::sqrt(dx * dx + dy * dy);
-			// A thin river that runs along the source tile's own border and ends
-			// at the vertex shared with the next chain tile docks on the upstream
-			// side of the source tile. Going through the source tile centre would
-			// make a hairpin, so continue straight from the dock to the next tile.
-			bool skipLeaf = false;
-			if (frontStock && !waterEnd) {
+			if (waterEnd) {
+				pts.insert(pts.begin(), e);
+				pscale.insert(pscale.begin(), kMouthFlareScale);
+			} else {
+				// The thin river meets the Great River at the full 27.6 width of
+				// its strip. Start inside the strip at that width (the stock end
+				// cut is covered), keep the first cut perpendicular to the thin
+				// river when the dock is not aligned with the next station, and
+				// let the channel taper back to its authored width.
+				const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 				const P2& nxt = centre[order[1]];
-				const float ndx = wrapDelta(nxt.x - leaf.x), ndy = nxt.y - leaf.y;
-				skipLeaf = dx * ndx + dy * ndy > 0.0f;
-			}
-			if (skipLeaf) {
+				// A thin river along the source tile's own border that ends at the
+				// vertex shared with the next chain tile docks upstream of the leaf
+				// centre; going through the centre would make a hairpin.
+				const bool skipLeaf = dx * wrapDelta(nxt.x - leaf.x) + dy * (nxt.y - leaf.y) > 0.0f;
+				const P2 target = skipLeaf ? nxt : leaf;
+				const float tdx = wrapDelta(target.x - e.x), tdy = target.y - e.y;
+				const float tl2 = std::sqrt(tdx * tdx + tdy * tdy);
+				const bool haveDir = std::fabs(downDir.x) + std::fabs(downDir.y) > 0.5f;
+				const bool aligned = haveDir && tl2 > 1e-6f &&
+				    (tdx * downDir.x + tdy * downDir.y) / tl2 > 0.95f;
+				if (skipLeaf) {
+					pts.erase(pts.begin());
+					pscale.erase(pscale.begin());
+				}
+				// Cover the stock river's fading end: the stock strip is ~110
+				// world units long and its alpha fades over the first 15% of
+				// its length from each end, so start the join well inside the
+				// strip at the strip's own width instead of at the dock.
+				const float overlap = (std::min)(kStockJoinOverlap, 0.5f * std::hypot(dx, dy));
+				if (haveDir && overlap > 0.5f) {
+					pts.insert(pts.begin(), P2{e.x - downDir.x * overlap, e.y - downDir.y * overlap});
+					pscale.insert(pscale.begin(), kStockJoinScale);
+				}
 				pts.insert(pts.begin(), e);
-				pscale.insert(pscale.begin(), kUpstreamTipScale);
-				pts.erase(pts.begin() + 1);
-				pscale.erase(pscale.begin() + 1);
-				if (pscale.size() >= 2)
-					pscale[1] = (std::min)(pscale[1], kUpstreamPrevScale);
-			} else {
-			if (!waterEnd) {
-				pscale[0] = kUpstreamLeafScale;
-				pscale[1] = (std::min)(pscale[1], kUpstreamPrevScale);
-			}
-			if (!waterEnd && l > kUpstreamTaperStop + 4.0f) {
-				const P2 mid{leaf.x + dx / l * kUpstreamTaperStop, leaf.y + dy / l * kUpstreamTaperStop};
-				pts.insert(pts.begin(), mid);
-				pscale.insert(pscale.begin(), kUpstreamTipScale);
-				pts.insert(pts.begin(), e);
-				pscale.insert(pscale.begin(), frontStock ? kUpstreamTipScale : 0.06f);
-			} else {
-				pts.insert(pts.begin(), e);
-				pscale.insert(pscale.begin(), waterEnd ? kMouthFlareScale : (frontStock ? kUpstreamTipScale : 0.06f));
-			}
+				pscale.insert(pscale.begin(), kStockJoinScale);
+				if (haveDir && !aligned) {
+					pts.insert(pts.begin() + 1, P2{e.x + downDir.x * 12.0f, e.y + downDir.y * 12.0f});
+					pscale.insert(pscale.begin() + 1, kStockJoinScale);
+				}
+				frontZReach = std::hypot(dx, dy) + overlap;
 			}
 		}
 		if (extendBack) {
 			bool& waterEnd = backWet;
-			const P2 e = leafExtension(order.back(), order[order.size() - 2], waterEnd, nullptr, backStock);
+			const P2 e = leafExtension(order.back(), order[order.size() - 2], waterEnd, nullptr, backStock, nullptr);
 			if (!waterEnd && !backStock) return;
 			const P2& leaf = centre[order.back()];
 			const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
@@ -795,10 +887,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				pts.push_back(mid);
 				pscale.push_back(kUpstreamTipScale);
 				pts.push_back(e);
-				pscale.push_back(backStock ? kUpstreamTipScale : 0.06f);
+				pscale.push_back(backStock ? kStockJoinScale : 0.06f);
 			} else {
 				pts.push_back(e);
-				pscale.push_back(waterEnd ? kMouthFlareScale : (backStock ? kUpstreamTipScale : 0.06f));
+				pscale.push_back(waterEnd ? kMouthFlareScale : (backStock ? kStockJoinScale : 0.06f));
 			}
 		}
 		if (pts.size() < 2) return;
@@ -834,6 +926,18 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 					u += (endU - u) * junction::endBlend(total - s, backWet ? kWaterEndFade : 8.0f);
 				}
 				mainPath.uvAlong.push_back(u);
+			}
+			// A thin river ends in the tapped terrain's river trough, lower than the
+			// Great River's surface; hold the join at the river's own level over
+			// the overlap instead of dipping into the trough.
+			if (extendFront && frontStock && !frontWet) {
+				const float zc = RiverSurfaceZ(g, centre[order.front()]);
+				const float reach = frontZReach + 20.0f;
+				for (size_t k = 0; k < mainPath.pts.size(); ++k) {
+					const float w = 1.0f - BankSmooth(arc[k] / reach);
+					const float nat = RiverSurfaceZ(g, mainPath.pts[k]);
+					mainPath.zOverride.push_back(nat + (zc - nat) * w);
+				}
 			}
 		}
 		for (size_t oi = 0; oi < order.size(); ++oi) {

@@ -33,7 +33,11 @@ struct BankRawVertex { float x, y, u, v; };
 // Use the stock mapping: the top of riverbank_d.dds is transparent and blends
 // into the terrain, while the lower part shows the soil bank.
 static const float kVWaterEdge = 1.0f;
-static const float kVLandEdge = 0.0f;
+// The strip only compresses the opaque part of the texture: v < 0.55 in
+// riverbank_d.dds is fully transparent anyway (alpha 0 in the top ~60% of the
+// image), so mapping the land edge to 0.55 instead of 0 gives the visible bank
+// a usable width instead of a 2-unit sliver.
+static const float kVLandEdge = 0.72f;
 
 inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                             const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out)
@@ -63,7 +67,11 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				const BankSection& s = sections[i];
 				const P2 nrm{s.normal.x * side, s.normal.y * side};
 				const float f = side > 0 ? s.leftFactor : s.rightFactor;
-				const float innerR = side > 0 ? s.leftHalf() : s.rightHalf();
+				// Start the decal inside the water's geometric edge: the stock
+				// water alpha fades out over the outer ~30% of the ribbon, so a
+				// decal starting at the ribbon edge left a strip of bare land
+				// between the visible water and the bank. 0.5 = under the fade.
+				const float innerR = 0.5f * (side > 0 ? s.leftHalf() : s.rightHalf());
 				const float outerR = kCarveOuterRadius * s.scale * f;
 				inner[i] = toSample({s.centre.x + nrm.x * innerR, s.centre.y + nrm.y * innerR});
 				outer[i] = toSample({s.centre.x + nrm.x * outerR, s.centre.y + nrm.y * outerR});
