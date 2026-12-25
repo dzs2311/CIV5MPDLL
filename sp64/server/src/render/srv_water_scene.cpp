@@ -106,7 +106,7 @@ cw::Mesh ClipStockRiverFlare(const cw::Mesh& raw, const std::vector<RiverDock>& 
 					const uint8_t* p = raw.ib.data() + (static_cast<size_t>(start) + i + k) * isz;
 					out.ib.insert(out.ib.end(), p, p + isz);
 				}
-				++kept;
+				kept += 3;   // indexCount counts indices, not triangles
 			}
 		} else {
 			const uint8_t* p = raw.ib.data() + static_cast<size_t>(start) * isz;
