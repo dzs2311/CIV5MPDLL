@@ -218,7 +218,9 @@ public:
 	bool wavesReady() const { return m_wavesOk; }
 	const std::vector<c5r::water::WaveRecord>& waves() const { return m_waves; }   // tests: the server-side wave array
 	// The procedural Great River ribbon (empty: clear). It is kept across tap images and device re-inits.
-	void setGreatRiverMesh(const c5r::water::Mesh& m, const std::vector<RiverDock>& stockDocks = {});
+	void setGreatRiverMesh(const c5r::water::Mesh& m, const std::vector<RiverDock>& stockDocks = {}, bool replacesStock = false);
+	// the EXE's tapped thin-river mesh of the current load (vertex pairs = stations)
+	const c5r::water::Mesh& stockRiverRaw() const { return m_stockRiverRaw; }
 
 private:
 	void useImage();

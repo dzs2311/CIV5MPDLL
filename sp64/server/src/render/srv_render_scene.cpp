@@ -8,6 +8,7 @@
 #include "c5r/shaders/shadersection.h"   // issue 4308: the ice's programs
 #include "srv_options.h"                 // ticket 4938: SrvOptions() for the extras' effective state
 #include "srv_greatriver.h"              // procedural Great River ribbon
+#include "srv_greatriver_weld.h"         // runtime local weld: main + stock thin rivers in one mesh
 #include "srv_greatriver_decals.h"       // Great River bank decals
 #include "srv_greatriver_shore.h"        // lake-shore bank material
 #include "sp64_options.h"
@@ -1115,12 +1116,25 @@ void Scene::updateGreatRiver()
 	m_greatRiverMask = mask;
 	c5r::water::Mesh mesh;
 	std::vector<greatriver::P2> stockDocks;
+	bool welded = false;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
 		// Plan A: the terrain is not carved. The ribbon sits just above the local
 		// ground (folded in BuildPaths) and the bank is drawn by decals: lake-shore
 		// look along the Great River, transition look where it meets a thin river.
-		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks);
+		std::vector<uint32_t> mainStations;
+		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations);
+		{
+			c5r::water::Mesh weldedMesh; std::string weldWhy;
+			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy))
+			{
+				mesh = std::move(weldedMesh);
+				welded = true;
+				RNote("Great River: runtime local weld OK: %s (stock strips merged; tapped stock river mesh replaced)", weldWhy.c_str());
+			}
+			else
+				RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
+		}
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
 		if (greatriver::WriteRiverSnapshot(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, static_cast<uint32_t>(m_fieldLoadSeq)))
 			RNote("Great River: offline snapshot written next to server.exe (river-snapshot-latest.json/.bin)");
@@ -1148,7 +1162,7 @@ void Scene::updateGreatRiver()
 	for (const greatriver::P2& d : stockDocks) docks.push_back(RiverDock{d.x, d.y});
 	m_greatRiverDocks.clear();
 	for (const greatriver::P2& d : stockDocks) m_greatRiverDocks.push_back({d.x, d.y});
-	m_water.setGreatRiverMesh(mesh, docks);
+	m_water.setGreatRiverMesh(mesh, docks, welded);
 }
 
 c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w, uint32_t h,
