@@ -67,104 +67,59 @@ void DumpStockRiver(const cw::Mesh& m, uint32_t loadSeq)
 
 // The EXE's river mesh builder gives the stock thin river a narrow strip along
 // its body and a quadratic flare over the last points when the river has no
-// continuation (a dead end at a Great River dock). The flare's end is the
-// "impact triangle" seen in game; drop the triangles of that flare near a
-// Great River dock so the procedural river's own narrow join takes over.
+// continuation (a dead end at a Great River dock). Dropping the flare's
+// triangles left saw-toothed cuts and holes (the green wedges); instead the
+// flare stations near a dock are narrowed smoothly to the river's own body
+// width, so the stock strip continues intact, at its natural width, right up to
+// the dock where the Great River connector takes over. The mesh keeps every
+// vertex and index (no triangles are removed).
 cw::Mesh ClipStockRiverFlare(const cw::Mesh& raw, const std::vector<RiverDock>& docks)
 {
 	if (docks.empty() || raw.vb.empty() || raw.ib.empty() || raw.stride != 32) return raw;
 	const size_t nv = raw.vb.size() / 32;
+	const size_t npairs = nv / 2;   // stock mesh: stations are vertex pairs (2k, 2k+1)
+	if (npairs == 0) return raw;
 	const float* vf = reinterpret_cast<const float*>(raw.vb.data());
-	auto nearDock = [&](float x, float y, float r) {
-		const float r2 = r * r;
-		for (const RiverDock& d : docks) {
-			const float dx = x - d.x, dy = y - d.y;
-			if (dx * dx + dy * dy <= r2) return true;
-		}
-		return false;
-	};
-	const float kNear = 96.0f;   // the flare's reach upstream of the dead end
-	// uv0 across is 0.0473 per world unit (the tap's calibration); the across
-	// coordinate is centred on the river. Take the centre from the vertices away
-	// from the docks (the flare is only there), and each dock's normal half-width
-	// from the strip just upstream of the flare, so a naturally wide river is not
-	// mistaken for a flare.
-	std::vector<float> across;
-	across.reserve(nv);
-	for (size_t i = 0; i < nv; ++i) {
-		const float* v = vf + i * 8;
-		if (!nearDock(v[0], v[1], kNear)) across.push_back(v[4]);
+	std::vector<float> mx(npairs), my(npairs), half(npairs);
+	for (size_t k = 0; k < npairs; ++k) {
+		const float* L = vf + (2 * k) * 8;
+		const float* R = vf + (2 * k + 1) * 8;
+		mx[k] = 0.5f * (L[0] + R[0]);
+		my[k] = 0.5f * (L[1] + R[1]);
+		half[k] = 0.5f * std::sqrt((L[0] - R[0]) * (L[0] - R[0]) + (L[1] - R[1]) * (L[1] - R[1]));
 	}
-	if (across.size() < 16) return raw;
-	std::nth_element(across.begin(), across.begin() + across.size() / 2, across.end());
-	const float centre = across[across.size() / 2];
-	std::vector<float> hw(nv, 0.0f);
-	for (size_t i = 0; i < nv; ++i) hw[i] = std::fabs(vf[i * 8 + 4] - centre) / 0.0473f;
-	auto localNormal = [&](const RiverDock& d) {
-		std::vector<float> body;
-		for (size_t i = 0; i < nv; ++i) {
-			const float* v = vf + i * 8;
-			const float dx = v[0] - d.x, dy = v[1] - d.y;
-			const float d2 = dx * dx + dy * dy;
-			if (d2 > kNear * kNear && d2 < (kNear * 2.0f) * (kNear * 2.0f)) body.push_back(hw[i]);
-		}
-		if (body.size() < 8) return 0.0f;
-		std::nth_element(body.begin(), body.begin() + body.size() / 2, body.end());
-		return body[body.size() / 2];
-	};
-	auto flareLimit = [&](const RiverDock& d) {
-		const float n = localNormal(d);
-		// Keep only the thin-river body. The old limit (2n or n+4) kept the first
-		// ~20 world units of the wide dead-end flare, leaving a broad stub beside
-		// the thin river (the greenish wedge seen at junction docks). The stock
-		// flare is much wider than any body station (half width up to 12.55 vs the
-		// body's max ~4.6), so 1.35 n separates them cleanly.
-		return n > 0.0f ? n * 1.35f : 0.0f;
-	};
-	std::vector<float> limits(docks.size(), 0.0f);
-	for (size_t i = 0; i < docks.size(); ++i) limits[i] = flareLimit(docks[i]);
-	const uint32_t isz = raw.indexFormat == DXGI_FORMAT_R32_UINT ? 4 : 2;
-	auto readIndex = [&](size_t i) -> uint32_t {
-		const uint8_t* p = raw.ib.data() + i * isz;
-		uint32_t v = 0;
-		if (isz == 4) memcpy(&v, p, 4);
-		else { uint16_t s = 0; memcpy(&s, p, 2); v = s; }
-		return v;
-	};
+	const float kNear = 96.0f;   // the flare's reach upstream of the dead end
 	cw::Mesh out = raw;
-	out.ib.clear();
-	for (cw::Mesh::Draw& d : out.draws) {
-		const uint32_t start = d.startIndex, count = d.indexCount;
-		d.startIndex = static_cast<uint32_t>(out.ib.size() / isz);
-		uint32_t kept = 0;
-		if (d.topology == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
-			for (uint32_t i = 0; i + 2 < count; i += 3) {
-				bool drop = false;
-				for (int k = 0; k < 3 && !drop; ++k) {
-					const uint32_t idx = readIndex(static_cast<size_t>(start) + i + k);
-					const int32_t vi = static_cast<int32_t>(idx) + d.baseVertex;
-					if (vi < 0 || static_cast<size_t>(vi) >= nv) continue;
-					const float* v = vf + static_cast<size_t>(vi) * 8;
-					for (size_t di = 0; di < docks.size(); ++di) {
-						const RiverDock& dock = docks[di];
-						const float dx = v[0] - dock.x, dy = v[1] - dock.y;
-						if (dx * dx + dy * dy > kNear * kNear) continue;
-						if (limits[di] > 0.0f && hw[static_cast<size_t>(vi)] > limits[di]) { drop = true; break; }
-					}
-				}
-				if (drop) continue;
-				for (int k = 0; k < 3; ++k) {
-					const uint8_t* p = raw.ib.data() + (static_cast<size_t>(start) + i + k) * isz;
-					out.ib.insert(out.ib.end(), p, p + isz);
-				}
-				kept += 3;   // indexCount counts indices, not triangles
-			}
-		} else {
-			const uint8_t* p = raw.ib.data() + static_cast<size_t>(start) * isz;
-			out.ib.insert(out.ib.end(), p, p + static_cast<size_t>(count) * isz);
-			kept = count;
+	float* ov = reinterpret_cast<float*>(out.vb.data());
+	for (const RiverDock& d : docks) {
+		// Body half width just upstream of the flare (stations 110..220 world
+		// units from the dock). A station is part of the flare when it is nearer
+		// than kNear and wider than the body.
+		std::vector<float> body;
+		for (size_t k = 0; k < npairs; ++k) {
+			const float dx = mx[k] - d.x, dy = my[k] - d.y;
+			const float d2 = dx * dx + dy * dy;
+			if (d2 > 110.0f * 110.0f && d2 < 220.0f * 220.0f) body.push_back(half[k]);
 		}
-		d.indexCount = kept;
+		if (body.size() < 4) continue;
+		std::nth_element(body.begin(), body.begin() + body.size() / 2, body.end());
+		const float target = body[body.size() / 2] * 1.20f;
+		if (!(target > 0.0f)) continue;
+		for (size_t k = 0; k < npairs; ++k) {
+			const float dx = mx[k] - d.x, dy = my[k] - d.y;
+			if (dx * dx + dy * dy > kNear * kNear) continue;
+			if (half[k] <= target * 1.02f) continue;
+			const float f = target / half[k];
+			for (int side = 0; side < 2; ++side) {
+				float* P = ov + (2 * k + side) * 8;
+				const float px = P[0], py = P[1];
+				P[0] = mx[k] + (px - mx[k]) * f;
+				P[1] = my[k] + (py - my[k]) * f;
+				// Stock uv0 across: 0.5 +- (0.102 + 0.0395 * half width).
+				const float sign = P[4] >= 0.5f ? 1.0f : -1.0f;
+				P[4] = 0.5f + sign * (0.102f + 0.0395f * target);
+			}
+		}
 	}
 	return out;
 }

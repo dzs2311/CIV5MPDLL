@@ -30,12 +30,14 @@ for c, a in [(3, 0.28), (7, 0.20), (13, 0.13), (29, 0.09), (61, 0.06), (97, 0.05
 
 # lake-shore colour: the coast sand itself, kept bright; its own detail dominates,
 # a light periodic grain on top, a little wet soil toward the water edge.
-lum = 1.0 + 0.16 * detail
-lake_rgb = coast_tiled * lum[:, :, None]
-wet = np.clip((v - 0.76) / 0.24, 0, 1)
+lum = 1.0 + 0.22 * detail
+# warm golden sand, distinctly brighter than soil and warmer than grass
+lake_rgb = coast_tiled * lum[:, :, None] * np.array([1.02, 0.96, 0.84], dtype=np.float32)[None, None, :]
+wet = np.clip((v - 0.70) / 0.30, 0, 1)
 soil = rb_np[:, :, :3]
-mix = (wet ** 2) * 0.30
-lake_rgb = lake_rgb * (1 - mix[:, :, None]) + (soil * 1.10 + 0.06) * mix[:, :, None]
+# a darker damp band along the water edge gives the bank depth
+mix = (wet ** 2) * 0.55
+lake_rgb = lake_rgb * (1 - mix[:, :, None]) + (soil * 0.92) * mix[:, :, None]
 
 # soft irregular alpha edge: the land-side boundary is smooth, slightly ragged
 edge = 0.56 + 0.035 * (0.6 * np.sin(2 * math.pi * u + 0.4) + 0.4 * np.sin(8 * math.pi * u + 1.3)) + 0.020 * detail
