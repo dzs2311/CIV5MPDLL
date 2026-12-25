@@ -1113,6 +1113,7 @@ void Scene::updateGreatRiver()
 		// ground (folded in BuildPaths) and the bank is drawn by decals: lake-shore
 		// look along the Great River, transition look where it meets a thin river.
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks);
+		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
 		if (newLoad || maskChanged || m_greatRiverShoreDirty)
 		{

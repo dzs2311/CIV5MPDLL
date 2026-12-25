@@ -1477,6 +1477,7 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	// generator stays opt-in behind SP_UNIFIED_RIVERS=1 for experiments only.
 	bool unified = false;
 	if (const char* e = std::getenv("SP_UNIFIED_RIVERS")) unified = e[0] == '1' && e[1] == 0;
+	RNote("Great River: thin rivers: %s (SP_UNIFIED_RIVERS=%d)", unified ? "generated in the unified mesh" : "stock EXE mesh kept alongside", (int)unified);
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths, stockDocks, unified);
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
