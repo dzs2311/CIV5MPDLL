@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <set>
 #include <utility>
@@ -299,7 +300,9 @@ inline std::vector<std::array<float, 2>> JunctionBankWeights(
 	std::vector<std::array<float, 2>> weights(sections.size(), {0.0f, 0.0f});
 	if (sections.empty()) return weights;
 	for (const RiverPath& branch : paths) {
-		if (&branch == &main || branch.waterPriority < 2 || branch.pts.size() < 2) continue;
+		// only the short thin-river connectors (priority 2) blend the main bank;
+		// the unified thin-river chains (priority 3) are separate ribbons
+		if (&branch == &main || branch.waterPriority != 2 || branch.pts.size() < 2) continue;
 		// The branch runs from the thin river vertex to its attach point on the
 		// main bank; the attach point is the last point.
 		const P2& root = branch.pts.back();
@@ -457,7 +460,8 @@ inline void EmitClippedTriangle(const float tri[3][M], const std::vector<GreatHe
 inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
                          const RiverPath& rp, const std::vector<BankSection>& sections,
                          const std::vector<std::array<float, 2>>* junctionBanks = nullptr,
-                         const std::vector<GreatHex>* clipCells = nullptr)
+                         const std::vector<GreatHex>* clipCells = nullptr,
+                         bool useCoverage = true)
 {
 	const size_t n = sections.size();
 	if (n < 2) return;
@@ -516,7 +520,7 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 		}
 		triangles.swap(clipped);
 	}
-	coverage.append(triangles, [&](const junction::Triangle& tri) {
+	auto emit = [&](const junction::Triangle& tri) {
 		for (const auto& v : tri) {
 			const uint32_t index = static_cast<uint32_t>(m.vb.size() / 32);
 			const auto* ib = reinterpret_cast<const uint8_t*>(&index);
@@ -524,13 +528,20 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 			const auto* vb = reinterpret_cast<const uint8_t*>(v.data());
 			m.vb.insert(m.vb.end(), vb, vb + v.size() * sizeof(float));
 		}
-	});
+	};
+	if (useCoverage) {
+		coverage.append(triangles, emit);
+	} else {
+		// No coverage clipping: every ribbon keeps its own triangles and its
+		// alpha-faded edges overlap smoothly at junctions (no straight cuts).
+		for (const junction::Triangle& t : triangles) emit(t);
+	}
 }
 
 // One or more smoothed centre paths in world sample coordinates.
 inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                        const c5r::heightfield::HeightGrid& g, std::vector<RiverPath>& paths,
-                       std::vector<P2>* stockDocks = nullptr)
+                       std::vector<P2>* stockDocks = nullptr, bool includeThinRivers = false)
 {
 	paths.clear();
 	if (stockDocks) stockDocks->clear();
@@ -1244,6 +1255,120 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		      static_cast<size_t>(sources[0] % w), static_cast<size_t>(sources[0] / w),
 		      (int)hasStockDock(sources[0]), sources.size(), paths.size() - pathsBefore, zMin, zMax, g.waterZ);
 	}
+
+	// ---- Unified river network, part 1: the thin rivers -------------------
+	// Every surviving thin-river edge (each plot's own W/NW/NE bits) becomes a
+	// RiverPath of the same representation as the Great River stems, so the
+	// mesher draws thin rivers and the Great River in one mesh from one
+	// topology. Corner vertices are the shared hex corners (centroids of the
+	// three plot centres), the same geometry the stock river mesh follows at
+	// the thin-river body width (~8.8 world units = 0.55 of the Great River
+	// width). Chains are split at every junction (corner of degree != 2).
+	if (includeThinRivers) {
+		std::vector<P2> tnodes;
+		std::map<std::pair<long long, long long>, int> nodeMap;
+		auto nodeOf = [&](const P2& p) {
+			const long long kx = static_cast<long long>(std::llround(static_cast<double>(p.x) * 100.0));
+			const long long ky = static_cast<long long>(std::llround(static_cast<double>(p.y) * 100.0));
+			const std::pair<long long, long long> key(kx, ky);
+			const auto it = nodeMap.find(key);
+			if (it != nodeMap.end()) return it->second;
+			const int id = static_cast<int>(tnodes.size());
+			tnodes.push_back(p);
+			nodeMap[key] = id;
+			return id;
+		};
+		struct ThinEdge { int a, b; };
+		std::vector<ThinEdge> tedges;
+		for (size_t idx = 0; idx < n; ++idx) {
+			if (!(recs[idx].known & SrvFeed::kPlotKnownRiverEdges)) continue;
+			const uint8_t bits = recs[idx].riverEdges;
+			if (!bits) continue;
+			for (int d = 0; d < 3; ++d) {
+				if (!(bits & (1u << d))) continue;
+				size_t j;
+				if (!plotNeighbour(idx, d, j)) continue;
+				P2 v[2];
+				if (sharedEdgeVertices(idx, j, v) != 2) continue;
+				const int a = nodeOf(v[0]), b = nodeOf(v[1]);
+				if (a != b) tedges.push_back({a, b});
+			}
+		}
+		std::vector<std::vector<int>> tadj(tnodes.size());
+		for (int e = 0; e < static_cast<int>(tedges.size()); ++e) {
+			tadj[tedges[e].a].push_back(e);
+			tadj[tedges[e].b].push_back(e);
+		}
+		std::vector<uint8_t> tused(tedges.size(), 0);
+		auto walkThin = [&](int start) {
+			std::vector<P2> pts;
+			int cur = start;
+			pts.push_back(tnodes[cur]);
+			for (;;) {
+				int next = -1;
+				for (int e : tadj[cur]) if (!tused[e]) { next = e; break; }
+				if (next < 0) break;
+				tused[next] = 1;
+				const int other = tedges[next].a == cur ? tedges[next].b : tedges[next].a;
+				pts.push_back(tnodes[other]);
+				if (other == start || tadj[other].size() != 2) break;
+				cur = other;
+			}
+			return pts;
+		};
+		auto emitThin = [&](const std::vector<P2>& corners) {
+			if (corners.size() < 2) return;
+			RiverPath rp;
+			rp.waterPriority = 3;
+			rp.bankDecal = false;
+			// Subdivide every edge so the surface follows the terrain and the
+			// strip stays straight along the hex edge (as the stock body does).
+			for (size_t k = 0; k + 1 < corners.size(); ++k) {
+				const P2 a = corners[k], b = corners[k + 1];
+				const float dx = wrapDelta(b.x - a.x), dy = b.y - a.y;
+				const float len = std::sqrt(dx * dx + dy * dy);
+				const int steps = (std::max)(1, static_cast<int>(std::ceil(len / 8.0f)));
+				for (int s = 0; s < steps; ++s) {
+					const float t = static_cast<float>(s) / (steps > 0 ? steps : 1);
+					rp.pts.push_back({a.x + dx * t, a.y + dy * t});
+					rp.scale.push_back(kStockJoinScale);
+				}
+			}
+			rp.pts.push_back(corners.back());
+			rp.scale.push_back(kStockJoinScale);
+			const size_t np = rp.pts.size();
+			std::vector<float> arc(np, 0.0f);
+			for (size_t k = 1; k < np; ++k) {
+				const float dx = wrapDelta(rp.pts[k].x - rp.pts[k - 1].x);
+				const float dy = rp.pts[k].y - rp.pts[k - 1].y;
+				arc[k] = arc[k - 1] + std::sqrt(dx * dx + dy * dy);
+			}
+			const float total = arc.back();
+			for (size_t k = 0; k < np; ++k) {
+				const float t = total > 1e-6f ? arc[k] / total : 0.0f;
+				rp.uvAlong.push_back(0.48f + (0.72f - 0.48f) * t);
+				const float tz = RiverTerrainZ(g, rp.pts[k]);
+				rp.zOverride.push_back((std::max)((std::max)(tz, g.waterZ + 0.06f), tz) + 0.08f);
+			}
+			paths.push_back(std::move(rp));
+		};
+		for (size_t ni = 0; ni < tnodes.size(); ++ni)
+			if (tadj[ni].size() != 2) {
+				for (;;) {
+					bool has = false;
+					for (int e : tadj[ni]) if (!tused[e]) { has = true; break; }
+					if (!has) break;
+					const auto pts = walkThin(static_cast<int>(ni));
+					emitThin(pts);
+				}
+			}
+		for (size_t e = 0; e < tedges.size(); ++e)
+			if (!tused[e]) {
+				const auto pts = walkThin(tedges[e].a);
+				emitThin(pts);
+			}
+	}
+
 	if (const char* dumpPath = std::getenv("SP_GR_DUMP")) {
 		if (FILE* f = std::fopen(dumpPath, "wb")) {
 			std::fprintf(f, "{\"paths\":[\n");
@@ -1269,7 +1394,7 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 {
 	out = c5r::water::Mesh();
 	std::vector<RiverPath> paths;
-	BuildPaths(recs, n, w, h, g, paths, stockDocks);
+	BuildPaths(recs, n, w, h, g, paths, stockDocks, true);
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
 		return a.waterPriority < b.waterPriority;
 	});
@@ -1279,9 +1404,9 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 		const auto sections = BuildBankSections(rp, g);
 		if (rp.waterPriority == 0) {
 			const auto weights = JunctionBankWeights(rp, sections, paths);
-			AppendRibbon(out, coverage, rp, sections, &weights);
+			AppendRibbon(out, coverage, rp, sections, &weights, nullptr, false);
 		} else {
-			AppendRibbon(out, coverage, rp, sections);
+			AppendRibbon(out, coverage, rp, sections, nullptr, nullptr, false);
 		}
 	}
 	if (!out.ib.empty()) {

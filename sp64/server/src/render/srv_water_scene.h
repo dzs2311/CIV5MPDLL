@@ -260,6 +260,7 @@ private:
 	c5r::water::Mesh m_greatRiver;
 	std::vector<RiverDock> m_greatRiverDocks;
 	c5r::water::Mesh m_stockRiverRaw;     // the tapped stock river mesh before the flare clip
+	bool m_greatRiverReplacesStock = false;   // the scene's river mesh draws the whole network (thin rivers included)
 	// the coast waves (issue 3609)
 	bool m_wavesOk = false;               // the image's waves parsed and the module took the chunks
 	c5r::water::WaveObject m_waveObj;

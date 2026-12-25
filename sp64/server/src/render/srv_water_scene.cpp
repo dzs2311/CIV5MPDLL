@@ -431,9 +431,14 @@ void WaterScene::setGreatRiverMesh(const c5r::water::Mesh& m, const std::vector<
 {
 	m_greatRiver = m;
 	m_greatRiverDocks = stockDocks;
+	// The scene's mesh now contains the whole river network (thin rivers and the
+	// Great River alike): the tapped stock river mesh is replaced by it, not
+	// drawn alongside (that would double-draw every thin river).
+	m_greatRiverReplacesStock = !m.vb.empty();
 	if (m_mod && m_modOk) {
 		if (!m_stockRiverRaw.vb.empty() && m_haveImage) {
-			const cw::Mesh stock = ClipStockRiverFlare(m_stockRiverRaw, m_greatRiverDocks);
+			const cw::Mesh stock = m_greatRiverReplacesStock ? cw::Mesh()
+			                                                 : ClipStockRiverFlare(m_stockRiverRaw, m_greatRiverDocks);
 			const c5r::Status sst = m_mod->setMesh(cw::System::River, stock);
 			if (!sst.ok()) {
 				++meshErrors;
@@ -611,7 +616,9 @@ void WaterScene::useImage()
 			// Keep the raw stock river mesh (to re-clip when the Great River's docks
 			// change) and clip its dead-end flare near those docks.
 			m_stockRiverRaw = m;
-			if(!m_greatRiverDocks.empty())
+			if(m_greatRiverReplacesStock)
+				m = cw::Mesh();   // the unified river mesh draws the whole network instead
+			else if(!m_greatRiverDocks.empty())
 				m = ClipStockRiverFlare(m, m_greatRiverDocks);
 		}
 		if(bad)
