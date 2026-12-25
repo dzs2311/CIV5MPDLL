@@ -68,7 +68,7 @@ cw::Mesh ClipStockRiverFlare(const cw::Mesh& raw, const std::vector<RiverDock>& 
 	};
 	auto flareLimit = [&](const RiverDock& d) {
 		const float n = localNormal(d);
-		return n > 0.0f ? (std::max)(n * 1.5f, n + 2.0f) : 0.0f;
+		return n > 0.0f ? (std::max)(n * 2.0f, n + 4.0f) : 0.0f;
 	};
 	std::vector<float> limits(docks.size(), 0.0f);
 	for (size_t i = 0; i < docks.size(); ++i) limits[i] = flareLimit(docks[i]);

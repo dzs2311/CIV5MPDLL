@@ -957,6 +957,7 @@ private:
 	uint32_t m_greatRiverKey = 0xFFFFFFFFu, m_greatRiverFieldSeq = 0xFFFFFFFFu;
 	uint32_t m_greatRiverMask = 0xFFFFFFFFu;
 	std::shared_ptr<const c5r::decal::DecalSet> m_greatRiverBankSet;
+	std::vector<std::pair<float, float>> m_greatRiverDocks;   // stock thin-river docks (world x, y)
 	bool m_greatRiverDecalsDirty = false;
 	uint32_t m_greatRiverDecalGen = 0;
 	void (*m_fieldSink)(void*, uint32_t, const uint8_t*, size_t) = nullptr;   // epic 0301, issue 3904

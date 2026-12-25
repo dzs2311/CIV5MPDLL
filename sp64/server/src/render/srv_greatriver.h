@@ -49,6 +49,13 @@ static const float kCarveOuterRadius = 18.0f;
 static const float kCarveDepth = 1.00f;         // visible channel depth under the water surface
 static const float kRiverSurfaceDrop = 0.90f;
 static const float kCoastCarveFade = 0.65f;     // height above the receiving water plane
+// The global sea/lake water plane is drawn after the terrain at g.waterZ. Any
+// carved terrain below it shows the sea plane ("thick channel") instead of the
+// river water, so the river surface and the carved bed must stay above it.
+static const float kWaterLift = 0.10f;          // river surface minimum above the water plane
+static const float kCarveFloorLift = 0.03f;     // carved terrain minimum above the water plane
+static const float kCarveUnderSurface = 0.02f;  // bed at least this far below the water surface
+static const float kRiverSurfaceBias = 0.02f;   // our ribbon sits just above the stock river mesh at the join
 // Stock thin-river uv0 calibration from the tapped mesh vertices: uv0 is an
 // along/across parameterisation, about 0.0111 per world unit along the river
 // and 0.0473 per world unit across.  The LEAN ripple textures use uv0.
@@ -60,8 +67,8 @@ static const float kUpstreamTipScale = 0.30f;
 // Keep the mouth at river width for now: flaring at the coast made a
 // trapezoidal water plate where the river met the sea/lake.
 static const float kMouthFlareScale = 1.0f;
-static const float kUpstreamPrevScale = 0.78f;
-static const float kUpstreamLeafScale = 0.50f;
+static const float kUpstreamPrevScale = 0.88f;
+static const float kUpstreamLeafScale = 0.72f;
 static const float kUpstreamTaperStop = 28.0f;   // taper completes before the hex edge
 static const float kStockJoinInset = 3.0f;
 static const float kWaterEndFade = 5.0f;
@@ -173,14 +180,13 @@ inline float RiverTerrainZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 	return c5r::heightfield::heightAtSample(g, cx, r);
 }
 
-// The river surface sits kRiverSurfaceDrop below the local ground on land,
-// which is what gives the carved banks their visible height; near the coast
-// and over water tiles it never goes below the map's water level, so the mouth
-// meets the sea/lake surface instead of forming a hole.
+// Fallback surface for paths without a running-minimum profile: local ground
+// minus the drop, never below the water plane (plus the lift). The main stem
+// uses the stock river's running-minimum level instead (see makeChainPath).
 inline float RiverSurfaceZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 {
 	const float z = RiverTerrainZ(g, p);
-	return (std::max)(z - kRiverSurfaceDrop, g.waterZ);
+	return (std::max)(z - kRiverSurfaceDrop, g.waterZ + kWaterLift) + kRiverSurfaceBias;
 }
 
 struct BankSection {
@@ -245,12 +251,17 @@ inline std::vector<BankSection> BuildBankSections(const RiverPath& rp, const c5r
 	return sections;
 }
 
-inline float BankCarveZ(float distance, float scale, float surfaceZ, float origZ)
+inline float BankCarveZ(float distance, float scale, float surfaceZ, float origZ, float floorZ)
 {
 	const float bedHalf = kCarveBedHalfWidth * scale;
 	const float ribbonHalf = kRibbonHalfWidth * scale;
 	const float outer = kCarveOuterRadius * scale;
-	const float bedZ = surfaceZ - kCarveDepth * (0.4f + 0.6f * scale);
+	float bedZ = surfaceZ - kCarveDepth * (0.4f + 0.6f * scale);
+	// The stock carve has a hard floor just under the water height; without it
+	// the sea plane floods the channel (the teal patches in game).
+	if (bedZ < floorZ) bedZ = floorZ;
+	const float maxBed = surfaceZ - kCarveUnderSurface;
+	if (bedZ > maxBed) bedZ = maxBed;
 	if (distance <= bedHalf) return bedZ;
 	if (distance <= ribbonHalf)
 		return bedZ + (surfaceZ - bedZ) * BankSmooth((distance - bedHalf) / (ribbonHalf - bedHalf));
@@ -773,10 +784,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				S = {ms.centre.x + ms.normal.x * side * half * 0.94f,
 				     ms.centre.y + ms.normal.y * side * half * 0.94f};
 			}
-			// Start inside the thin river strip at the stock width, run along the
-			// edge to the corner, then bend to the bank heading downstream. The
-			// stock strip is 27.6 wide and ends in a full-width cut: a narrower
-			// join left a triangular gap between the two rivers.
+			// Start inside the thin river strip at its body width, run along the
+			// edge to the corner, then bend to the bank heading downstream.
 			const float overlap = (std::min)(kStockJoinOverlap, uLen * 0.4f);
 			const P2 start{Vc.x - ux * overlap, Vc.y - uy * overlap};
 			const P2 bendVc{Vc.x + ux * overlap, Vc.y + uy * overlap};
@@ -785,13 +794,14 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const P2 C1 = bendVc;
 			const P2 C2{S.x - tx * chord * 0.55f, S.y - ty * chord * 0.55f};
 			RiverPath br;
-			br.bankDecal = false;
+			br.bankDecal = true;   // carry the bank decals across the connector
 			br.waterPriority = 2;
 			const float s0 = sI < main.scale.size() ? main.scale[sI] : 1.0f;
 			const float rootU = alongAt(main, sI);
-			// A thin river's end lies in the tapped terrain's river trough; hold
-			// the join at the Great River's surface level instead of the trough's.
-			const float zS = RiverSurfaceZ(g, main.pts[sI]);
+			// The connector slopes from the stock thin river's level at the vertex
+			// down to the main's surface at the merge (a short ramp, no step).
+			const float zS = sI < main.zOverride.size() ? main.zOverride[sI] : RiverSurfaceZ(g, main.pts[sI]);
+			const float zV = (std::max)(RiverTerrainZ(g, Vc), g.waterZ + kWaterLift) + kRiverSurfaceBias;
 			const int steps = 16;
 			for (int s = 0; s <= steps; ++s) {
 				const float t = static_cast<float>(s) / steps;
@@ -801,7 +811,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				                  w0 * start.y + w1 * C1.y + w2 * C2.y + w3 * S.y});
 				const float ease = t * t * (3.0f - 2.0f * t);
 				br.scale.push_back(kStockJoinScale + (s0 - kStockJoinScale) * ease);
-				br.zOverride.push_back(zS);
+				br.zOverride.push_back(zV + (zS - zV) * t);
 				const float d = std::hypot(S.x - br.pts.back().x, S.y - br.pts.back().y);
 				br.uvAlong.push_back(kStockJoinU + (rootU - kStockJoinU) * junction::endBlend(d, 8.0f));
 			}
@@ -824,7 +834,6 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		}
 		bool frontStock = false, backStock = false;
 		bool frontWet = false, backWet = false;
-		float frontZReach = 0.0f;   // distance over which a stock join keeps the Great River level
 		if (extendFront) {
 			bool& waterEnd = frontWet;
 			P2 downDir{0.0f, 0.0f};
@@ -871,7 +880,6 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 					pts.insert(pts.begin() + 1, P2{e.x + downDir.x * 12.0f, e.y + downDir.y * 12.0f});
 					pscale.insert(pscale.begin() + 1, kStockJoinScale);
 				}
-				frontZReach = std::hypot(dx, dy) + overlap;
 			}
 		}
 		if (extendBack) {
@@ -932,17 +940,17 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				}
 				mainPath.uvAlong.push_back(u);
 			}
-			// A thin river ends in the tapped terrain's river trough, lower than the
-			// Great River's surface; hold the join at the river's own level over
-			// the overlap instead of dipping into the trough.
-			if (extendFront && frontStock && !frontWet) {
-				const float zc = RiverSurfaceZ(g, centre[order.front()]);
-				const float reach = frontZReach + 20.0f;
-				for (size_t k = 0; k < mainPath.pts.size(); ++k) {
-					const float w = 1.0f - BankSmooth(arc[k] / reach);
-					const float nat = RiverSurfaceZ(g, mainPath.pts[k]);
-					mainPath.zOverride.push_back(nat + (zc - nat) * w);
-				}
+			// The stock river mesh's height is the running minimum of the terrain
+			// along the river from its source (EXE 0x4954C0 / 0x738D10); using the
+			// same profile makes the water level continuous at the stock join and
+			// keeps the surface at or below the land (never floating above it).
+			// The surface and the carved bed never go below the sea/lake plane.
+			float run = 1e30f;
+			for (size_t k = 0; k < mainPath.pts.size(); ++k) {
+				const float tz = RiverTerrainZ(g, mainPath.pts[k]);
+				if (tz < run) run = tz;
+				const float z = (std::max)(run, g.waterZ + kWaterLift) + kRiverSurfaceBias;
+				mainPath.zOverride.push_back(z);
 			}
 		}
 		for (size_t oi = 0; oi < order.size(); ++oi) {
@@ -1019,7 +1027,14 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			for (int64_t cur = static_cast<int64_t>(source); cur >= 0; cur = parent[static_cast<size_t>(cur)])
 				order.push_back(static_cast<size_t>(cur));
 			if (order.size() >= 2)
-				makeChainPath(order, std::vector<float>(order.size(), 1.0f), true, true, 0.0f, nullptr, paths);
+			{
+				// Taper from the thin river's body width at the source to the full
+				// Great River width over about 1.5 tiles (leaf 0.72, next 0.88).
+				std::vector<float> bs(order.size(), 1.0f);
+				bs[0] = kUpstreamLeafScale;
+				if (order.size() > 1) bs[1] = kUpstreamPrevScale;
+				makeChainPath(order, bs, true, true, 0.0f, nullptr, paths);
+			}
 		}
 	}
 }
@@ -1131,7 +1146,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			    : bs.a.rightFactor + (bs.b.rightFactor - bs.a.rightFactor) * bestT;
 			const float sc = (bs.a.scale + (bs.b.scale - bs.a.scale) * bestT) * factor;
 			if (d >= kCarveOuterRadius * sc) continue;
-			const float destZ = BankCarveZ(d, sc, waterZ, origZ);
+			const float destZ = BankCarveZ(d, sc, waterZ, origZ, g.waterZ + kCarveFloorLift);
 			if (destZ >= origZ) continue;
 			const float z = origZ + (destZ - origZ) * weight;
 			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);

@@ -140,7 +140,8 @@ inline bool TileSpan(float lo, float hi, uint32_t count, uint32_t& a, uint32_t& 
 // in their cells.  Returns false and leaves out untouched on a malformed input.
 inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& tap,
                             const std::shared_ptr<const c5r::decal::DecalSet>& bank,
-                            std::shared_ptr<const c5r::decal::DecalSet>& out)
+                            std::shared_ptr<const c5r::decal::DecalSet>& out,
+                            const std::vector<P2>* stockDocks = nullptr)
 {
 	out = tap;
 	if (!tap || !bank || bank->decals.empty()) return true;
@@ -265,6 +266,41 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 		}
 	}
 	m->vertices.insert(m->vertices.end(), bank->vertices.begin(), bank->vertices.end());
+	// The stock river mesh ends at a dead end at the Great River dock and the EXE
+	// also draws a riverbank ENDCAP decal there (a brown triangle). The Great
+	// River's own bank decals take over at the dock, so make the stock endcaps
+	// near the docks invisible by pointing all their texture slots at a
+	// transparent decal texture (the stock blank spec). The stock strips along
+	// the thin river stay.
+	if (stockDocks && !stockDocks->empty()) {
+		uint32_t clearTex = c5r::decal::kNoTexture;
+		for (size_t k = 0; k < m->textures.size(); ++k) {
+			const std::string nm = LowerCopy(m->textures[k]);
+			if (nm.find("blank_texture_spec_decal") != std::string::npos || nm.find("invisible") != std::string::npos) {
+				clearTex = static_cast<uint32_t>(k);
+				break;
+			}
+		}
+		if (clearTex == c5r::decal::kNoTexture) {
+			clearTex = static_cast<uint32_t>(m->textures.size());
+			m->textures.push_back("blank_texture_spec_decal.dds");
+		}
+		const float endcapReach = 30.0f, endcapReach2 = endcapReach * endcapReach;
+		for (uint32_t i = 0; i < nk; ++i) {
+			c5r::decal::Decal& d = m->decals[i];
+			if (d.texture[0] == c5r::decal::kNoTexture || d.texture[0] >= m->textures.size()) continue;
+			const std::string nm = LowerCopy(m->textures[d.texture[0]]);
+			if (nm.find("endcap") == std::string::npos || nm.find("riverbank") == std::string::npos) continue;
+			const float cx = (d.rect[0] + d.rect[2]) * 0.5f, cy = (d.rect[1] + d.rect[3]) * 0.5f;
+			bool hit = false;
+			for (const P2& dock : *stockDocks) {
+				const float dx = cx - dock.x, dy = cy - dock.y;
+				if (dx * dx + dy * dy <= endcapReach2) { hit = true; break; }
+			}
+			if (!hit) continue;
+			for (int t = 0; t < 3; ++t) d.texture[t] = clearTex;
+		}
+	}
 	c5r::decal::buildIndex(*m);
 	if (walk && !c5r::decal::hasWalk(*m)) return false;
 	out = m;

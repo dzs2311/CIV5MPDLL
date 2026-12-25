@@ -1128,6 +1128,8 @@ void Scene::updateGreatRiver()
 	std::vector<RiverDock> docks;
 	docks.reserve(stockDocks.size());
 	for (const greatriver::P2& d : stockDocks) docks.push_back(RiverDock{d.x, d.y});
+	m_greatRiverDocks.clear();
+	for (const greatriver::P2& d : stockDocks) m_greatRiverDocks.push_back({d.x, d.y});
 	m_water.setGreatRiverMesh(mesh, docks);
 }
 
@@ -2318,7 +2320,15 @@ std::shared_ptr<const c5r::decal::DecalSet> Scene::composeGreatRiverDecals(
 	if(!m_greatRiverBankSet || m_greatRiverBankSet->decals.empty())
 		return tap;
 	std::shared_ptr<const c5r::decal::DecalSet> out;
-	if(greatriver::MergeBankDecals(tap, m_greatRiverBankSet, out))
+	std::vector<greatriver::P2> docks;
+	if (m_grid.sx > 0.0f && m_grid.sy > 0.0f)
+	{
+		docks.reserve(m_greatRiverDocks.size());
+		// Decal rectangles are in height-field samples, not world units.
+		for (const auto& d : m_greatRiverDocks)
+			docks.push_back({(d.first + m_grid.ox) / m_grid.sx, (d.second + m_grid.oy) / m_grid.sy});
+	}
+	if(greatriver::MergeBankDecals(tap, m_greatRiverBankSet, out, &docks))
 		return out;
 	RNote("LOUD: Great River bank decals were not merged into the decal set; the terrain decals are unchanged");
 	return tap;
