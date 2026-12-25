@@ -92,28 +92,54 @@ for conn in conns:
     shared_pts += [A, Bp]; inner_pts += inner[1:-1]
     plans.append(("mid", k, seamW, m0, m1, side, np.linalg.norm(Bp - A), len(tl), len(patch_tris), A, Bp))
 
-# source: any unused thin chain whose dock end is near a main endpoint
+# source: any unused thin chain whose dock end is near a main endpoint.
+# The main ribbon's leafExtension front loop extends upstream along the thin river
+# and turns back (a hairpin overlapping the thin ribbon). For a local weld the main
+# ribbon must start at a station just downstream of that turn: discard main stations
+# 0..mcut-1, make main ring mcut the shared seam, snap the thin ring k onto it and
+# keep the thin stations upstream of k. Then main goes downstream and thin goes
+# upstream: no overlapping triangles.
+main_start = 0
+nM = len(MC)
 for ti, T in enumerate(thins):
     if ti in used_thin: continue
     TC0 = np.array([[p[0], p[1]] for p in T["pts"]])
-    # nearest main endpoint to either thin end
     de = [(min(np.linalg.norm(TC0[0] - MC[0]), np.linalg.norm(TC0[-1] - MC[0])), 0),
           (min(np.linalg.norm(TC0[0] - MC[-1]), np.linalg.norm(TC0[-1] - MC[-1])), len(MC) - 1)]
     de.sort(); distEnd, endi = de[0]
-    if distEnd > 40.0: continue
+    if distEnd > 40.0 or endi != 0: continue
     used_thin.add(ti)
     T = oriented(thins[ti], MC[endi])
     TC, TN, TLb, TRb = banks(T["pts"])
-    mainW = np.linalg.norm(ML[endi] - MR[endi])
-    best = min(range(len(TC)), key=lambda q: abs(np.linalg.norm(TLb[q] - TRb[q]) - mainW))
-    tl = [ML[endi]] + list(TLb[best + 1:]); tr = [MR[endi]] + list(TRb[best + 1:])
+    # candidate main stations past the hairpin: distance to the mouth keeps decreasing
+    cand = []
+    for i in range(4, min(nM - 20, 240)):
+        ok = True
+        dpl = np.linalg.norm(MC[-1] - MC[i])
+        for j in range(1, 12):
+            d2 = np.linalg.norm(MC[-1] - MC[i + j])
+            if d2 >= dpl: ok = False; break
+            dpl = d2
+        if ok: cand.append(i)
+    if not cand: continue
+    best = None
+    for i in cand:
+        wM = np.linalg.norm(ML[i] - MR[i])
+        for k in range(1, len(TC) - 4):
+            wT = np.linalg.norm(TLb[k] - TRb[k])
+            # prefer a seam close to the dock (small k) and a main start not far after the turn
+            score = abs(wM - wT) + 0.02 * (i - min(cand)) + 0.03 * k
+            if best is None or score < best[0]: best = (score, i, k)
+    _, mcut, k = best
+    main_start = max(main_start, mcut)
+    tl = [ML[mcut]] + list(TLb[k + 1:]); tr = [MR[mcut]] + list(TRb[k + 1:])
     for i in range(len(tl) - 1): thin_tris.append((tl[i], tr[i], tr[i + 1])); thin_tris.append((tl[i], tr[i + 1], tl[i + 1]))
-    shared_pts += [ML[endi], MR[endi]]
-    plans.append(("source", best, np.linalg.norm(TLb[best] - TRb[best]), endi, endi, 0, mainW, len(tl), 0, ML[endi], MR[endi]))
+    shared_pts += [ML[mcut], MR[mcut]]
+    plans.append(("source", k, np.linalg.norm(TLb[k] - TRb[k]), mcut, mcut, 0, np.linalg.norm(ML[mcut] - MR[mcut]), len(tl), 0, ML[mcut], MR[mcut]))
 
-# main triangles (unmodified formula), minus removed bank triangles
+# main triangles (unmodified formula), from main_start (source seam) on, minus removed bank triangles
 main_tris = []
-for i in range(len(MC) - 1):
+for i in range(main_start, len(MC) - 1):
     if (2 * i) not in removed_ids: main_tris.append((ML[i], MR[i], MR[i + 1]))
     if (2 * i + 1) not in removed_ids: main_tris.append((ML[i], MR[i + 1], ML[i + 1]))
 print("plans:", [(p[0], "k=%d" % p[1], "seamW=%.2f" % p[2], "main[%d..%d]" % (p[3], p[4]), "side=%s" % ("L" if p[5] > 0 else ("R" if p[5] < 0 else "-")), "chord=%.2f" % p[6], "thin stations=%d" % p[7], "patch tris=%d" % p[8]) for p in plans])
