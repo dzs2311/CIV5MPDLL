@@ -1695,15 +1695,16 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 					const float ax = std::fabs(ddx), ay = std::fabs(ddy);
 					if (ax > 0.75f || ay > 0.75f || ax + ay * 0.577f > 0.85f) continue;
 					const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
-					if (distToRiver(px, py) < 55.0f) continue;
 					const uint16_t hv = g.h[idx];
-					if ((hv >> 8) < 60) continue;   // skip sea/lake
+					// skip sea/lake beds (their drawn height sits below the water plane;
+					// inland ground including the old river valley is byte ~55-59)
+					if ((hv >> 8) * 0.2f < g.waterZ + 0.3f) continue;
 					++hHist[hv >> 8];
 					if (haveMat) ++matHist[g.mat[idx]];
 					++farN;
 				}
 			}
-			if (farN < 40) continue;
+			if (farN < 80) continue;
 			uint8_t normalMat = 0; uint32_t bestM = 0;
 			for (int k = 0; k < 256; ++k) if (matHist[k] > bestM) { bestM = matHist[k]; normalMat = static_cast<uint8_t>(k); }
 			uint16_t normalByte = 0; uint32_t bestH = 0;
@@ -1721,6 +1722,8 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 					if (d <= 10.5f || d > kTroughFillBand + 12.0f) continue;
 					const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
 					uint16_t& hv = g.h[idx];
+					// never touch sea/lake water samples: only the old river valley on land
+					if ((hv >> 8) * 0.2f < g.waterZ + 0.3f) continue;
 					bool ch = false;
 					if (hv < normalH) { hv = normalH; ch = true; }
 					if (haveMat && g.mat[idx] != normalMat) { g.mat[idx] = normalMat; ch = true; }
