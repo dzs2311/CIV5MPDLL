@@ -109,6 +109,13 @@ struct WaterSceneOptions
 	const c5r::gamefs::GameFiles* files = nullptr;
 };
 
+// A point where the procedural Great River joins a stock thin river (world units). The stock river's
+// mesh flares over its last points at a dead end; the water scene clips that flare around these points.
+struct RiverDock
+{
+	float x = 0, y = 0;
+};
+
 // Epic 0301, issue 3903 (research/06-tooling-and-workflows/offline-scene-harness.md 6, 2.7): the water clock's state,
 // what a frame's picture depends on besides the image and that frame's nowMs. The coast waves integrate every drawn
 // frame's dt, so a frame is redrawn exactly from this state at the start of a span plus every frame's nowMs in turn.
@@ -211,7 +218,7 @@ public:
 	bool wavesReady() const { return m_wavesOk; }
 	const std::vector<c5r::water::WaveRecord>& waves() const { return m_waves; }   // tests: the server-side wave array
 	// The procedural Great River ribbon (empty: clear). It is kept across tap images and device re-inits.
-	void setGreatRiverMesh(const c5r::water::Mesh& m);
+	void setGreatRiverMesh(const c5r::water::Mesh& m, const std::vector<RiverDock>& stockDocks = {});
 
 private:
 	void useImage();
@@ -251,6 +258,8 @@ private:
 	std::string m_lastDrawError;
 	c5r::water::FrameStats m_lastStats;   // the newest successful draw's (the per-second line)
 	c5r::water::Mesh m_greatRiver;
+	std::vector<RiverDock> m_greatRiverDocks;
+	c5r::water::Mesh m_stockRiverRaw;     // the tapped stock river mesh before the flare clip
 	// the coast waves (issue 3609)
 	bool m_wavesOk = false;               // the image's waves parsed and the module took the chunks
 	c5r::water::WaveObject m_waveObj;

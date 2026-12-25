@@ -19,6 +19,105 @@ const char* WaterWhyName(int w)
 
 namespace {
 
+// The EXE's river mesh builder gives the stock thin river a narrow strip along
+// its body and a quadratic flare over the last points when the river has no
+// continuation (a dead end at a Great River dock). The flare's end is the
+// "impact triangle" seen in game; drop the triangles of that flare near a
+// Great River dock so the procedural river's own narrow join takes over.
+cw::Mesh ClipStockRiverFlare(const cw::Mesh& raw, const std::vector<RiverDock>& docks)
+{
+	if (docks.empty() || raw.vb.empty() || raw.ib.empty() || raw.stride != 32) return raw;
+	const size_t nv = raw.vb.size() / 32;
+	const float* vf = reinterpret_cast<const float*>(raw.vb.data());
+	auto nearDock = [&](float x, float y, float r) {
+		const float r2 = r * r;
+		for (const RiverDock& d : docks) {
+			const float dx = x - d.x, dy = y - d.y;
+			if (dx * dx + dy * dy <= r2) return true;
+		}
+		return false;
+	};
+	const float kNear = 96.0f;   // the flare's reach upstream of the dead end
+	// uv0 across is 0.0473 per world unit (the tap's calibration); the across
+	// coordinate is centred on the river. Take the centre from the vertices away
+	// from the docks (the flare is only there), and each dock's normal half-width
+	// from the strip just upstream of the flare, so a naturally wide river is not
+	// mistaken for a flare.
+	std::vector<float> across;
+	across.reserve(nv);
+	for (size_t i = 0; i < nv; ++i) {
+		const float* v = vf + i * 8;
+		if (!nearDock(v[0], v[1], kNear)) across.push_back(v[4]);
+	}
+	if (across.size() < 16) return raw;
+	std::nth_element(across.begin(), across.begin() + across.size() / 2, across.end());
+	const float centre = across[across.size() / 2];
+	std::vector<float> hw(nv, 0.0f);
+	for (size_t i = 0; i < nv; ++i) hw[i] = std::fabs(vf[i * 8 + 4] - centre) / 0.0473f;
+	auto localNormal = [&](const RiverDock& d) {
+		std::vector<float> body;
+		for (size_t i = 0; i < nv; ++i) {
+			const float* v = vf + i * 8;
+			const float dx = v[0] - d.x, dy = v[1] - d.y;
+			const float d2 = dx * dx + dy * dy;
+			if (d2 > kNear * kNear && d2 < (kNear * 2.0f) * (kNear * 2.0f)) body.push_back(hw[i]);
+		}
+		if (body.size() < 8) return 0.0f;
+		std::nth_element(body.begin(), body.begin() + body.size() / 2, body.end());
+		return body[body.size() / 2];
+	};
+	auto flareLimit = [&](const RiverDock& d) {
+		const float n = localNormal(d);
+		return n > 0.0f ? (std::max)(n * 1.5f, n + 2.0f) : 0.0f;
+	};
+	std::vector<float> limits(docks.size(), 0.0f);
+	for (size_t i = 0; i < docks.size(); ++i) limits[i] = flareLimit(docks[i]);
+	const uint32_t isz = raw.indexFormat == DXGI_FORMAT_R32_UINT ? 4 : 2;
+	auto readIndex = [&](size_t i) -> uint32_t {
+		const uint8_t* p = raw.ib.data() + i * isz;
+		uint32_t v = 0;
+		if (isz == 4) memcpy(&v, p, 4);
+		else { uint16_t s = 0; memcpy(&s, p, 2); v = s; }
+		return v;
+	};
+	cw::Mesh out = raw;
+	out.ib.clear();
+	for (cw::Mesh::Draw& d : out.draws) {
+		const uint32_t start = d.startIndex, count = d.indexCount;
+		d.startIndex = static_cast<uint32_t>(out.ib.size() / isz);
+		uint32_t kept = 0;
+		if (d.topology == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
+			for (uint32_t i = 0; i + 2 < count; i += 3) {
+				bool drop = false;
+				for (int k = 0; k < 3 && !drop; ++k) {
+					const uint32_t idx = readIndex(static_cast<size_t>(start) + i + k);
+					const int32_t vi = static_cast<int32_t>(idx) + d.baseVertex;
+					if (vi < 0 || static_cast<size_t>(vi) >= nv) continue;
+					const float* v = vf + static_cast<size_t>(vi) * 8;
+					for (size_t di = 0; di < docks.size(); ++di) {
+						const RiverDock& dock = docks[di];
+						const float dx = v[0] - dock.x, dy = v[1] - dock.y;
+						if (dx * dx + dy * dy > kNear * kNear) continue;
+						if (limits[di] > 0.0f && hw[static_cast<size_t>(vi)] > limits[di]) { drop = true; break; }
+					}
+				}
+				if (drop) continue;
+				for (int k = 0; k < 3; ++k) {
+					const uint8_t* p = raw.ib.data() + (static_cast<size_t>(start) + i + k) * isz;
+					out.ib.insert(out.ib.end(), p, p + isz);
+				}
+				++kept;
+			}
+		} else {
+			const uint8_t* p = raw.ib.data() + static_cast<size_t>(start) * isz;
+			out.ib.insert(out.ib.end(), p, p + static_cast<size_t>(count) * isz);
+			kept = count;
+		}
+		d.indexCount = kept;
+	}
+	return out;
+}
+
 struct C5rWaterModule : WaterModule
 {
 	cw::Renderer r;
@@ -328,10 +427,19 @@ void WaterScene::init(ID3D11Device* dev, const WaterSceneOptions& o)
 		useImage();   // the meshes on the new device
 }
 
-void WaterScene::setGreatRiverMesh(const c5r::water::Mesh& m)
+void WaterScene::setGreatRiverMesh(const c5r::water::Mesh& m, const std::vector<RiverDock>& stockDocks)
 {
 	m_greatRiver = m;
+	m_greatRiverDocks = stockDocks;
 	if (m_mod && m_modOk) {
+		if (!m_stockRiverRaw.vb.empty() && m_haveImage) {
+			const cw::Mesh stock = ClipStockRiverFlare(m_stockRiverRaw, m_greatRiverDocks);
+			const c5r::Status sst = m_mod->setMesh(cw::System::River, stock);
+			if (!sst.ok()) {
+				++meshErrors;
+				RNote("water scene: re-setting the stock river mesh failed: %s", sst.str().c_str());
+			}
+		}
 		const c5r::Status st = m_mod->setExtraRiverMesh(m_greatRiver);
 		if (!st.ok()) {
 			++meshErrors;
@@ -497,6 +605,14 @@ void WaterScene::useImage()
 			const float one = 1.0f;
 			for(int k = 0; k < 4; ++k)
 				memcpy(m.ownConstants.data() + 4 * (5 * k), &one, 4);
+		}
+		if(sys == cw::System::River)
+		{
+			// Keep the raw stock river mesh (to re-clip when the Great River's docks
+			// change) and clip its dead-end flare near those docks.
+			m_stockRiverRaw = m;
+			if(!bad && !m_greatRiverDocks.empty())
+				m = ClipStockRiverFlare(m, m_greatRiverDocks);
 		}
 		if(bad)
 		{

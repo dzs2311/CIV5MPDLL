@@ -66,12 +66,15 @@ static const float kUpstreamTaperStop = 28.0f;   // taper completes before the h
 static const float kStockJoinInset = 3.0f;
 static const float kWaterEndFade = 5.0f;
 static const float kStockJoinU = 0.55f;
-// The stock thin-river mesh is a 27.6 world-unit-wide strip: the tapped VB's two
-// side vertices of one station are 27.6 apart and uv0 across spans 1.304 at
-// 0.0473 per unit. Its end is that full-width cut, so a join narrower than this
-// left a triangular gap between the stock river and the Great River.
-static const float kStockRiverWidth = 27.6f;
-static const float kStockJoinScale = kStockRiverWidth / kRibbonWidth;
+// The stock thin-river mesh is NOT a 27.6-unit-wide strip. The EXE's river mesh
+// builder (0x738D10 / 0x631990) gives the strip a narrow bank width along its
+// body and a quadratic FLARE over the last points when the river has no
+// continuation: 27.6 units is that flare's end width, the "impact triangle" the
+// stock mesh draws at a dead end, not the strip. The body is about 8-9 units
+// wide (the picture's narrow river), so the Great River's join is authored at
+// this fraction of its own 16-unit width. The stock flare itself is clipped
+// from the stock mesh near the dock by the water scene.
+static const float kStockJoinScale = 0.55f;
 static const float kStockJoinOverlap = 18.0f;  // how far a join reaches into the thin river (covers its fade)
 
 inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
@@ -351,9 +354,11 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 
 // One or more smoothed centre paths in world sample coordinates.
 inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                       const c5r::heightfield::HeightGrid& g, std::vector<RiverPath>& paths)
+                       const c5r::heightfield::HeightGrid& g, std::vector<RiverPath>& paths,
+                       std::vector<P2>* stockDocks = nullptr)
 {
 	paths.clear();
+	if (stockDocks) stockDocks->clear();
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty()) return;
 	// The height field's hexToWorld already carries the map's row offset for its
 	// margin rows, and plotToWorldXY expects the DLL's plot coordinates directly.
@@ -825,16 +830,17 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			P2 downDir{0.0f, 0.0f};
 			const P2 e = leafExtension(order.front(), order[1], waterEnd, nullptr, frontStock, &downDir);
 			if (!waterEnd && !frontStock) return;
+			if (frontStock && stockDocks) stockDocks->push_back(e);
 			const P2& leaf = centre[order.front()];
 			if (waterEnd) {
 				pts.insert(pts.begin(), e);
 				pscale.insert(pscale.begin(), kMouthFlareScale);
 			} else {
-				// The thin river meets the Great River at the full 27.6 width of
-				// its strip. Start inside the strip at that width (the stock end
-				// cut is covered), keep the first cut perpendicular to the thin
-				// river when the dock is not aligned with the next station, and
-				// let the channel taper back to its authored width.
+				// The thin river body is narrow (~8-9 units); 27.6 is the stock
+				// mesh's dead-end flare. Start inside the strip at the body's
+				// width (covering the stock fade and the end cut), keep the first
+				// cut perpendicular to the thin river when the dock is not aligned
+				// with the next station, and taper up to the Great River width.
 				const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 				const P2& nxt = centre[order[1]];
 				// A thin river along the source tile's own border that ends at the
@@ -851,10 +857,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 					pts.erase(pts.begin());
 					pscale.erase(pscale.begin());
 				}
-				// Cover the stock river's fading end: the stock strip is ~110
-				// world units long and its alpha fades over the first 15% of
-				// its length from each end, so start the join well inside the
-				// strip at the strip's own width instead of at the dock.
+				// Cover the stock river's fading end: the stock strip's alpha
+				// fades near its end, so start the join well inside the strip at
+				// the strip's own width instead of at the dock.
 				const float overlap = (std::min)(kStockJoinOverlap, 0.5f * std::hypot(dx, dy));
 				if (haveDir && overlap > 0.5f) {
 					pts.insert(pts.begin(), P2{e.x - downDir.x * overlap, e.y - downDir.y * overlap});
@@ -1020,11 +1025,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 }
 
 inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                      const c5r::heightfield::HeightGrid& g, c5r::water::Mesh& out)
+                      const c5r::heightfield::HeightGrid& g, c5r::water::Mesh& out,
+                      std::vector<P2>* stockDocks = nullptr)
 {
 	out = c5r::water::Mesh();
 	std::vector<RiverPath> paths;
-	BuildPaths(recs, n, w, h, g, paths);
+	BuildPaths(recs, n, w, h, g, paths, stockDocks);
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
 		return a.waterPriority < b.waterPriority;
 	});
