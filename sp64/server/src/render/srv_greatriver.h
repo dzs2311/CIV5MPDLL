@@ -1106,11 +1106,19 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	const int c1 = std::min(static_cast<int>(g.samplesX) - 1, static_cast<int>(std::ceil((maxx + g.ox) / g.sx)) + 1);
 	const int r0 = std::max(0, static_cast<int>(std::floor((miny + g.oy) / g.sy)) - 1);
 	const int r1 = std::min(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((maxy + g.oy) / g.sy)) + 1);
+	// The terrain shader draws the high byte at g.sz per step ((u16 >> 8) * g.sz),
+	// so the drawn surface is quantised. A floor in world units can still land in
+	// the high-byte bucket whose drawn height is below waterZ and the sea plane
+	// then floods the carved bed. Floor in high-byte units instead.
+	const uint16_t drawnFloor = static_cast<uint16_t>(
+	    (std::min)(65535.0, static_cast<double>(std::ceil((g.waterZ + kCarveFloorLift) / g.sz))));
+	const uint16_t floorU16 = static_cast<uint16_t>(drawnFloor << 8);
 	bool changed = false;
 	for (int r = r0; r <= r1; ++r) {
 		const float py = r * g.sy - g.oy;
 		for (int c = c0; c <= c1; ++c) {
 			uint16_t& hv = g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)];
+			if (hv < floorU16) continue;   // water / shoreline: never carve below the floor
 			const float weight = CoastCarveWeight(hv, g);
 			if (weight <= 0.0f) continue;
 			const float px = c * g.sx - g.ox;
@@ -1150,7 +1158,8 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			if (destZ >= origZ) continue;
 			const float z = origZ + (destZ - origZ) * weight;
 			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);
-			const uint16_t nv = static_cast<uint16_t>(nh < 0 ? 0 : (nh > 65535 ? 65535 : nh));
+			uint16_t nv = static_cast<uint16_t>(nh < 0 ? 0 : (nh > 65535 ? 65535 : nh));
+			if (nv < floorU16) nv = floorU16;
 			if (nv < hv) { hv = nv; changed = true; }
 		}
 	}
