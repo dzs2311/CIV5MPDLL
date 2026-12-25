@@ -27,6 +27,8 @@
 #pragma once
 #include "c5r/status.h"
 #include "c5r/heightfield/heightfield.h"
+#include "c5r/liveterrain/coastlines.h"
+#include "c5r/liveterrain/coaststrips.h"
 #include "feed/srv_feed.h"
 #include "srv_liveterrain_exefield.h"   // ticket 4905: the EXE's own field (ExeLink below)
 #include <stdint.h>
@@ -227,6 +229,12 @@ ProducerFactory MakeC5rProducerFactory(const std::wstring& libraryPath, LandWate
 // cost line (once per factory), and one line per enabled load; null: none.
 LandWaterEnabler MakeInstallLandWaterEnabler(const std::wstring& install, void (*log)(const char* line));
 std::wstring LibraryPathFor(const std::wstring& install);
+// Loads (once per install, cached) the install's coast styles and TerrainDef strip
+// materials, the same files the land/water step reads (coaststyles.xml, TerrainDef.csv).
+// Used by the Great River shore painter: the bank bands take the terrain material
+// rows the lake/coast shore strips use. False (why) when the install has neither.
+bool LoadCoastStripInputs(const std::wstring& install, c5r::liveterrain::CoastStyles& styles,
+                          c5r::liveterrain::StripMaterials& materials, std::string& why);
 
 // ---- What the render thread gets back ----
 struct Result

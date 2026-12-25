@@ -703,6 +703,65 @@ LandWaterEnabler MakeInstallLandWaterEnabler(const std::wstring& install, void (
 		return true;
 	};
 }
+
+// The Great River shore painter's inputs: the install's coast styles and TerrainDef strip
+// materials, loaded once per install (the same files MakeInstallLandWaterEnabler reads).
+bool LoadCoastStripInputs(const std::wstring& install, c5r::liveterrain::CoastStyles& styles,
+                          c5r::liveterrain::StripMaterials& materials, std::string& why)
+{
+	struct Cache
+	{
+		std::mutex mu;
+		std::wstring install;
+		bool tried = false, ok = false;
+		std::string why;
+		c5r::liveterrain::CoastStyles styles;
+		c5r::liveterrain::StripMaterials materials;
+	};
+	static Cache c;
+	std::lock_guard<std::mutex> lk(c.mu);
+	if(!c.tried || c.install != install)
+	{
+		c.install = install;
+		c.tried = true;
+		c.ok = false;
+		c.why.clear();
+		c5r::gamefs::GameFiles fs;
+		c5r::Status st = install.empty() ? c5r::Status::fail(c5r::Err::NotFound, "no game install") : fs.open(install);
+		std::vector<uint8_t> bytes;
+		if(st.ok())
+			st = fs.read("coaststyles.xml", bytes);
+		if(st.ok())
+		{
+			const std::string xml(bytes.begin(), bytes.end());
+			st = c5r::liveterrain::CoastStyles::parse(
+			    xml,
+			    [&fs](const std::string& name, std::string& text) {
+				    std::string lower = name;
+				    for(char& ch : lower)
+					    if(ch >= 'A' && ch <= 'Z')
+						    ch = (char)(ch - 'A' + 'a');
+				    std::vector<uint8_t> f;
+				    if(!fs.read(lower, f).ok())
+					    return false;
+				    text.assign(f.begin(), f.end());
+				    return true;
+			    },
+			    c.styles);
+		}
+		c5r::bake::LayerTables lt;
+		if(st.ok())
+			st = c5r::bake::loadTerrainDef(fs, lt);
+		if(st.ok())
+			st = c5r::liveterrain::StripMaterials::fromLayerTables(lt, c.materials);
+		c.ok = st.ok();
+		c.why = st.ok() ? std::string() : st.str();
+	}
+	styles = c.styles;
+	materials = c.materials;
+	why = c.why;
+	return c.ok;
+}
 }  // namespace liveterrain
 
 void Scene::liveTerrainJoin()

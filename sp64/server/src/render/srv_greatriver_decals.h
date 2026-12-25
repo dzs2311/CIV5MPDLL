@@ -316,12 +316,17 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 			clearTex = static_cast<uint32_t>(m->textures.size());
 			m->textures.push_back("blank_texture_spec_decal.dds");
 		}
-		const float endcapReach = 30.0f, endcapReach2 = endcapReach * endcapReach;
+		// Plan A, step 2: around every stock join (a thin river that ends at the
+		// Great River dock) clear ALL stock riverbank decal strips, not only the
+		// endcaps. The thin river's water is clipped at the dock (ClipStockRiverFlare)
+		// and the Great River ribbon takes over; a strip left behind was the dry
+		// brown riverbed along the last stretch of the thin river.
+		const float endcapReach = 48.0f, endcapReach2 = endcapReach * endcapReach;
 		for (uint32_t i = 0; i < nk; ++i) {
 			c5r::decal::Decal& d = m->decals[i];
 			if (d.texture[0] == c5r::decal::kNoTexture || d.texture[0] >= m->textures.size()) continue;
 			const std::string nm = LowerCopy(m->textures[d.texture[0]]);
-			if (nm.find("endcap") == std::string::npos || nm.find("riverbank") == std::string::npos) continue;
+			if (nm.find("riverbank") == std::string::npos) continue;
 			const float cx = (d.rect[0] + d.rect[2]) * 0.5f, cy = (d.rect[1] + d.rect[3]) * 0.5f;
 			bool hit = false;
 			for (const P2& dock : *stockDocks) {

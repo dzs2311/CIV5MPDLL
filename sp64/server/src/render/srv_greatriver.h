@@ -12,7 +12,10 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
+#include <string>
 #include <set>
 #include <utility>
 #include <vector>
@@ -71,13 +74,13 @@ static const float kUv0AlongPerWorld = 0.0111f;
 static const float kUv0AcrossPerWorld = 0.0473f;
 // At an upstream connector to the original thin river the channel narrows
 // from the full Great River width to this fraction of it.
-static const float kUpstreamTipScale = 0.30f;
+static const float kUpstreamTipScale = 0.55f;
 // Keep the mouth at river width for now: flaring at the coast made a
 // trapezoidal water plate where the river met the sea/lake.
 static const float kMouthFlareScale = 1.0f;
 static const float kUpstreamPrevScale = 0.88f;
 static const float kUpstreamLeafScale = 0.72f;
-static const float kUpstreamTaperStop = 28.0f;   // taper completes before the hex edge
+static const float kUpstreamTaperStop = 64.0f;   // taper over a full tile before the join
 static const float kStockJoinInset = 3.0f;
 static const float kWaterEndFade = 5.0f;
 static const float kStockJoinU = 0.55f;
@@ -980,6 +983,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			out.push_back(std::move(br));
 		}
 	};
+	(void)addThinRiverBranches;   // Plan A: the automatic connector ribbons are off (see makeChainPath)
 
 	// Build one smooth chain path (with optional thin-river / water branches)
 	// and append it to out. order is the tile sequence; baseScales per tile.
@@ -1093,47 +1097,44 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				float u = a + (0.72f - a) * t;
 				if (extendFront) {
 					const float endU = frontStock ? kStockJoinU : (frontWet ? 1.0f : 0.0f);
-					u += (endU - u) * junction::endBlend(s, frontWet ? kWaterEndFade : 8.0f);
+					u += (endU - u) * junction::endBlend(s, frontWet ? kWaterEndFade : kStockJoinOverlap);
 				}
 				if (extendBack) {
 					const float endU = backStock ? kStockJoinU : (backWet ? 1.0f : 0.0f);
-					u += (endU - u) * junction::endBlend(total - s, backWet ? kWaterEndFade : 8.0f);
+					u += (endU - u) * junction::endBlend(total - s, backWet ? kWaterEndFade : kStockJoinOverlap);
 				}
 				mainPath.uvAlong.push_back(u);
 			}
-			// The stock river mesh's height is the running minimum of the terrain
-			// along the river from its source (EXE 0x4954C0 / 0x738D10); using the
-			// same profile makes the water level continuous at the stock join and
-			// keeps the surface at or below the land (never floating above it).
-			// The surface and the carved bed never go below the sea/lake plane.
-			float run = 1e30f;
-			for (size_t k = 0; k < mainPath.pts.size(); ++k) {
-				const float tz = RiverTerrainZ(g, mainPath.pts[k]);
-				if (tz < run) run = tz;
-				// The lift over the sea plane is high inland (so the sea cannot
-				// show through the carved bed) and tapers to kMouthEndLift over
-				// the last stretch so the river still meets the sea at its mouth.
-				float lift = kWaterLift;
-				if (backWet)
-					lift = (std::min)(lift, kMouthEndLift + (kWaterLift - kMouthEndLift) *
-					                                BankSmooth((total - arc[k]) / kMouthLiftTaper));
-				if (frontWet)
-					lift = (std::min)(lift, kMouthEndLift + (kWaterLift - kMouthEndLift) *
-					                                BankSmooth(arc[k] / kMouthLiftTaper));
-				const float z = (std::max)(run, g.waterZ + lift) + kRiverSurfaceBias;
+			// Plan A (no terrain carve): the ribbon sits just above the terrain
+			// under it. The surface follows a locally smoothed terrain height
+			// (+0.08) so the water does not follow every bump, but it is also
+			// kept above the local ground at every sample so the land never pokes
+			// through the water ribbon. There is no carved bed and no running
+			// minimum: the terrain stays untouched.
+			const size_t npz = mainPath.pts.size();
+			std::vector<float> tz(npz, 0.0f), smooth(npz, 0.0f);
+			for (size_t k = 0; k < npz; ++k) tz[k] = RiverTerrainZ(g, mainPath.pts[k]);
+			const float halfWin = 24.0f;
+			for (size_t k = 0; k < npz; ++k) {
+				float sum = 0.0f;
+				size_t cnt = 0;
+				for (size_t j = k; j < npz && arc[j] - arc[k] <= halfWin; ++j) { sum += tz[j]; ++cnt; }
+				for (size_t j = k; j-- > 0 && arc[k] - arc[j] <= halfWin;) { sum += tz[j]; ++cnt; }
+				smooth[k] = cnt ? sum / static_cast<float>(cnt) : tz[k];
+			}
+			for (size_t k = 0; k < npz; ++k) {
+				const float z = (std::max)(smooth[k], tz[k]) + 0.08f;
 				mainPath.zOverride.push_back(z);
 			}
 		}
-		for (size_t oi = 0; oi < order.size(); ++oi) {
-			const size_t ti = order[oi];
-			// Every tile, including the source tile, may carry thin rivers at its
-			// other vertices. The source vertex itself is skipped inside
-			// addThinRiverBranches because it is already the direct continuation.
-			addThinRiverBranches(mainPath, ti, out);
-		}
+		// Plan A: the automatic thin-river connector ribbons are off. They were
+		// 22-unit stubs from a hex vertex to the nearest bank and produced the
+		// straight-edge wedges and thin tails; a real Y confluence needs the
+		// tributary's own centreline and a smooth merge (a later task).
 		out.push_back(std::move(mainPath));
 	};
 
+	size_t chainNo = 0;
 	for (size_t start = 0; start < n; ++start) {
 		if (!great[start] || seen[start]) continue;
 		std::vector<size_t> comp;
@@ -1210,7 +1211,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			RNote("Great River: chain of %zu tile(s) is not drawn: no upstream endpoint", comp.size());
 			continue;
 		}
+		++chainNo;
 		std::stable_sort(sources.begin(), sources.end(), [&](size_t a, size_t b) { return dist[a] > dist[b]; });
+		const size_t pathsBefore = paths.size();
+		float zMin = 1e30f, zMax = -1e30f;
 		for (size_t source : sources) {
 			const bool stockSource = hasStockDock(source);
 			std::vector<size_t> order;
@@ -1226,6 +1230,30 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				makeChainPath(order, bs, stockSource, true, 0.0f, nullptr, paths);
 			}
 		}
+		for (size_t pi = pathsBefore; pi < paths.size(); ++pi)
+			for (float z : paths[pi].zOverride) { zMin = (std::min)(zMin, z); zMax = (std::max)(zMax, z); }
+		if (zMin > zMax) { zMin = zMax = 0.0f; }
+		RNote("Great River: chain %zu tiles=%zu mouth=(%u,%u) source=(%zu,%zu) stock_dock=%d stems=%zu paths=%zu surface=[%.2f,%.2f] waterZ=%.2f",
+		      chainNo, comp.size(), static_cast<unsigned>(mouth % w), static_cast<unsigned>(mouth / w),
+		      static_cast<size_t>(sources[0] % w), static_cast<size_t>(sources[0] / w),
+		      (int)hasStockDock(sources[0]), sources.size(), paths.size() - pathsBefore, zMin, zMax, g.waterZ);
+	}
+	if (const char* dumpPath = std::getenv("SP_GR_DUMP")) {
+		if (FILE* f = std::fopen(dumpPath, "wb")) {
+			std::fprintf(f, "{\"paths\":[\n");
+			for (size_t pi = 0; pi < paths.size(); ++pi) {
+				const RiverPath& rp = paths[pi];
+				std::fprintf(f, "{\"prio\":%d,\"bank\":%d,\"pts\":[", rp.waterPriority, (int)rp.bankDecal);
+				for (size_t k = 0; k < rp.pts.size(); ++k) {
+					const float z = k < rp.zOverride.size() ? rp.zOverride[k] : 0.0f;
+					const float sc = k < rp.scale.size() ? rp.scale[k] : 1.0f;
+					std::fprintf(f, "%s[%.2f,%.2f,%.4f,%.3f]", k ? "," : "", rp.pts[k].x, rp.pts[k].y, sc, z);
+				}
+				std::fprintf(f, "]}%s\n", pi + 1 < paths.size() ? "," : "");
+			}
+			std::fprintf(f, "]}\n");
+			std::fclose(f);
+		}
 	}
 }
 
@@ -1239,16 +1267,15 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
 		return a.waterPriority < b.waterPriority;
 	});
-	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, false);
 	junction::Coverage coverage;
 	for (const RiverPath& rp : paths)
 	{
 		const auto sections = BuildBankSections(rp, g);
 		if (rp.waterPriority == 0) {
 			const auto weights = JunctionBankWeights(rp, sections, paths);
-			AppendRibbon(out, coverage, rp, sections, &weights, &cells);
+			AppendRibbon(out, coverage, rp, sections, &weights);
 		} else {
-			AppendRibbon(out, coverage, rp, sections, nullptr, &cells);
+			AppendRibbon(out, coverage, rp, sections);
 		}
 	}
 	if (!out.ib.empty()) {

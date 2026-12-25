@@ -9,6 +9,7 @@
 #include "srv_options.h"                 // ticket 4938: SrvOptions() for the extras' effective state
 #include "srv_greatriver.h"              // procedural Great River ribbon
 #include "srv_greatriver_decals.h"       // Great River bank decals
+#include "srv_greatriver_shore.h"        // lake-shore bank material
 #include "sp64_options.h"
 #include "vp_pacing.h"                   // ticket 0688: the pass's stage marks (shell/common)
 #include <algorithm>
@@ -1108,22 +1109,28 @@ void Scene::updateGreatRiver()
 	std::vector<greatriver::P2> stockDocks;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
-		// Build the surface from the un-carved terrain heights first so the
-		// water follows the land level, then lower the channel under it.
+		// Plan A: the terrain is not carved. The ribbon sits just above the local
+		// ground (folded in BuildPaths) and the bank is the terrain's own lake-shore
+		// material, painted with the game's coast-strip bands below.
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks);
-		// Visual only: lower a narrow channel through the Great River tiles and
-		// re-apply the field so the terrain mesh gives the river real banks. Only
-		// do this when the load or the Great River mask changes; a general plot
-		// table update must not rebuild the whole terrain field every time.
-		if ((newLoad || maskChanged) &&
-		    greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid) && m_fieldTilePlots)
-			applyField(m_fieldTilePlots);
-		// Bank decals: the stock riverbank texture along the same curved bank
-		// sections as the water ribbon and the terrain carve.
-		std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
-		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
-		m_greatRiverBankSet = bank;
-		m_greatRiverDecalsDirty = true;
+		if ((newLoad || maskChanged) && !m_grid.mat.empty())
+		{
+			c5r::liveterrain::CoastStyles styles;
+			c5r::liveterrain::StripMaterials mats;
+			std::string why;
+			if (liveterrain::LoadCoastStripInputs(m_opt.install, styles, mats, why))
+			{
+				const size_t painted = greatriver::PaintLakeShore(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, styles, mats);
+				if (painted && m_fieldTilePlots)
+					applyField(m_fieldTilePlots);
+				RNote("Great River: lake-shore bank material painted on %zu sample(s) (coast-strip bands of the Default style, heights unchanged)", painted);
+			}
+			else
+				RNote("LOUD: Great River: lake-shore bank material not painted: %s", why.c_str());
+		}
+		// No bank decals any more: the shore is the terrain's coast material.
+		m_greatRiverBankSet.reset();
+		m_greatRiverDecalsDirty = false;
 	}
 	std::vector<RiverDock> docks;
 	docks.reserve(stockDocks.size());
