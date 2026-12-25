@@ -21,6 +21,7 @@
 #include "c5r/water/water.h"
 #include "srv_liveterrain_features.h"
 #include "srv_greatriver_clip.h"
+#include "srv_render_common.h"
 #include "../feed/srv_feed.h"
 
 namespace srvrender { namespace greatriver {
@@ -52,8 +53,15 @@ static const float kCoastCarveFade = 0.65f;     // height above the receiving wa
 // The global sea/lake water plane is drawn after the terrain at g.waterZ. Any
 // carved terrain below it shows the sea plane ("thick channel") instead of the
 // river water, so the river surface and the carved bed must stay above it.
-static const float kWaterLift = 0.16f;          // river surface minimum above the water plane
-static const float kCarveFloorLift = 0.08f;     // carved terrain minimum above the water plane (depth-buffer safe)
+// The sea plane is drawn at g.waterZ and the terrain's drawn height is quantised
+// to g.sz (0.2). A bed only 0.08 above the water plane sat inside the sea
+// surface (the teal patches over the Great River channel): the floor and the
+// river surface must clear the water plane by more than a wave. At the mouth
+// the lift tapers back to a small value so the river still meets the sea.
+static const float kWaterLift = 0.82f;          // river surface minimum above the water plane (inland)
+static const float kCarveFloorLift = 0.66f;     // carved terrain minimum above the water plane (high-byte safe)
+static const float kMouthEndLift = 0.16f;       // the lift at the sea end of a mouth
+static const float kMouthLiftTaper = 56.0f;     // world units over which the lift falls to kMouthEndLift
 static const float kCarveUnderSurface = 0.02f;  // bed at least this far below the water surface
 static const float kRiverSurfaceBias = 0.02f;   // our ribbon sits just above the stock river mesh at the join
 // Stock thin-river uv0 calibration from the tapped mesh vertices: uv0 is an
@@ -311,9 +319,142 @@ inline std::vector<std::array<float, 2>> JunctionBankWeights(
 	return weights;
 }
 
+// A Great River plot's hexagon (its six corners, ordered counter-clockwise
+// for the "inside" test below). The terrain carve, the water ribbon and the
+// bank decals are clipped to the union of these cells: the Great River belongs
+// to its feature plots only and must not paint soil, water or a channel on a
+// neighbouring tile the chain passes by (a forest or hill tile the bank of a
+// bend used to sweep over).
+struct GreatHex { P2 c[6]; float minx, maxx, miny, maxy; };
+
+inline std::vector<GreatHex> BuildGreatHexes(const SrvFeed::PlotRecord* recs, uint32_t w, uint32_t h,
+                                             const c5r::heightfield::HeightGrid& g, bool sampleSpace)
+{
+	std::vector<GreatHex> out;
+	if (!recs || w == 0 || h == 0) return out;
+	bool any = false;
+	for (size_t i = 0, n = static_cast<size_t>(w) * h; i < n && !any; ++i)
+		if (IsGreatRiver(recs[i])) any = true;
+	if (!any) return out;
+	const float wrapW = c5r::arc::worldWidth(g);
+	auto wrapDelta = [&](float dx) {
+		if (g.wrapX && wrapW > 0.0f) {
+			if (dx > wrapW * 0.5f) dx -= wrapW;
+			else if (dx < -wrapW * 0.5f) dx += wrapW;
+		}
+		return dx;
+	};
+	float p00[2], p10[2], p01[2];
+	c5r::arc::plotToWorldXY(g, 0, 0, p00);
+	c5r::arc::plotToWorldXY(g, w > 1 ? static_cast<int32_t>(1) : 0, 0, p10);
+	c5r::arc::plotToWorldXY(g, 0, h > 1 ? static_cast<int32_t>(1) : 0, p01);
+	// World offsets of one axial step (q = x - (y >> 1), r = y).
+	const P2 A{wrapDelta(p10[0] - p00[0]), p10[1] - p00[1]};
+	const P2 B{wrapDelta(p01[0] - p00[0]), p01[1] - p00[1]};
+	static const int dq[6] = {1, 1, 0, -1, -1, 0};
+	static const int dr[6] = {0, -1, -1, 0, 1, 1};
+	out.reserve(16);
+	for (uint32_t y = 0; y < h; ++y) {
+		for (uint32_t x = 0; x < w; ++x) {
+			if (!IsGreatRiver(recs[static_cast<size_t>(y) * w + x])) continue;
+			float cw[2];
+			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(x), static_cast<int32_t>(y), cw);
+			GreatHex hx;
+			for (int v = 0; v < 6; ++v) {
+				// The corner between directions v and v+1 is the centroid of the
+				// tile and its two neighbours in those directions.
+				const float ex = (dq[v] + dq[(v + 1) % 6]) / 3.0f;
+				const float ey = (dr[v] + dr[(v + 1) % 6]) / 3.0f;
+				P2 q{cw[0] + A.x * ex + B.x * ey, cw[1] + A.y * ex + B.y * ey};
+				if (sampleSpace) q = {(q.x + g.ox) / g.sx, (q.y + g.oy) / g.sy};
+				hx.c[v] = q;
+			}
+			double area = 0.0;
+			for (int v = 0; v < 6; ++v) {
+				const P2& a = hx.c[v];
+				const P2& b = hx.c[(v + 1) % 6];
+				area += static_cast<double>(a.x) * b.y - static_cast<double>(b.x) * a.y;
+			}
+			if (area < 0.0)
+				for (int v = 0; v < 3; ++v) std::swap(hx.c[v], hx.c[5 - v]);
+			hx.minx = hx.maxx = hx.c[0].x;
+			hx.miny = hx.maxy = hx.c[0].y;
+			for (int v = 1; v < 6; ++v) {
+				hx.minx = (std::min)(hx.minx, hx.c[v].x);
+				hx.maxx = (std::max)(hx.maxx, hx.c[v].x);
+				hx.miny = (std::min)(hx.miny, hx.c[v].y);
+				hx.maxy = (std::max)(hx.maxy, hx.c[v].y);
+			}
+			out.push_back(hx);
+		}
+	}
+	return out;
+}
+
+// Clips one triangle (M floats per vertex: x, y, then attributes interpolated
+// linearly) to the union of the Great River hexagons and passes every resulting
+// triangle to emit. The cells have disjoint interiors, so clipping against each
+// overlapping cell and summing gives the clipped region of the triangle.
+template <int M, class Emit>
+inline void EmitClippedTriangle(const float tri[3][M], const std::vector<GreatHex>& cells, Emit&& emit)
+{
+	if (cells.empty()) return;
+	float tminx = tri[0][0], tmaxx = tri[0][0], tminy = tri[0][1], tmaxy = tri[0][1];
+	for (int i = 1; i < 3; ++i) {
+		tminx = (std::min)(tminx, tri[i][0]);
+		tmaxx = (std::max)(tmaxx, tri[i][0]);
+		tminy = (std::min)(tminy, tri[i][1]);
+		tmaxy = (std::max)(tmaxy, tri[i][1]);
+	}
+	for (const GreatHex& cell : cells) {
+		if (cell.maxx < tminx || cell.minx > tmaxx || cell.maxy < tminy || cell.miny > tmaxy) continue;
+		float poly[16][M];
+		float next[16][M];
+		int np = 3;
+		for (int i = 0; i < 3; ++i)
+			for (int k = 0; k < M; ++k) poly[i][k] = tri[i][k];
+		for (int e = 0; e < 6 && np > 0; ++e) {
+			const P2& a = cell.c[e];
+			const P2& b = cell.c[(e + 1) % 6];
+			auto sideOf = [&](const float* p) {
+				return (b.x - a.x) * (p[1] - a.y) - (b.y - a.y) * (p[0] - a.x);
+			};
+			int nn = 0;
+			for (int i = 0; i < np && nn < 15; ++i) {
+				const float* cur = poly[i];
+				const float* prv = poly[(i + np - 1) % np];
+				const float sc = sideOf(cur), sp = sideOf(prv);
+				const bool inCur = sc >= 0.0f, inPrv = sp >= 0.0f;
+				auto crossing = [&]() {
+					const float den = sp - sc;
+					const float t = std::fabs(den) > 1e-12f ? sp / den : 0.0f;
+					for (int k = 0; k < M; ++k) next[nn][k] = prv[k] + (cur[k] - prv[k]) * t;
+					++nn;
+				};
+				if (inCur) {
+					if (!inPrv) crossing();
+					if (nn < 16) { for (int k = 0; k < M; ++k) next[nn][k] = cur[k]; ++nn; }
+				} else if (inPrv) {
+					crossing();
+				}
+			}
+			np = nn;
+			for (int i = 0; i < np; ++i)
+				for (int k = 0; k < M; ++k) poly[i][k] = next[i][k];
+		}
+		for (int i = 1; i + 1 < np; ++i) {
+			const float ax = poly[i][0] - poly[0][0], ay = poly[i][1] - poly[0][1];
+			const float bx = poly[i + 1][0] - poly[0][0], by = poly[i + 1][1] - poly[0][1];
+			if (std::fabs(ax * by - ay * bx) <= 1e-4f) continue;
+			emit(poly[0], poly[i], poly[i + 1]);
+		}
+	}
+}
+
 inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
                          const RiverPath& rp, const std::vector<BankSection>& sections,
-                         const std::vector<std::array<float, 2>>* junctionBanks = nullptr)
+                         const std::vector<std::array<float, 2>>* junctionBanks = nullptr,
+                         const std::vector<GreatHex>* clipCells = nullptr)
 {
 	const size_t n = sections.size();
 	if (n < 2) return;
@@ -351,6 +492,26 @@ inline void AppendRibbon(c5r::water::Mesh& m, junction::Coverage& coverage,
 		const size_t l = i * 2;
 		triangles.push_back({vertices[l], vertices[l + 1], vertices[l + 3]});
 		triangles.push_back({vertices[l], vertices[l + 3], vertices[l + 2]});
+	}
+	if (clipCells && !clipCells->empty()) {
+		std::vector<junction::Triangle> clipped;
+		clipped.reserve(triangles.size());
+		for (const junction::Triangle& t : triangles) {
+			float tri[3][8];
+			for (int i = 0; i < 3; ++i)
+				for (int k = 0; k < 8; ++k) tri[i][k] = t[i][k];
+			EmitClippedTriangle<8>(tri, *clipCells,
+			    [&](const float* a, const float* b, const float* c) {
+				    junction::Triangle nt;
+				    for (int k = 0; k < 8; ++k) {
+					    nt[0][k] = a[k];
+					    nt[1][k] = b[k];
+					    nt[2][k] = c[k];
+				    }
+				    clipped.push_back(nt);
+			    });
+		}
+		triangles.swap(clipped);
 	}
 	coverage.append(triangles, [&](const junction::Triangle& tri) {
 		for (const auto& v : tri) {
@@ -949,7 +1110,17 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			for (size_t k = 0; k < mainPath.pts.size(); ++k) {
 				const float tz = RiverTerrainZ(g, mainPath.pts[k]);
 				if (tz < run) run = tz;
-				const float z = (std::max)(run, g.waterZ + kWaterLift) + kRiverSurfaceBias;
+				// The lift over the sea plane is high inland (so the sea cannot
+				// show through the carved bed) and tapers to kMouthEndLift over
+				// the last stretch so the river still meets the sea at its mouth.
+				float lift = kWaterLift;
+				if (backWet)
+					lift = (std::min)(lift, kMouthEndLift + (kWaterLift - kMouthEndLift) *
+					                                BankSmooth((total - arc[k]) / kMouthLiftTaper));
+				if (frontWet)
+					lift = (std::min)(lift, kMouthEndLift + (kWaterLift - kMouthEndLift) *
+					                                BankSmooth(arc[k] / kMouthLiftTaper));
+				const float z = (std::max)(run, g.waterZ + lift) + kRiverSurfaceBias;
 				mainPath.zOverride.push_back(z);
 			}
 		}
@@ -994,7 +1165,10 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		if (mouth == n)
 			for (const size_t tile : comp)
 				if (hasBigWater(tile)) { mouth = tile; break; }
-		if (mouth == n) continue;
+		if (mouth == n) {
+			RNote("Great River: chain of %zu tile(s) is not drawn: no outlet water next to its plots", comp.size());
+			continue;
+		}
 		std::vector<int64_t> parent(n, -2);
 		std::vector<int> dist(n, -1);
 		std::vector<size_t> queue(1, mouth);
@@ -1016,13 +1190,29 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		// A source tile from the middle of the chain is not an endpoint: picking
 		// one left the remaining tiles of the chain unrendered.
 		std::vector<size_t> sources;
+		std::vector<size_t> fallback;
 		for (const size_t tile : comp) {
 			if (tile == mouth || degreeOf(tile) > 1) continue;
 			if (hasStockDock(tile)) sources.push_back(tile);
+			else fallback.push_back(tile);
 		}
-		if (sources.empty()) continue;
+		if (sources.empty()) {
+			// The Lua generator keeps one thin-river edge at the upstream end of
+			// every chain, but that edge can sit on the far side of the vertex
+			// without touching a chain plot. Drawing nothing leaves half a Great
+			// River missing from the map: draw the stem from the endpoint anyway;
+			// it fades in at the first plot centre instead of docking to a stock edge.
+			sources = fallback;
+			if (!sources.empty())
+				RNote("Great River: chain of %zu tile(s) has no stock river edge at its upstream end; drawing its stem with a faded source", comp.size());
+		}
+		if (sources.empty()) {
+			RNote("Great River: chain of %zu tile(s) is not drawn: no upstream endpoint", comp.size());
+			continue;
+		}
 		std::stable_sort(sources.begin(), sources.end(), [&](size_t a, size_t b) { return dist[a] > dist[b]; });
 		for (size_t source : sources) {
+			const bool stockSource = hasStockDock(source);
 			std::vector<size_t> order;
 			for (int64_t cur = static_cast<int64_t>(source); cur >= 0; cur = parent[static_cast<size_t>(cur)])
 				order.push_back(static_cast<size_t>(cur));
@@ -1033,7 +1223,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				std::vector<float> bs(order.size(), 1.0f);
 				bs[0] = kUpstreamLeafScale;
 				if (order.size() > 1) bs[1] = kUpstreamPrevScale;
-				makeChainPath(order, bs, true, true, 0.0f, nullptr, paths);
+				makeChainPath(order, bs, stockSource, true, 0.0f, nullptr, paths);
 			}
 		}
 	}
@@ -1049,15 +1239,16 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
 		return a.waterPriority < b.waterPriority;
 	});
+	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, false);
 	junction::Coverage coverage;
 	for (const RiverPath& rp : paths)
 	{
 		const auto sections = BuildBankSections(rp, g);
 		if (rp.waterPriority == 0) {
 			const auto weights = JunctionBankWeights(rp, sections, paths);
-			AppendRibbon(out, coverage, rp, sections, &weights);
+			AppendRibbon(out, coverage, rp, sections, &weights, &cells);
 		} else {
-			AppendRibbon(out, coverage, rp, sections);
+			AppendRibbon(out, coverage, rp, sections, nullptr, &cells);
 		}
 	}
 	if (!out.ib.empty()) {
@@ -1080,6 +1271,24 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
 	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
 		return false;
+	// The channel is cut into the Great River plots only. A chain that bends
+	// around a foreign tile (a forest, a hill, a non-feature plot) used to sink
+	// that tile's ground under its river, leaving a teal pond where the sea
+	// plane showed through the lowered forest floor.
+	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, false);
+	auto inGreatTile = [&](float px, float py) {
+		for (const GreatHex& cell : cells) {
+			if (px < cell.minx || px > cell.maxx || py < cell.miny || py > cell.maxy) continue;
+			bool inside = true;
+			for (int e = 0; e < 6; ++e) {
+				const P2& a = cell.c[e];
+				const P2& b = cell.c[(e + 1) % 6];
+				if ((b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x) < -0.01f) { inside = false; break; }
+			}
+			if (inside) return true;
+		}
+		return false;
+	};
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return false;
@@ -1106,22 +1315,13 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	const int c1 = std::min(static_cast<int>(g.samplesX) - 1, static_cast<int>(std::ceil((maxx + g.ox) / g.sx)) + 1);
 	const int r0 = std::max(0, static_cast<int>(std::floor((miny + g.oy) / g.sy)) - 1);
 	const int r1 = std::min(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((maxy + g.oy) / g.sy)) + 1);
-	// The terrain shader draws the high byte at g.sz per step ((u16 >> 8) * g.sz),
-	// so the drawn surface is quantised. A floor in world units can still land in
-	// the high-byte bucket whose drawn height is below waterZ and the sea plane
-	// then floods the carved bed. Floor in high-byte units instead.
-	const uint16_t drawnFloor = static_cast<uint16_t>(
-	    (std::min)(65535.0, static_cast<double>(std::ceil((g.waterZ + kCarveFloorLift) / g.sz))));
-	const uint16_t floorU16 = static_cast<uint16_t>(drawnFloor << 8);
 	bool changed = false;
 	for (int r = r0; r <= r1; ++r) {
 		const float py = r * g.sy - g.oy;
 		for (int c = c0; c <= c1; ++c) {
 			uint16_t& hv = g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)];
-			if (hv < floorU16) continue;   // water / shoreline: never carve below the floor
-			const float weight = CoastCarveWeight(hv, g);
-			if (weight <= 0.0f) continue;
 			const float px = c * g.sx - g.ox;
+			if (cells.empty() || !inGreatTile(px, py)) continue;
 			float dmin2 = 1e30f;
 			size_t bestSeg = 0;
 			float bestT = 0.0f;
@@ -1141,6 +1341,21 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			const float origZ = hv * g.sz / 255.0f;
 			const Seg& bs = segs[bestSeg];
 			const float waterZ = bs.a.surfaceZ + (bs.b.surfaceZ - bs.a.surfaceZ) * bestT;
+			// The drawn terrain height is the sample's high byte at g.sz per step,
+			// so floor the bed in high-byte units and keep that drawn floor below
+			// the river surface here. Inland the floor sits kCarveFloorLift above
+			// the water plane (the sea surface with its waves stays below it);
+			// near the mouth the surface tapers to the sea and the floor follows
+			// so the water still has a bed to sit in.
+			const float floorWorld =
+			    (std::min)(g.waterZ + kCarveFloorLift, waterZ - kCarveUnderSurface - 0.04f);
+			uint16_t floorByte = static_cast<uint16_t>(
+			    (std::min)(65535.0, static_cast<double>(std::ceil(floorWorld / g.sz))));
+			if (floorByte > 0 && floorByte * g.sz > waterZ - kCarveUnderSurface) --floorByte;
+			const uint16_t floorU16 = static_cast<uint16_t>(floorByte << 8);
+			if (hv < floorU16) continue;   // water / shoreline: never carve below the floor
+			const float weight = CoastCarveWeight(hv, g);
+			if (weight <= 0.0f) continue;
 			// Match the ribbon's linear interpolation between section widths,
 			// including the independent left/right bank factors. Use the side
 			// of the nearest section the sample lies on.
@@ -1154,7 +1369,7 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			    : bs.a.rightFactor + (bs.b.rightFactor - bs.a.rightFactor) * bestT;
 			const float sc = (bs.a.scale + (bs.b.scale - bs.a.scale) * bestT) * factor;
 			if (d >= kCarveOuterRadius * sc) continue;
-			const float destZ = BankCarveZ(d, sc, waterZ, origZ, g.waterZ + kCarveFloorLift);
+			const float destZ = BankCarveZ(d, sc, waterZ, origZ, floorByte * g.sz);
 			if (destZ >= origZ) continue;
 			const float z = origZ + (destZ - origZ) * weight;
 			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);

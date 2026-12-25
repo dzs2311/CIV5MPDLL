@@ -33,11 +33,22 @@ struct BankRawVertex { float x, y, u, v; };
 // Use the stock mapping: the top of riverbank_d.dds is transparent and blends
 // into the terrain, while the lower part shows the soil bank.
 static const float kVWaterEdge = 1.0f;
-// The strip only compresses the opaque part of the texture: v < 0.55 in
-// riverbank_d.dds is fully transparent anyway (alpha 0 in the top ~60% of the
-// image), so mapping the land edge to 0.55 instead of 0 gives the visible bank
-// a usable width instead of a 2-unit sliver.
-static const float kVLandEdge = 0.72f;
+// riverbank_d.dds is 2048 x 256: U runs along the river, V across the bank, and
+// the top 60% of the image (V < ~0.62) is alpha 0, fading to the opaque soil at
+// V = 1. The land edge must reach the transparent part so the outer edge of the
+// strip fades into the terrain instead of ending on a hard (47% opaque) cut.
+static const float kVLandEdge = 0.56f;
+static const float kBankTextureWidth = 2048.0f;
+static const float kBankTextureHeight = 256.0f;
+// U advances so that the texture keeps square texels in world space: the strip
+// covers (1 - kVLandEdge) of the texture's height over the strip's world width
+// (inner = half the ribbon half-width, outer = kCarveOuterRadius, at scale 1).
+// The strip used to advance one repeat per 64 world units, compressing the
+// bank pattern ~4x along the river and stretching it ~5x across the bank.
+static const float kBankStripWorldWidth =
+    kCarveOuterRadius - 0.5f * kRibbonHalfWidth;
+static const float kBankUvPerWorld =
+    (kVWaterEdge - kVLandEdge) * kBankTextureHeight / (kBankTextureWidth * kBankStripWorldWidth);
 
 inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                             const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out)
@@ -49,6 +60,8 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return;
+	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, true);
+	if (cells.empty()) return;
 
 	auto toSample = [&g](const P2& p) -> P2 {
 		return {(p.x + g.ox) / g.sx, (p.y + g.oy) / g.sy};
@@ -78,15 +91,33 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 			}
 			std::vector<BankRawVertex> raw;
 			raw.reserve((np - 1) * 6);
+			float u = 0.0f;
 			for (size_t i = 0; i + 1 < np; ++i) {
-				const float u0 = cum[i] / 64.0f;
-				const float u1 = cum[i + 1] / 64.0f;
+				const float f0 = side > 0 ? sections[i].leftFactor : sections[i].rightFactor;
+				const float f1 = side > 0 ? sections[i + 1].leftFactor : sections[i + 1].rightFactor;
+				const float sf = (std::max)(0.05f, 0.5f * (sections[i].scale * f0 + sections[i + 1].scale * f1));
+				const float u0 = u;
+				const float u1 = u0 + (cum[i + 1] - cum[i]) * kBankUvPerWorld / sf;
+				u = u1;
 				const BankRawVertex a{inner[i].x, inner[i].y, u0, kVWaterEdge};
 				const BankRawVertex b{outer[i].x, outer[i].y, u0, kVLandEdge};
 				const BankRawVertex c{outer[i + 1].x, outer[i + 1].y, u1, kVLandEdge};
 				const BankRawVertex d{inner[i + 1].x, inner[i + 1].y, u1, kVWaterEdge};
-				raw.push_back(a); raw.push_back(b); raw.push_back(c);
-				raw.push_back(a); raw.push_back(c); raw.push_back(d);
+				const BankRawVertex quad[2][3] = {{a, b, c}, {a, c, d}};
+				for (const BankRawVertex* t : quad) {
+					float tri[3][4];
+					for (int k = 0; k < 3; ++k) {
+						tri[k][0] = t[k].x;
+						tri[k][1] = t[k].y;
+						tri[k][2] = t[k].u;
+						tri[k][3] = t[k].v;
+					}
+					EmitClippedTriangle<4>(tri, cells, [&](const float* p0, const float* p1, const float* p2) {
+						raw.push_back({p0[0], p0[1], p0[2], p0[3]});
+						raw.push_back({p1[0], p1[1], p1[2], p1[3]});
+						raw.push_back({p2[0], p2[1], p2[2], p2[3]});
+					});
+				}
 			}
 			if (raw.empty()) continue;
 			float minx = raw[0].x, maxx = raw[0].x, miny = raw[0].y, maxy = raw[0].y;
