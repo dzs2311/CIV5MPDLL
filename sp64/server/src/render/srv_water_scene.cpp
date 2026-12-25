@@ -114,7 +114,12 @@ cw::Mesh ClipStockRiverFlare(const cw::Mesh& raw, const std::vector<RiverDock>& 
 	};
 	auto flareLimit = [&](const RiverDock& d) {
 		const float n = localNormal(d);
-		return n > 0.0f ? (std::max)(n * 2.0f, n + 4.0f) : 0.0f;
+		// Keep only the thin-river body. The old limit (2n or n+4) kept the first
+		// ~20 world units of the wide dead-end flare, leaving a broad stub beside
+		// the thin river (the greenish wedge seen at junction docks). The stock
+		// flare is much wider than any body station (half width up to 12.55 vs the
+		// body's max ~4.6), so 1.35 n separates them cleanly.
+		return n > 0.0f ? n * 1.35f : 0.0f;
 	};
 	std::vector<float> limits(docks.size(), 0.0f);
 	for (size_t i = 0; i < docks.size(); ++i) limits[i] = flareLimit(docks[i]);

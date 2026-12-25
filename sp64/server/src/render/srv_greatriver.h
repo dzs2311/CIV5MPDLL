@@ -1003,6 +1003,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const P2 bendVc{Vc.x + ux * overlap, Vc.y + uy * overlap};
 			const float chord = std::hypot(S.x - start.x, S.y - start.y);
 			if (chord < 6.0f) continue;
+			// The stock thin river dead-ends at Vc (the chain hex vertex), so the
+			// EXE's mesh draws its wide dead-end flare there. Record Vc as a dock so
+			// the water scene clips that flare (its wide greenish triangles are the
+			// "green patches" beside a thin river at a mid-chain junction).
+			if (stockDocks) stockDocks->push_back(Vc);
 			const P2 C1 = bendVc;
 			const P2 C2{S.x - tx * chord * 0.55f, S.y - ty * chord * 0.55f};
 			RiverPath br;
@@ -1105,6 +1110,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			bool& waterEnd = backWet;
 			const P2 e = leafExtension(order.back(), order[order.size() - 2], waterEnd, nullptr, backStock, nullptr);
 			if (!waterEnd && !backStock) return;
+			if (backStock && stockDocks) stockDocks->push_back(e);
 			const P2& leaf = centre[order.back()];
 			const float dx = wrapDelta(e.x - leaf.x), dy = e.y - leaf.y;
 			const float l = std::sqrt(dx * dx + dy * dy);
