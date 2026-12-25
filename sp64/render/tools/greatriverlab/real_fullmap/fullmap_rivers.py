@@ -197,6 +197,21 @@ def render(filename, crop=None, outw=2600, wire=False, title=""):
     for a, b, c in bridge_tris: od.polygon([p2px(a), p2px(b), p2px(c)], fill=(108, 186, 170, 225))
     for a, b, c in main_tris: od.polygon([p2px(a), p2px(b), p2px(c)], fill=(84, 150, 210, 225))
     img = Image.alpha_composite(bg, over)
+    # hex grid (128 x 84 storage rows, pointy-top hexes, 64 world units flat-to-flat)
+    gxlay = Image.new("RGBA", (outw, outh), (0, 0, 0, 0)); gd = ImageDraw.Draw(gxlay)
+    Rhex = 64.0 / math.sqrt(3.0)
+    for gy in range(0, SY // 64):
+        for gx in range(0, SX // 64):
+            hxg = gx - (gy >> 1)
+            wx = hxg * 64 + gy * 32 + 32 - ox
+            wy = (gy * 64 + 128) * sy - oy
+            if wx < cx0 - 45 or wx > cx1 + 45 or wy < cy0 - 45 or wy > cy1 + 45: continue
+            pts = []
+            for k in range(6):
+                ang = math.radians(90 + 60 * k)
+                pts.append(p2px((wx + Rhex * math.cos(ang), wy + Rhex * math.sin(ang))))
+            gd.line(pts + [pts[0]], fill=(250, 244, 220, 78 if outw > 2000 else 120), width=1 if outw > 2000 else 2)
+    img = Image.alpha_composite(img, gxlay)
     if wire:
         dr = ImageDraw.Draw(img)
         for a, b, c in thin_tris:

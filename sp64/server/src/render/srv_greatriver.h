@@ -1615,6 +1615,12 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	std::vector<Seg> segs;
 	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
 	for (const RiverPath& rp : paths) {
+		// Only the Great River stems (and wide branches) are carved. The short
+		// connector ribbons that merge into the main at a tributary dock are not:
+		// their END overlaps the main stem and carving along them left a triangular
+		// dip in the terrain at every junction. The local weld patch will reuse the
+		// main channel's own bed at the junction instead.
+		if (rp.waterPriority > 1) continue;
 		const auto sections = BuildBankSections(rp, g);
 		for (size_t i = 0; i + 1 < sections.size(); ++i) {
 			const P2& a = sections[i].centre;
