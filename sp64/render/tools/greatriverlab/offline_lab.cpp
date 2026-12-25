@@ -195,6 +195,22 @@ int main(int argc, char** argv) {
         for (auto& p : all) { if (p.waterPriority == 3) ++thin; else if (p.waterPriority == 0) ++mainp; else if (p.waterPriority == 2) ++conn; }
         printf("ALL paths=%zu main=%d conn=%d thin=%d\n", all.size(), mainp, conn, thin);
         for (auto& p : all) if (p.waterPriority == 3) printf("  thin pts=%zu first=(%.1f,%.1f) last=(%.1f,%.1f)\n", p.pts.size(), p.pts.front().x, p.pts.front().y, p.pts.back().x, p.pts.back().y);
+        if (argc > 2) {
+            std::string dn = argv[1]; const size_t dot = dn.rfind(".json"); if (dot != std::string::npos) dn.resize(dot);
+            dn += "_all.json";
+            if (FILE* fa = fopen(dn.c_str(), "wb")) {
+                fprintf(fa, "{\n\"paths\":[\n");
+                for (size_t pi = 0; pi < all.size(); ++pi) {
+                    const RiverPath& rp = all[pi];
+                    const auto sec = BuildBankSections(rp, g);
+                    fprintf(fa, "{\"prio\":%d,\"bank\":%d,\"pts\":[", rp.waterPriority, (int)rp.bankDecal);
+                    for (size_t k = 0; k < sec.size(); ++k)
+                        fprintf(fa, "%s[%.3f,%.3f,%.4f,%.4f,%.4f,%.4f]", k?",":"", sec[k].centre.x, sec[k].centre.y, sec[k].scale, sec[k].surfaceZ, sec[k].leftFactor, sec[k].rightFactor);
+                    fprintf(fa, "]}%s\n", pi + 1 < all.size() ? "," : "");
+                }
+                fprintf(fa, "]}\n"); fclose(fa);
+            }
+        }
     }    // ---- Plan A probes ----
     {
         float worstBelow = -1e9f, zmin = 1e30f, zmax = -1e30f;
