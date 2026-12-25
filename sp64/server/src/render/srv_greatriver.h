@@ -1393,8 +1393,14 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
                       std::vector<P2>* stockDocks = nullptr)
 {
 	out = c5r::water::Mesh();
+	// The unified mesh (thin rivers included, replacing the stock river mesh)
+	// stays off until the thin-river generator is calibrated against the EXE's
+	// own mesh (SP_DUMP_STOCK_RIVER dump); until then the Great River ribbon and
+	// the stock thin rivers are drawn together as before.
+	bool unified = false;
+	if (const char* e = std::getenv("SP_UNIFIED_RIVERS")) unified = e[0] == '1' && e[1] == 0;
 	std::vector<RiverPath> paths;
-	BuildPaths(recs, n, w, h, g, paths, stockDocks, true);
+	BuildPaths(recs, n, w, h, g, paths, stockDocks, unified);
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
 		return a.waterPriority < b.waterPriority;
 	});
