@@ -110,6 +110,18 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 		const uint16_t hv = ground->h[static_cast<size_t>(r) * ground->samplesX + static_cast<size_t>(cx)];
 		return static_cast<float>(hv) * (1.0f / 255.0f) * ground->sz;
 	};
+	// A kept stock vertex: the stock river's uv1.x runs 0 -> 0.5 -> 1 along the
+	// strip (river_alpha_new fades in from the mouth). Stations kept from the weld
+	// ring onward still sit in that fade-in zone (uv1.x 0.18..0.37), so without
+	// this clamp the water beside the weld is half transparent and reads as green
+	// terrain through the river. Clamp uv1.x to the opaque body value 0.5 and keep
+	// the vertex above the (restored/carved) ground under it.
+	auto fixKept = [&](Vtx v) {
+		if (v.a[5] < 0.5f) v.a[5] = 0.5f;
+		const float g = groundZ(v.a[0], v.a[1]) + 0.12f;
+		if (g > -1e20f && v.a[2] < g) v.a[2] = g;
+		return v;
+	};
 
 	// 3. emit each main + its welded stock strip
 	for (size_t mi = 0; mi < mains.size(); ++mi) {
@@ -222,7 +234,7 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 			for (int j = 1; j <= Nseg; ++j) {
 				uint32_t curL, curR;
 				if (j == Nseg) {
-					const uint32_t tL = B.add(tgtL), tR = B.add(tgtR);
+					const uint32_t tL = B.add(fixKept(tgtL)), tR = B.add(fixKept(tgtR));
 					if (targetL_is_L) { sLk = tL; sRk = tR; } else { sLk = tR; sRk = tL; }
 					curL = tL; curR = tR;
 				} else {
@@ -241,6 +253,7 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 					const float hL = hL0 + (hL1 - hL0) * t, hR = hR0 + (hR1 - hR0) * t;
 					vl.a[0] = bx + nx * hL; vl.a[1] = by + ny * hL;
 					vr.a[0] = bx - nx * hR; vr.a[1] = by - ny * hR;
+					vl.a[5] = 0.5f; vr.a[5] = 0.5f;   // opaque body value of river_alpha_new
 					// keep the bridge surface above the terrain under it (no terrain
 					// poking through the water band)
 					const float gz = groundZ(vl.a[0], vl.a[1]) + 0.12f;
@@ -257,7 +270,7 @@ inline bool BuildWeldedRiverMesh(const c5r::water::Mesh& gen, const std::vector<
 		// stock strip triangles from ring kcut onward (ring kcut uses shared sLk/sRk)
 		uint32_t prevL = sLk, prevR = sRk;
 		for (int i = kcut + 1; i < TN; ++i) {
-			const uint32_t curL = B.add(T[i].L), curR = B.add(T[i].R);
+			const uint32_t curL = B.add(fixKept(T[i].L)), curR = B.add(fixKept(T[i].R));
 			B.tri(prevL, curL, curR); B.tri(prevL, curR, prevR);
 			prevL = curL; prevR = curR;
 		}

@@ -1126,27 +1126,21 @@ void Scene::updateGreatRiver()
 		// look along the Great River, transition look where it meets a thin river.
 		std::vector<uint32_t> mainStations;
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations, &connectors);
+		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
+		// 1) plan the weld once to learn each main's kept start station (mcut)
+		std::vector<int> weldStarts;
 		{
 			c5r::water::Mesh weldedMesh; std::string weldWhy;
 			std::vector<greatriver::RiverConnector> conns;
 			conns.reserve(connectors.size());
 			for (const auto& c : connectors) conns.push_back(greatriver::RiverConnector{c.first.x, c.first.y, c.second.x, c.second.y});
-			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &mainStarts, &conns, &m_grid))
-			{
-				mesh = std::move(weldedMesh);
-				welded = true;
-				RNote("Great River: runtime local weld OK: %s (stock strips merged; tapped stock river mesh replaced)", weldWhy.c_str());
-			}
-			else
-				RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
+			welded = greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &weldStarts, &conns, &m_grid);
 		}
-		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
 		if (greatriver::WriteRiverSnapshot(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, static_cast<uint32_t>(m_fieldLoadSeq)))
 			RNote("Great River: offline snapshot written next to server.exe (river-snapshot-latest.json/.bin)");
-		// Carving stays ON (it was right: the banks have real depth and shading); only
-		// the ribbon width went back from A2's 22 to the preferred 16 units.
-		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
-		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &mainStarts : nullptr))
+		// 2) restore the old thin-river valley + carve the Great River channel, then
+		//    re-apply the terrain field; the weld below reads this FINAL terrain.
+		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr))
 		{
 			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
 			if (m_fieldTilePlots) applyField(m_fieldTilePlots);
@@ -1155,6 +1149,24 @@ void Scene::updateGreatRiver()
 			m_greatRiverFieldSeq = m_fieldLoadSeq;
 			m_greatRiverShoreDirty = false;
 		}
+		// 3) weld against the final terrain: kept stock vertices are kept above the
+		//    restored ground (otherwise the raised ground buries the stock river)
+		if (welded) {
+			c5r::water::Mesh weldedMesh; std::string weldWhy;
+			std::vector<greatriver::RiverConnector> conns;
+			conns.reserve(connectors.size());
+			for (const auto& c : connectors) conns.push_back(greatriver::RiverConnector{c.first.x, c.first.y, c.second.x, c.second.y});
+			if (greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &mainStarts, &conns, &m_grid)) {
+				mesh = std::move(weldedMesh);
+				RNote("Great River: runtime local weld OK: %s (stock strips merged; tapped stock river mesh replaced)", weldWhy.c_str());
+			} else {
+				welded = false;
+				RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
+			}
+		} else {
+			RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
+		}
+		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
 		std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
 		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
 		RNote("Great River: %zu bank decal(s) built (lake-shore look, transition at thin-river joins)", bank->decals.size());
