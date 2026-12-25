@@ -464,6 +464,13 @@ public:
 #if defined(MOD_BUGFIX_HOVERING_PATHFINDER)
 			bTerraFirma = bTerraFirma || (pUnit->IsHoveringUnit() && (isShallowWater() || getFeatureType() == FEATURE_ICE));
 #endif
+			// A Great River is a waterway for land units: they must embark to
+			// enter it, unless a Great River bridge or ferry (or a city on it)
+			// lets them walk on it. Hovering units keep treating it as ground.
+			if (isBigRiver() && !IsAllowsWalkWater() && !pUnit->IsHoveringUnit())
+			{
+				bTerraFirma = false;
+			}
 		}
 		
 		return bTerraFirma;

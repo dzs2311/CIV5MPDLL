@@ -3693,7 +3693,7 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 	}
 
 	bool bAllowsWalkWater = enterPlot.IsAllowsWalkWater();
-	if (enterPlot.isWater() && (bMoveFlags & CvUnit::MOVEFLAG_STAY_ON_LAND) && !bAllowsWalkWater)
+	if ((enterPlot.isWater() || enterPlot.isBigRiver()) && (bMoveFlags & CvUnit::MOVEFLAG_STAY_ON_LAND) && !bAllowsWalkWater)
 	{
 		return false;
 	}
@@ -3761,7 +3761,7 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 	switch(eDomain)
 	{
 	case DOMAIN_SEA:
-		if(!enterPlot.isWater() && !canMoveAllTerrain())
+		if(!enterPlot.isWater() && !enterPlot.isBigRiver() && !canMoveAllTerrain())
 		{
 #if defined(MOD_GLOBAL_PASSABLE_FORTS)
 			bool bCanEnter = (enterPlot.isFriendlyCityOrPassableImprovement(*this, true) && (MOD_GLOBAL_PASSABLE_FORTS_ANY || enterPlot.isCoastalLand() || plot()->isLake()));
@@ -3792,7 +3792,7 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 		if(bMoveFlags & MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE)
 		{
 			// if this is water and this unit can embark
-			if(enterPlot.isWater() && !canMoveAllTerrain())
+			if((enterPlot.isWater() || enterPlot.isBigRiver()) && !canMoveAllTerrain())
 			{
 				if(CanEverEmbark())
 				{
@@ -3836,7 +3836,7 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 
 			if(bEmbarked)
 			{
-				if(!enterPlot.isWater())
+				if(!enterPlot.isWater() && !enterPlot.isBigRiver())
 				{
 					return false;
 				}
@@ -3848,7 +3848,7 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 			}
 			else // !bEmbarked
 			{
-				if(enterPlot.isWater() && !canMoveAllTerrain() && !enterPlot.isCity())
+				if((enterPlot.isWater() || enterPlot.isBigRiver()) && !canMoveAllTerrain() && !enterPlot.isCity())
 				{
 					// Does the unit hover above coast?
 					if(IsHoveringUnit())
@@ -4182,7 +4182,7 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 				return false;
 			}
 			
-			if(getDomainType() == DOMAIN_LAND && plot.isWater() && !canMoveAllTerrain() && !plot.IsAllowsWalkWater())
+			if(getDomainType() == DOMAIN_LAND && (plot.isWater() || plot.isBigRiver()) && !canMoveAllTerrain() && !plot.IsAllowsWalkWater())
 			{
 #ifdef MOD_TRAITS_CAN_FOUND_COAST_CITY
 				if (!MOD_TRAITS_CAN_FOUND_COAST_CITY || !plot.isCity())
@@ -4573,7 +4573,9 @@ void CvUnit::move(CvPlot& targetPlot, bool bShow)
 		} else {
 #endif
 			// Standard check for water <--> land transistion
-			if (targetPlot.isWater() != pOldPlot->isWater() || targetPlot.IsAllowsWalkWater() && pOldPlot->isWater() || targetPlot.isWater() && pOldPlot->IsAllowsWalkWater()) {
+			const bool bTargetWet = targetPlot.isWater() || targetPlot.isBigRiver();
+			const bool bOldWet = pOldPlot->isWater() || pOldPlot->isBigRiver();
+			if (bTargetWet != bOldWet || targetPlot.IsAllowsWalkWater() && bOldWet || bTargetWet && pOldPlot->IsAllowsWalkWater()) {
 				bChangeEmbarkedState = true;
 			}
 
@@ -6135,7 +6137,7 @@ bool CvUnit::canEmbarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot, b
 		return false;
 	}
 
-	if(!targetPlot.isWater())
+	if(!targetPlot.isWater() && !targetPlot.isBigRiver())
 	{
 		return false;
 	}
@@ -6208,7 +6210,7 @@ bool CvUnit::canDisembarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot
 		return false;
 	}
 
-	if(!originPlot.isWater())
+	if(!originPlot.isWater() && !originPlot.isBigRiver())
 	{
 		return false;
 	}
@@ -6255,7 +6257,7 @@ bool CvUnit::canDisembarkOnto(const CvPlot& targetPlot, bool bIsDestination /* =
 		return false;
 	}
 
-	if(!plot()->isWater())
+	if(!plot()->isWater() && !plot()->isBigRiver())
 	{
 		return false;
 	}

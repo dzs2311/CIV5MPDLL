@@ -1147,6 +1147,12 @@ bool CvPlot::isAdjacentToShallowWater() const
 			{
 				return true;
 			}
+			// A Great River plot counts as shallow water for embarkation: a land
+			// unit on the bank may embark onto the river next to it.
+			if(pAdjacentPlot->isBigRiver() && !pAdjacentPlot->IsAllowsWalkWater())
+			{
+				return true;
+			}
 		}
 	}
 
@@ -5059,7 +5065,8 @@ bool CvPlot::isValidDomainForAction(const CvUnit& unit) const
 	switch(unit.getDomainType())
 	{
 	case DOMAIN_SEA:
-		return (isWater() || unit.canMoveAllTerrain());
+		// Ships may sail the Great River as well as the sea and lakes.
+		return (isWater() || isBigRiver() || unit.canMoveAllTerrain());
 		break;
 
 	case DOMAIN_AIR:
@@ -5068,17 +5075,22 @@ bool CvPlot::isValidDomainForAction(const CvUnit& unit) const
 
 	case DOMAIN_LAND:
 	case DOMAIN_IMMOBILE:
+	{
+		// A Great River is water for land units unless a bridge, ferry or city
+		// on it allows walking across without embarking.
+		const bool bWaterLike = isWater() || (isBigRiver() && !IsAllowsWalkWater());
 #if defined(MOD_BUGFIX_HOVERING_PATHFINDER)
 		// Only hover over shallow water or ice
-		{ bool bOK = (!isWater() || (unit.IsHoveringUnit() && isShallowWater()) || unit.canMoveAllTerrain() || unit.isEmbarked() || IsAllowsWalkWater());
+		{ bool bOK = (!bWaterLike || (unit.IsHoveringUnit() && (isShallowWater() || isBigRiver())) || unit.canMoveAllTerrain() || unit.isEmbarked() || IsAllowsWalkWater());
 #if defined(MOD_PROMOTIONS_CROSS_ICE)
 		bOK = bOK || (unit.IsHoveringUnit() && isIce());
 #endif
 		return bOK; }
 #else
-		return (!isWater() || unit.IsHoveringUnit() || unit.canMoveAllTerrain() || unit.isEmbarked() || IsAllowsWalkWater());
+		return (!bWaterLike || unit.IsHoveringUnit() || unit.canMoveAllTerrain() || unit.isEmbarked() || IsAllowsWalkWater());
 #endif
 		break;
+	}
 
 	default:
 		CvAssert(false);
