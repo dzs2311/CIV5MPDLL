@@ -38,9 +38,13 @@ struct SaveCand
 
 void ScanSaves(const std::wstring& dir, int depth, std::vector<SaveCand>& out)
 {
-	// vp64 patch (2026-12-17): the cap stops the recursion only, never a root: a Saves folder with more than 500 files
-	// must not hide the ModdedSaves root.
-	if(depth > 3 || (depth > 0 && out.size() > 500))
+	// vp64 patch (2026-12-27): do not stop descending because the candidate list grew past a fixed count. The saves
+	// are scanned depth-first and the individual save folders come before their subfolders: with 500+ files directly
+	// under ModdedSaves\single the old `out.size() > 500` cut-off skipped ModdedSaves\single\auto (and quick/prev)
+	// entirely, so the autosave just written by the EXE was never found and every turn waited the full 5 s of
+	// PollPendingExeSave (srv_savecheck_wire.cpp). Only the depth limit bounds the walk; the folders under Saves and
+	// ModdedSaves hold save files only, so visiting all of them is cheap (about a thousand directory entries).
+	if(depth > 3)
 		return;
 	WIN32_FIND_DATAW fd;
 	HANDLE h = FindFirstFileW((dir + L"\\*.Civ5Save").c_str(), &fd);
