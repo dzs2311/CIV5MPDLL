@@ -18,7 +18,7 @@ import json, os, math, sys
 import numpy as np
 from PIL import Image, ImageDraw
 
-mod = r"E:\Documents\My Games\Sid Meier's Civilization 5\MODS\(1) CIV5MPDLL (v 71)\DLL\SP64"
+mod = r"E:\Documents\My Games\Sid Meier's Civilization 5\MODS\(1) CIV5MPDLL (v 72)\DLL\SP64"
 outdir = os.path.join(os.environ.get("TEMP", "."), "gr_carve_proto"); os.makedirs(outdir, exist_ok=True)
 SNAP_JSON = os.path.join(mod, "river-snapshot-latest.json")
 SNAP_BIN = os.path.join(mod, "river-snapshot-latest.bin")
