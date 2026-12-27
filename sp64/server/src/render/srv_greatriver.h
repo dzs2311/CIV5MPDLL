@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <string>
 #include <set>
@@ -1504,9 +1505,10 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	// Great River (waterPriority 3) and drawn in the same mesh; the stock EXE river
 	// mesh is not drawn. SP_UNIFIED_RIVERS=0 falls back to the old two-mesh mode.
 	const bool unified = UnifiedRiversEnabled();
-	RNote("Great River: thin rivers: %s (SP_UNIFIED_RIVERS=%d)", unified ? "generated in the unified mesh" : "stock EXE mesh kept alongside", (int)unified);
+	RNote("Great River: thin rivers: %s (SP_UNIFIED_RIVERS=%d)", unified ? "EXE strips appended to the unified mesh" : "stock EXE mesh kept alongside", (int)unified);
 	std::vector<RiverPath> paths;
-	BuildPaths(recs, n, w, h, g, paths, stockDocks, unified);
+	// Thin rivers are the EXE's own strips (appended by AppendStockThinRiverMesh in unified mode).
+	BuildPaths(recs, n, w, h, g, paths, stockDocks, false);
 	std::stable_sort(paths.begin(), paths.end(), [](const RiverPath& a, const RiverPath& b) {
 		return a.waterPriority < b.waterPriority;
 	});
@@ -1532,6 +1534,34 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 		d.pass = 4;
 		out.draws.push_back(d);
 	}
+}
+
+// Unified network: append the EXE's own thin-river strips (the output of its river pipeline,
+// 32-byte vertices, pass 4) to our generated Great River mesh, so one mesh carries the whole
+// network. The strips are vertex-for-vertex what the stock river mesh holds: width jitter,
+// dead-end flare and path all come from the original generator, and the stock thin-river
+// decals (still in the EXE decal tap) line up with them exactly.
+inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water::Mesh& stock)
+{
+	if (mesh.vb.empty() || mesh.ib.empty()) return 0;
+	if (stock.vb.empty() || stock.ib.empty() || stock.stride != 32) return 0;
+	if (mesh.stride != 32 || mesh.indexFormat != 42) return 0;
+	const uint32_t baseVertex = static_cast<uint32_t>(mesh.vb.size() / 32);
+	const size_t addVerts = stock.vb.size() / 32;
+	mesh.vb.insert(mesh.vb.end(), stock.vb.begin(), stock.vb.end());
+	const bool idx16 = stock.indexFormat == 57;
+	const size_t nidx = idx16 ? stock.ib.size() / 2 : stock.ib.size() / 4;
+	mesh.ib.reserve(mesh.ib.size() + nidx * 4);
+	for (size_t i = 0; i < nidx; ++i) {
+		uint32_t v = 0;
+		if (idx16) { uint16_t t = 0; std::memcpy(&t, stock.ib.data() + i * 2, 2); v = t; }
+		else std::memcpy(&v, stock.ib.data() + i * 4, 4);
+		v += baseVertex;
+		const uint8_t* p = reinterpret_cast<const uint8_t*>(&v);
+		mesh.ib.insert(mesh.ib.end(), p, p + 4);
+	}
+	for (auto& d : mesh.draws) d.indexCount = static_cast<uint32_t>(mesh.ib.size() / 4);
+	return addVerts;
 }
 
 // Offline development snapshot: writes the real map inputs the local weld and
@@ -1744,14 +1774,17 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 					const float ax = std::fabs(ddx), ay = std::fabs(ddy);
 					if (ax > 0.75f || ay > 0.75f || ax + ay * 0.577f > 0.85f) continue;
 					const float d = distToRiver(px, py);
-					if (d <= 10.5f || d > kTroughFillBand + 12.0f) continue;
+					if (d > kTroughFillBand + 12.0f) continue;
 					const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
 					uint16_t& hv = g.h[idx];
-					// never touch sea/lake water samples: only the old river valley on land
-					if ((hv >> 8) * 0.2f < g.waterZ + 0.3f) continue;
 					bool ch = false;
-					if (hv < normalH) { hv = normalH; ch = true; }
+					// The old thin river painted this tile's valley (flood plain material). Restore the
+					// ground material everywhere in the tile, including beside/under our own ribbon: the
+					// carve below then shapes the native channel, so the green paint must not survive.
 					if (haveMat && g.mat[idx] != normalMat) { g.mat[idx] = normalMat; ch = true; }
+					// Raise the dry old valley floor; sea/lake beds and the submerged trough are left to the
+					// carve loop below (which floors them to the bed floor).
+					if ((hv >> 8) * 0.2f >= g.waterZ + 0.3f && hv < normalH) { hv = normalH; ch = true; }
 					if (ch) changed = true;
 				}
 			}
