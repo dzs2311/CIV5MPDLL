@@ -71,6 +71,11 @@ static const float kMouthEndLift = 0.16f;       // the lift at the sea end of a 
 static const float kMouthLiftTaper = 56.0f;     // world units over which the lift falls to kMouthEndLift
 static const float kCarveUnderSurface = 0.02f;  // bed at least this far below the water surface
 static const float kRiverSurfaceBias = 0.02f;   // our ribbon sits just above the stock river mesh at the join
+// Original EXE two-pass carve shape (0x62E3C0 / 0x6324B0 / 0x6326E0): the whole ribbon band
+// is set to the water profile (minus the sin bump) and a 15-world-unit feather blends back to
+// the old ground. Verified offline on the 16:37 v72 snapshot (current_carve_proto_fast.py).
+static const bool kNativeCarveShape = true;
+static const float kNativeCarveFeather = 15.0f;
 // Stock thin-river uv0 calibration from the tapped mesh vertices: uv0 is an
 // along/across parameterisation, about 0.0111 per world unit along the river
 // and 0.0473 per world unit across.  The LEAN ripple textures use uv0.
@@ -1801,13 +1806,25 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			// (never the bed or the waterline), so a foreign tile is never sunk
 			// under water but the bank slope continues smoothly across the edge.
 			if (!inTile && d <= kRibbonHalfWidth * sc) continue;
-			const float destZ = BankCarveZ(d, sc, waterZ, origZ, floorByte * g.sz);
-			if (destZ >= origZ) continue;
-			const float z = origZ + (destZ - origZ) * weight;
+			float destZ;
+			float z;
+			if (kNativeCarveShape) {
+				// band = water surface - max bump (0.05/3 normalized -> world units), then linear feather.
+				const float half = kRibbonHalfWidth * sc;
+				if (d > half + kNativeCarveFeather) continue;
+				const float bumpWorld = (0.05f / 3.0f) * (65535.0f / 255.0f) * g.sz;
+				const float w = d <= half ? 1.0f : 1.0f - (d - half) / kNativeCarveFeather;
+				destZ = waterZ - bumpWorld;
+				z = origZ * (1.0f - w) + destZ * w;
+			} else {
+				destZ = BankCarveZ(d, sc, waterZ, origZ, floorByte * g.sz);
+				if (destZ >= origZ) continue;
+				z = origZ + (destZ - origZ) * weight;
+			}
 			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);
 			uint16_t nv = static_cast<uint16_t>(nh < 0 ? 0 : (nh > 65535 ? 65535 : nh));
 			if (nv < floorU16) nv = floorU16;
-			if (nv < hv) { hv = nv; changed = true; }
+			if (nv != hv) { hv = nv; changed = true; }
 		}
 	}
 	return changed;
