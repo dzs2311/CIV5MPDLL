@@ -19,7 +19,11 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 	CvTeam& kUnitTeam = GET_TEAM(eUnitTeam);
 	int iMoveDenominator = GC.getMOVE_DENOMINATOR();
 	bool bRiverCrossing = pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot));
-	FeatureTypes eFeature = pToPlot->getFeatureType();
+	// An ignored feature costs the same as the underlying terrain. Keep
+	// hills, river crossings, actual roads and zone-of-control rules intact.
+	const FeatureTypes ePlotFeature = pToPlot->getFeatureType();
+	const bool bIgnoreFeature = ePlotFeature != NO_FEATURE && pUnit->IsIgnoreFeatureCost(ePlotFeature);
+	const FeatureTypes eFeature = bIgnoreFeature ? NO_FEATURE : ePlotFeature;
 	CvFeatureInfo* pFeatureInfo = (eFeature > NO_FEATURE) ? GC.getFeatureInfo(eFeature) : 0;
 	TerrainTypes eTerrain = pToPlot->getTerrainType();
 	CvTerrainInfo* pTerrainInfo = (eTerrain > NO_TERRAIN) ? GC.getTerrainInfo(eTerrain) : 0;
@@ -45,7 +49,7 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 	}
 
 	// Is a unit's movement consumed for entering rough terrain?
-	if(pToPlot->isRoughGround() && pUnit->IsRoughTerrainEndsTurn())
+	if(pToPlot->isRoughGround() && pUnit->IsRoughTerrainEndsTurn() && (!bIgnoreFeature || pToPlot->isHills() || pToPlot->isMountain()))
 	{
 		iRegularCost = INT_MAX;
 	}
@@ -75,7 +79,7 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 		}
 
 #if defined(MOD_PROMOTIONS_HALF_MOVE)
-		else if((pToPlot->getFeatureType() == NO_FEATURE) ? pUnit->isTerrainHalfMove(pToPlot->getTerrainType()) : pUnit->isFeatureHalfMove(pToPlot->getFeatureType()))
+		else if((eFeature == NO_FEATURE) ? pUnit->isTerrainHalfMove(eTerrain) : pUnit->isFeatureHalfMove(eFeature))
 		{
 			iRegularCost *= 2;
 		}
@@ -118,7 +122,7 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 		iRouteCost = std::max(iFromMovementCost,iMovementCost);
 		iRouteFlatCost = std::max(iFromFlatMovementCost * iBaseMoves, iFlatMovementCost * iBaseMoves);
 	}
-	else if((MOD_TRAIT_WOOD_AS_ROAD_SP || pUnit->getOwner() == pToPlot->getOwner()) && (eFeature == FEATURE_FOREST || eFeature == FEATURE_JUNGLE) && pTraits->IsMoveFriendlyWoodsAsRoad())
+	else if((MOD_TRAIT_WOOD_AS_ROAD_SP || pUnit->getOwner() == pToPlot->getOwner()) && (ePlotFeature == FEATURE_FOREST || ePlotFeature == FEATURE_JUNGLE) && pTraits->IsMoveFriendlyWoodsAsRoad())
 	{
 		CvRouteInfo* pRoadInfo = GC.getRouteInfo(ROUTE_ROAD);
 		iRouteCost = pRoadInfo->getMovementCost();
@@ -465,8 +469,9 @@ bool CvUnitMovement::IsSlowedByZOC(const CvUnit* pUnit, const CvPlot* pFromPlot,
 			{
 				// The mover's own units cannot impose ZOC on it, so skip them before the
 				// GET_PLAYER lookup. Barbarians are the exception: their team is handled
-				// specially below, so their units must still be examined
-				if(pAdjUnitNode->eOwner == pUnit->getOwner() && pUnit->getTeam() != BARBARIAN_TEAM)
+				// specially below, so their units must still be examined. But the troops
+				// of a king do not get in each other's way
+				if(pAdjUnitNode->eOwner == pUnit->getOwner() && (pUnit->getTeam() != BARBARIAN_TEAM || pUnit->GetBarbarianTribe() >= 0))
 				{
 					pAdjUnitNode = pAdjPlot->nextUnitNode(pAdjUnitNode);
 					continue;

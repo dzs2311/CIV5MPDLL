@@ -11,6 +11,7 @@
 #include "CvGameCoreUtils.h"
 #include "CvInfosSerializationHelper.h"
 #include "CvBarbarians.h"
+#include "CvBarbarianTribes.h"
 
 #include "LintFree.h"
 
@@ -3127,6 +3128,10 @@ bool CvBeliefHelpers::ConvertBarbarianUnit(const CvUnit *pByUnit, UnitHandle pUn
 bool CvBeliefHelpers::ConvertBarbarianUnit(CvPlayer *pPlayer, UnitHandle pUnit)
 #endif
 {
+	// Kings have to be beaten
+	if (CvBarbarianTribes::IsKing(pUnit.pointer()))
+		return false;
+
 	UnitHandle pNewUnit;
 	CvPlot *pPlot = pUnit->plot();
 

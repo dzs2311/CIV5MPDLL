@@ -6,6 +6,7 @@
 	All rights reserved. 
 	------------------------------------------------------------------------------------------------------- */
 #include "CvGameCoreDLLPCH.h"
+#include "CvBarbarianTribes.h"
 #include "ICvDLLUserInterface.h"
 #include "CvGameCoreUtils.h"
 #include "CvInternalGameCoreUtils.h"
@@ -797,6 +798,12 @@ double CvCityStrategyAI::GetDeficientYieldValue(YieldTypes eYieldType)
 /// Pick the next build for a city (unit, building or wonder)
 void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgnoreBldg /* = NO_BUILDING */, UnitTypes eIgnoreUnit/*  = NO_UNIT */)
 {
+	if(m_pCity->isBarbarian() && CvBarbarianTribes::IsEnabled())
+	{
+		CvBarbarianTribes::DoCityProduction(m_pCity);
+		return;
+	}
+
 	RandomNumberDelegate fcn;
 	int iBldgLoop, iUnitLoop, iProjectLoop, iProcessLoop, iTempWeight;
 	CvCityBuildable buildable;
@@ -925,6 +932,23 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 			buildable.m_iTurnsToConstruct = GetCity()->getProductionTurnsLeft(eLoopBuilding, 0);
 
 			iTempWeight = m_pBuildingProductionAI->GetWeight(eLoopBuilding);
+
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+			// AI: actively value buildings that improve city Health and avoid those that add Disease.
+			{
+				int iHealthDelta = pkBuildingInfo->GetYieldChange(YIELD_HEALTH) - pkBuildingInfo->GetYieldChange(YIELD_DISEASE);
+				int iHealthModifier = pkBuildingInfo->GetYieldModifier(YIELD_HEALTH) - pkBuildingInfo->GetYieldModifier(YIELD_DISEASE);
+				if(iHealthModifier != 0)
+				{
+					int iCityHealthBase = m_pCity->getBaseYieldRate(YIELD_HEALTH, false) - m_pCity->getBaseYieldRate(YIELD_DISEASE, false);
+					iHealthDelta += (iCityHealthBase * iHealthModifier) / 100;
+				}
+				if(iHealthDelta != 0)
+				{
+					iTempWeight += iHealthDelta * GC.getAI_CITIZEN_VALUE_HEALTH() * 10;
+				}
+			}
+#endif
 
 			// City-state spread-building quest: prioritize the requested building
 			if (MOD_SP_UNIQUE_CITYSTATE && eLoopBuilding == eQuestBuilding)
@@ -3235,6 +3259,10 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_CoastCity(CvCity* pCity)
 bool CityStrategyAIHelpers::IsTestCityStrategy_ManyTechsStolen(CvCity* pCity)
 {
 	PlayerTypes ePlayer = pCity->getOwner();
+	// The city's espionage lists have entries for major civilizations only, but city-states and barbarians own cities too
+	if (ePlayer < 0 || ePlayer >= MAX_MAJOR_CIVS)
+		return false;
+
 	CvEspionageAI* pEspionageAI = GET_PLAYER(ePlayer).GetEspionageAI();
 	CvCityEspionage* pCityEspionage = pCity->GetCityEspionage();
 	float fRatio = 0.0;

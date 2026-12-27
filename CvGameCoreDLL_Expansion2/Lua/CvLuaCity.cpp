@@ -117,6 +117,11 @@ void CvLuaCity::PushMethods(lua_State* L, int t)
 	Method(SetPlagueType);
 	Method(HasPlague);
 
+	Method(GetCityPlagueThreshold);
+	Method(ChangeCityPlagueThreshold);
+	Method(GetCityPlagueTurn);
+	Method(ChangeCityPlagueTurn);
+
 	Method(ChangeLoyaltyCounter);
 	Method(SetLoyaltyCounter);
 	Method(GetLoyaltyCounter);
@@ -1024,6 +1029,36 @@ int CvLuaCity::lHasPlague(lua_State* L)
 
 	lua_pushboolean(L, pkCity->HasPlague());
 
+	return 1;
+}
+
+int CvLuaCity::lGetCityPlagueThreshold(lua_State* L)
+{
+	CvCity* pkCity = GetInstance(L);
+	lua_pushinteger(L, pkCity->GetCityPlagueThreshold());
+	return 1;
+}
+
+int CvLuaCity::lChangeCityPlagueThreshold(lua_State* L)
+{
+	CvCity* pkCity = GetInstance(L);
+	const int iValue = lua_tointeger(L, 2);
+	pkCity->ChangeCityPlagueThreshold(iValue);
+	return 1;
+}
+
+int CvLuaCity::lGetCityPlagueTurn(lua_State* L)
+{
+	CvCity* pkCity = GetInstance(L);
+	lua_pushinteger(L, pkCity->GetCityPlagueTurn());
+	return 1;
+}
+
+int CvLuaCity::lChangeCityPlagueTurn(lua_State* L)
+{
+	CvCity* pkCity = GetInstance(L);
+	const int iValue = lua_tointeger(L, 2);
+	pkCity->ChangeCityPlagueTurn(iValue);
 	return 1;
 }
 

@@ -7,6 +7,8 @@
 	------------------------------------------------------------------------------------------------------- */
 
 #include "CvGameCoreDLLPCH.h"
+#include "CvBarbarianTribes.h"
+#include "CvBarbarianTribeAI.h"
 #include "CvPlayerAI.h"
 #include "CvRandom.h"
 #include "CvGlobals.h"
@@ -29,7 +31,9 @@
 #include "CvWonderProductionAI.h"
 #include "CvCitySpecializationAI.h"
 #include "cvStopWatch.h"
+#include "CvTurnProfile.h"
 #include "CvEconomicAI.h"
+#include "CvCityStateUAClasses.h"
 #if defined(MOD_AI_GREAT_PEOPLE_CHOICES)
 #include "CvTypes.h"
 #endif
@@ -218,6 +222,7 @@ void CvPlayerAI::AI_updateFoundValues(bool bStartingLoc)
 //	---------------------------------------------------------------------------
 void CvPlayerAI::AI_unitUpdate()
 {
+	CvTurnProfile::Scope _turnProfileUnitUpdate("units.ai_update", GC.getGame().getGameTurn(), GetID());
 	GC.getPathFinder().ForceReset();
 	GC.getIgnoreUnitsPathFinder().ForceReset();
 	GC.getRouteFinder().ForceReset();
@@ -254,26 +259,54 @@ void CvPlayerAI::AI_unitUpdate()
 	{
 		CvUnit::dispatchingNetMessage(true);
 		// The homeland AI goes first.
-		GetHomelandAI()->FindAutomatedUnits();
-		GetHomelandAI()->Update();
+		{
+			CvTurnProfile::Scope _turnProfileHomelandFind("units.homeland_find", GC.getGame().getGameTurn(), GetID());
+			GetHomelandAI()->FindAutomatedUnits();
+		}
+		{
+			CvTurnProfile::Scope _turnProfileHumanHomelandUpdate("units.homeland_update", GC.getGame().getGameTurn(), GetID());
+			GetHomelandAI()->Update();
+		}
 		CvUnit::dispatchingNetMessage(false);
 	}
 	else
 	{
-		// Update tactical AI
-		GetTacticalAI()->CommandeerUnits();
+		// Barbarian kings command their own tribes. The tactical AI would scatter them across the map.
+		if(isBarbarian())
+		{
+			CvBarbarianTribeAI::DoTurn();
+		}
 
-		// Now let the tactical AI run.  Putting it after the operations update allows units who have
-		// just been handed off to the tactical AI to get a move in the same turn they switch between
-		// AI subsystems
-		GetTacticalAI()->Update();
+		// While a tribe is still fighting, the other barbarians wait for the next update
+		if(!isBarbarian() || !hasBusyUnitOrCity())
+		{
+			// Update tactical AI
+			{
+				CvTurnProfile::Scope _turnProfileTacticalCommandeer("units.tactical_commandeer", GC.getGame().getGameTurn(), GetID());
+				GetTacticalAI()->CommandeerUnits();
+			}
+
+			// Now let the tactical AI run.  Putting it after the operations update allows units who have
+			// just been handed off to the tactical AI to get a move in the same turn they switch between
+			// AI subsystems
+			{
+				CvTurnProfile::Scope _turnProfileTacticalUpdate("units.tactical_update", GC.getGame().getGameTurn(), GetID());
+				GetTacticalAI()->Update();
+			}
+		}
 
 		// Skip homeland AI processing if a barbarian
 		if(m_eID != BARBARIAN_PLAYER)
 		{
 			// Now its the homeland AI's turn.
-			GetHomelandAI()->RecruitUnits();
-			GetHomelandAI()->Update();
+			{
+				CvTurnProfile::Scope _turnProfileHomelandRecruit("units.homeland_recruit", GC.getGame().getGameTurn(), GetID());
+				GetHomelandAI()->RecruitUnits();
+			}
+			{
+				CvTurnProfile::Scope _turnProfileHomelandUpdate("units.homeland_update", GC.getGame().getGameTurn(), GetID());
+				GetHomelandAI()->Update();
+			}
 		}
 	}
 
@@ -288,6 +321,12 @@ void CvPlayerAI::AI_unitUpdate()
 
 void CvPlayerAI::AI_conquerCity(CvCity* pCity, PlayerTypes eOldOwner)
 {
+	// What a barbarian tribe does with a city is decided in CvBarbarianTribes::DoCaptured
+	if(CvBarbarianTribes::HasEmpireRules(GetID()))
+	{
+		return;
+	}
+
 	PlayerTypes eOriginalOwner = pCity->getOriginalOwner();
 	TeamTypes eOldOwnerTeam = GET_PLAYER(eOldOwner).getTeam();
 
@@ -300,7 +339,7 @@ void CvPlayerAI::AI_conquerCity(CvCity* pCity, PlayerTypes eOldOwner)
 			if(GetDiplomacyAI()->DoPossibleMinorLiberation(eOriginalOwner, pCity->GetID()))
 				return;
 		}
-		else // major civ
+		else if(!GET_PLAYER(eOriginalOwner).isBarbarian()) // major civ. The diplomacy AI keeps no records about barbarians
 		{
 			bool bLiberate = false;
 			if (GET_PLAYER(eOriginalOwner).isAlive())
@@ -504,75 +543,16 @@ void CvPlayerAI::AI_chooseFreeGreatPerson()
 		}
 		else
 		{
-			// Pick the person based on our victory method
-			AIGrandStrategyTypes eVictoryStrategy = GetGrandStrategyAI()->GetActiveGrandStrategy();
-			if(eVictoryStrategy == (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST"))
+			// City-state influence comes before the victory strategy: if diplomacy can
+			// still support another ally and a Great Merchant could flip a useful
+			// city-state, take the Merchant; otherwise fall back to Science.
+			if (HasSuitableCityStateForGreatMerchant())
 			{
-#if defined(MOD_BUGFIX_UNITCLASS_NOT_UNIT)
-				eDesiredGreatPerson = GetSpecificUnitType("UNITCLASS_GREAT_GENERAL");
-#else
-				eDesiredGreatPerson = (UnitTypes)GC.getInfoTypeForString("UNIT_GREAT_GENERAL");
-#endif
+				eDesiredGreatPerson = GetSpecificUnitType("UNITCLASS_MERCHANT");
 			}
-			else if(eVictoryStrategy == (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CULTURE"))
-			{
-#if defined(MOD_AI_GREAT_PEOPLE_CHOICES)
-				if (MOD_AI_GREAT_PEOPLE_CHOICES)
-				{
-					if (GetCulture()->GetNumAvailableGreatWorkSlots(CvTypes::getGREAT_WORK_SLOT_ART_ARTIFACT()) > 0)
-					{
-						// Grab an artist first, as they come after writers, so we'll likely to have less of them
-#if defined(MOD_BUGFIX_UNITCLASS_NOT_UNIT)
-						eDesiredGreatPerson = GetSpecificUnitType("UNITCLASS_ARTIST");
-#else
-						eDesiredGreatPerson = (UnitTypes)GC.getInfoTypeForString("UNIT_ARTIST");
-#endif
-					}
-					else if (GetCulture()->GetNumAvailableGreatWorkSlots(CvTypes::getGREAT_WORK_SLOT_LITERATURE()))
-					{
-#if defined(MOD_BUGFIX_UNITCLASS_NOT_UNIT)
-						eDesiredGreatPerson = GetSpecificUnitType("UNITCLASS_WRITER");
-#else
-						eDesiredGreatPerson = (UnitTypes)GC.getInfoTypeForString("UNIT_WRITER");
-#endif
-					}
-					else
-					{
-						// Even without a music slot, we can always send them on a concert tour
-#if defined(MOD_BUGFIX_UNITCLASS_NOT_UNIT)
-						eDesiredGreatPerson = GetSpecificUnitType("UNITCLASS_MUSICIAN");
-#else
-						eDesiredGreatPerson = (UnitTypes)GC.getInfoTypeForString("UNIT_MUSICIAN");
-#endif
-					}
-				}
-				else
-#endif
-#if defined(MOD_BUGFIX_UNITCLASS_NOT_UNIT)
-					eDesiredGreatPerson = GetSpecificUnitType("UNITCLASS_ARTIST");
-#else
-					eDesiredGreatPerson = (UnitTypes)GC.getInfoTypeForString("UNIT_ARTIST");
-#endif
-			}
-			else if(eVictoryStrategy == (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS"))
-			{
-#if defined(MOD_BUGFIX_UNITCLASS_NOT_UNIT)
-					eDesiredGreatPerson = GetSpecificUnitType("UNITCLASS_MERCHANT");
-#else
-					eDesiredGreatPerson = (UnitTypes)GC.getInfoTypeForString("UNIT_MERCHANT");
-#endif
-			}
-#if defined(MOD_BUGFIX_MINOR)
 			else
-#else
-			else if(eVictoryStrategy == (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_SPACESHIP"))
-#endif
 			{
-#if defined(MOD_BUGFIX_UNITCLASS_NOT_UNIT)
 				eDesiredGreatPerson = GetSpecificUnitType("UNITCLASS_SCIENTIST");
-#else
-				eDesiredGreatPerson = (UnitTypes)GC.getInfoTypeForString("UNIT_SCIENTIST");
-#endif
 			}
 		}
 
@@ -982,6 +962,66 @@ int CvPlayerAI::GetNumUnitsNeededToBeBuilt()
 	return iRtnValue;
 }
 
+//--------------------------------------------------------------------------------
+// Trait: GreatPersonGiftPermanentAlly - AI uses great people to secure permanent
+// city-state allies through the distance gift mechanic.
+void CvPlayerAI::ProcessGreatPersonGiftToMinors()
+{
+	if (!MOD_GLOBAL_SUZERAIN || !GetPlayerTraits()->IsGreatPersonGiftPermanentAlly())
+		return;
+
+	int iGiftLimit = GC.getDefineINT("AI_GREAT_PERSON_PERMANENT_ALLY_GIFT_PER_TURN", false);
+	if (iGiftLimit <= 0)
+		iGiftLimit = 1;
+
+	std::vector<int> aGreatPeople;
+	int iLoop;
+	for (CvUnit* pLoopUnit = firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = nextUnit(&iLoop))
+	{
+		if (!pLoopUnit->IsDead() && pLoopUnit->IsGreatPerson())
+			aGreatPeople.push_back(pLoopUnit->GetID());
+	}
+
+	int iGifted = 0;
+	for (size_t i = 0; i < aGreatPeople.size() && iGifted < iGiftLimit; i++)
+	{
+		CvUnit* pUnit = getUnit(aGreatPeople[i]);
+		if (pUnit == NULL || pUnit->IsDead())
+			continue;
+
+		PlayerTypes eBestMinor = NO_PLAYER;
+		int iBestScore = INT_MIN;
+		for (int iMinorLoop = MAX_MAJOR_CIVS; iMinorLoop < MAX_CIV_PLAYERS; iMinorLoop++)
+		{
+			PlayerTypes eMinor = (PlayerTypes)iMinorLoop;
+			CvPlayer& kMinor = GET_PLAYER(eMinor);
+			if (!kMinor.isAlive() || !kMinor.isMinorCiv())
+				continue;
+			if (IsPermanentAlly(eMinor))
+				continue;
+			if (!pUnit->CanDistanceGift(eMinor))
+				continue;
+
+			int iScore = 0;
+#if defined(MOD_SP_UNIQUE_CITYSTATE)
+			if (MOD_SP_UNIQUE_CITYSTATE)
+				iScore = GetDiplomacyAI()->GetCSUAAIDesirability(eMinor);
+#endif
+			if (eBestMinor == NO_PLAYER || iScore > iBestScore)
+			{
+				eBestMinor = eMinor;
+				iBestScore = iScore;
+			}
+		}
+
+		if (eBestMinor != NO_PLAYER)
+		{
+			GET_PLAYER(eBestMinor).DoDistanceGift(GetID(), pUnit);
+			iGifted++;
+		}
+	}
+}
+
 void CvPlayerAI::ProcessGreatPeople(void)
 {
 	SpecialUnitTypes eSpecialUnitGreatPerson = (SpecialUnitTypes) GC.getInfoTypeForString("SPECIALUNIT_PEOPLE");
@@ -990,6 +1030,9 @@ void CvPlayerAI::ProcessGreatPeople(void)
 
 	if(!isAlive())
 		return;
+
+	if (MOD_GLOBAL_SUZERAIN && GetPlayerTraits()->IsGreatPersonGiftPermanentAlly())
+		ProcessGreatPersonGiftToMinors();
 
 	int iLoop;
 	for(CvUnit* pLoopUnit = firstUnit(&iLoop); pLoopUnit; pLoopUnit = nextUnit(&iLoop))
@@ -1271,26 +1314,19 @@ GreatPeopleDirectiveTypes CvPlayerAI::GetDirectiveMerchant(CvUnit* pGreatMerchan
 		return NO_GREAT_PEOPLE_DIRECTIVE_TYPE;
 	}
 
-#if defined(MOD_AI_SMART_V3)
-	// Create improvement only for first quarter of the game, and not with venice powers. 
-	int iMultiplier = MOD_AI_SMART_V3 ? 1 : 2;
-	if (eDirective == NO_GREAT_PEOPLE_DIRECTIVE_TYPE && GC.getGame().getGameTurn() <= ((GC.getGame().getEstimateEndTurn() * iMultiplier) / 4))
-#else
-	if (eDirective == NO_GREAT_PEOPLE_DIRECTIVE_TYPE && GC.getGame().getGameTurn() <= ((GC.getGame().getEstimateEndTurn() * 2) / 4))
-#endif
+	bool bPrestigeFull = false;
+#if defined(MOD_SP_UNIQUE_CITYSTATE)
+	if (MOD_SP_UNIQUE_CITYSTATE)
 	{
-#if defined(MOD_AI_SMART_V3)
-		if ((MOD_AI_SMART_V3 || GetDiplomacyAI()->IsGoingForDiploVictory()) && !bTheVeniceException)
-#else
-		if (GetDiplomacyAI()->IsGoingForDiploVictory() && !bTheVeniceException)
-#endif
-		{
-			eDirective = GREAT_PEOPLE_DIRECTIVE_CONSTRUCT_IMPROVEMENT;
-		}
+		// Full means no spare diplomatic prestige: another ally would overextend us.
+		const int iSparePrestige = GetDiplomaticPrestige() - (GetNumCityStateAllies() - GetPrestigeExemptAllyCount());
+		bPrestigeFull = iSparePrestige <= 0;
 	}
+#endif
 
-	// Attempt a run to a minor civ
-	if(eDirective == NO_GREAT_PEOPLE_DIRECTIVE_TYPE && IsSafe(this))
+	// A Customs House is the last resort. Try a city-state trade mission first;
+	// once diplomatic prestige is full there is no point in seeking another ally.
+	if(eDirective == NO_GREAT_PEOPLE_DIRECTIVE_TYPE && IsSafe(this) && (!bPrestigeFull || bTheVeniceException))
 	{
 		CvPlot* pTarget = FindBestMerchantTargetPlot(pGreatMerchant, true);
 		if(pTarget)
@@ -1299,7 +1335,10 @@ GreatPeopleDirectiveTypes CvPlayerAI::GetDirectiveMerchant(CvUnit* pGreatMerchan
 		}
 	}
 
-	if(eDirective == NO_GREAT_PEOPLE_DIRECTIVE_TYPE && (GC.getGame().getGameTurn() - pGreatMerchant->getGameTurnCreated()) >= GC.getAI_HOMELAND_GREAT_PERSON_TURNS_TO_WAIT() && !bTheVeniceException)
+	// Keep the timeout as a last-resort safeguard when no mission target is available.
+	if(eDirective == NO_GREAT_PEOPLE_DIRECTIVE_TYPE && !bTheVeniceException
+		&& (bPrestigeFull
+			|| (GC.getGame().getGameTurn() - pGreatMerchant->getGameTurnCreated()) >= GC.getAI_HOMELAND_GREAT_PERSON_TURNS_TO_WAIT()))
 	{
 		eDirective = GREAT_PEOPLE_DIRECTIVE_CONSTRUCT_IMPROVEMENT;
 	}
@@ -1457,6 +1496,84 @@ bool CvPlayerAI::GreatMerchantWantsCash()
 	return true;
 }
 
+// Can a Great Merchant acquired now be usefully sent to a city-state?
+// Requires spare diplomatic prestige and a city-state whose projected influence,
+// including the trade mission, exceeds both the ally threshold and the current ally.
+bool CvPlayerAI::HasSuitableCityStateForGreatMerchant()
+{
+#if defined(MOD_SP_UNIQUE_CITYSTATE)
+	if (MOD_SP_UNIQUE_CITYSTATE)
+	{
+		if (GetDiplomaticPrestige() <= 0)
+			return false;
+
+		const int iSparePrestige = GetDiplomaticPrestige() - (GetNumCityStateAllies() - GetPrestigeExemptAllyCount());
+		if (iSparePrestige <= 0)
+			return false;
+
+		const UnitTypes eMerchant = GetSpecificUnitType("UNITCLASS_MERCHANT");
+		CvUnitEntry* pMerchantInfo = (eMerchant != NO_UNIT) ? GC.getUnitInfo(eMerchant) : NULL;
+		if (pMerchantInfo == NULL)
+			return false;
+
+		int iTradeInfluence = GC.getMINOR_FRIENDSHIP_FROM_TRADE_MISSION();
+		iTradeInfluence += pMerchantInfo->GetNumInfluencePerEra() * GET_TEAM(getTeam()).GetCurrentEra();
+		CvPlayerCityStateUA* pCSUA = GetPlayerCityStateUA();
+		if (pCSUA != NULL)
+		{
+			const int iOneShot = pCSUA->GetGreatPersonOneShotModifier((UnitClassTypes)pMerchantInfo->GetUnitClassType());
+			if (iOneShot != 0)
+				iTradeInfluence += (iTradeInfluence * iOneShot) / 100;
+		}
+		const long long iTradeTimes100 = (long long)iTradeInfluence * 100;
+
+		CvTeam& kMyTeam = GET_TEAM(getTeam());
+		for (int iMinorLoop = 0; iMinorLoop < MAX_PLAYERS; iMinorLoop++)
+		{
+			CvPlayer& kMinor = GET_PLAYER((PlayerTypes)iMinorLoop);
+			if (!kMinor.isAlive() || !kMinor.isMinorCiv())
+				continue;
+
+			CvMinorCivAI* pMinorCivAI = kMinor.GetMinorCivAI();
+			if (pMinorCivAI == NULL)
+				continue;
+			if (pMinorCivAI->IsAllies(GetID()) || IsPermanentAlly(kMinor.GetID()))
+				continue;
+			if (!pMinorCivAI->IsHasMetPlayer(GetID()))
+				continue;
+			if (kMyTeam.isAtWar(kMinor.getTeam()))
+				continue;
+
+			CvPlot* pCSPlot = kMinor.getStartingPlot();
+			if (pCSPlot == NULL || !pCSPlot->isRevealed(getTeam()))
+				continue;
+
+			// Mirror the target exclusions from FindBestMerchantTargetPlot.
+			if (GetDiplomacyAI()->GetMinorCivApproach(kMinor.GetID()) == MINOR_CIV_APPROACH_CONQUEST)
+				continue;
+			if (GetDiplomacyAI()->GetWarGoal(kMinor.GetID()) != NO_WAR_GOAL_TYPE)
+				continue;
+
+			const long long iOurProjected = (long long)pMinorCivAI->GetEffectiveFriendshipWithMajorTimes100(GetID())
+				+ 20LL * pMinorCivAI->GetFriendshipChangePerTurnTimes100(GetID()) + iTradeTimes100;
+			if (iOurProjected < (long long)pMinorCivAI->GetAlliesThresholdForPlayer(GetID()) * 100)
+				continue;
+
+			long long iAllyProjected = 0;
+			const PlayerTypes eAlly = pMinorCivAI->GetAlly();
+			if (eAlly != NO_PLAYER && eAlly != GetID())
+			{
+				iAllyProjected = (long long)pMinorCivAI->GetEffectiveFriendshipWithMajorTimes100(eAlly)
+					+ 20LL * pMinorCivAI->GetFriendshipChangePerTurnTimes100(eAlly);
+			}
+			if (iOurProjected > iAllyProjected)
+				return true;
+		}
+	}
+#endif
+	return false;
+}
+
 CvPlot* CvPlayerAI::FindBestMerchantTargetPlot(CvUnit* pGreatMerchant, bool bOnlySafePaths)
 {
 	CvAssertMsg(pGreatMerchant, "pGreatMerchant is null");
@@ -1512,6 +1629,56 @@ CvPlot* CvPlayerAI::FindBestMerchantTargetPlot(CvUnit* pGreatMerchant, bool bOnl
 		bool bNotAtWar = !kTeam.isAtWar(kPlayer.getTeam());
 		bool bNotPlanningAWar = GetDiplomacyAI()->GetWarGoal(kPlayer.GetID()) == NO_WAR_GOAL_TYPE;
 
+		bool bSafeAllyTarget = false;
+#if defined(MOD_SP_UNIQUE_CITYSTATE)
+		if (MOD_SP_UNIQUE_CITYSTATE)
+		{
+			CvMinorCivAI* pMinorCivAI = kPlayer.GetMinorCivAI();
+			if (pMinorCivAI != NULL && pMinorCivAI->IsAllies(GetID()))
+			{
+				const int iOurInfluenceTimes100 = pMinorCivAI->GetEffectiveFriendshipWithMajorTimes100(GetID());
+				const int iAllyThreshold = pMinorCivAI->GetAlliesThresholdForPlayer(GetID());
+				// Only consider skipping when we are clearly above 120% of the alliance threshold.
+				if ((long long)iOurInfluenceTimes100 > (long long)iAllyThreshold * 120)
+				{
+					PlayerTypes eSecondMajor = NO_PLAYER;
+					// Only evaluate met majors whose influence is above the at-war baseline (-60).
+					int iSecondInfluenceTimes100 = GC.getMINOR_FRIENDSHIP_AT_WAR() * 100;
+					for (int iMajorLoop = 0; iMajorLoop < MAX_MAJOR_CIVS; iMajorLoop++)
+					{
+						if (iMajorLoop == GetID())
+							continue;
+						if (!GET_PLAYER((PlayerTypes)iMajorLoop).isAlive())
+							continue;
+						if (!pMinorCivAI->IsHasMetPlayer((PlayerTypes)iMajorLoop))
+							continue;
+						const int iOtherInfluenceTimes100 = pMinorCivAI->GetEffectiveFriendshipWithMajorTimes100((PlayerTypes)iMajorLoop);
+						if (iOtherInfluenceTimes100 > iSecondInfluenceTimes100)
+						{
+							iSecondInfluenceTimes100 = iOtherInfluenceTimes100;
+							eSecondMajor = (PlayerTypes)iMajorLoop;
+						}
+					}
+					if (eSecondMajor == NO_PLAYER)
+					{
+						// No met competitor above the at-war baseline: treat as a safe ally.
+						bSafeAllyTarget = true;
+					}
+					else
+					{
+						// Project both influences 20 turns ahead at their current net per-turn rate.
+						const long long iOurProjected = (long long)iOurInfluenceTimes100
+							+ 20LL * pMinorCivAI->GetFriendshipChangePerTurnTimes100(GetID());
+						const long long iSecondProjected = (long long)iSecondInfluenceTimes100
+							+ 20LL * pMinorCivAI->GetFriendshipChangePerTurnTimes100(eSecondMajor);
+						if (iSecondProjected < iOurProjected)
+							bSafeAllyTarget = true;
+					}
+				}
+			}
+		}
+#endif
+
 		if(bMinorCivApproachIsCorrect && bNotAtWar && bNotPlanningAWar)
 		{
 			// Search all the plots adjacent to this city (since can't enter the minor city plot itself)
@@ -1537,15 +1704,23 @@ CvPlot* CvPlayerAI::FindBestMerchantTargetPlot(CvUnit* pGreatMerchant, bool bOnl
 #if defined(MOD_SP_UNIQUE_CITYSTATE)
 							if (MOD_SP_UNIQUE_CITYSTATE)
 							{
-								iCityStateScore = GetDiplomacyAI()->GetCSUAAIDesirability(kPlayer.GetID());
+								iCityStateScore = max(1, GetDiplomacyAI()->GetCSUAAIDesirability(kPlayer.GetID()));
 
-								// A trade mission that closes the remaining influence gap to alliance
-								// makes this city-state 50% more attractive.
-								CvMinorCivAI* pMinorCivAI = kPlayer.GetMinorCivAI();
-								int iAllyGap = max(0, pMinorCivAI->GetAlliesThresholdForPlayer(GetID()) - pMinorCivAI->GetEffectiveFriendshipWithMajor(GetID()));
-								if (iInf > iAllyGap)
+								if (bSafeAllyTarget)
 								{
-									iCityStateScore = iCityStateScore * 3 / 2;
+									// Already a secure ally: do not spend the Great Merchant here.
+									iCityStateScore = 0;
+								}
+								else
+								{
+									// A trade mission that closes the remaining influence gap to alliance
+									// makes this city-state 50% more attractive. An existing ally already has the alliance.
+									CvMinorCivAI* pMinorCivAI = kPlayer.GetMinorCivAI();
+									int iAllyGap = max(0, pMinorCivAI->GetAlliesThresholdForPlayer(GetID()) - pMinorCivAI->GetEffectiveFriendshipWithMajor(GetID()));
+									if (!pMinorCivAI->IsAllies(GetID()) && iInf > iAllyGap)
+									{
+										iCityStateScore = iCityStateScore * 3 / 2;
+									}
 								}
 							}
 #endif
@@ -1753,7 +1928,8 @@ CvPlot* CvPlayerAI::FindBestArtistTargetPlot(CvUnit* pGreatArtist, int& iResultS
 					break;
 				}
 			}
-			else
+			// nobody minds if the barbarians lose land
+			else if(!GET_PLAYER(eOtherPlayer).isBarbarian())
 			{
 				MajorCivApproachTypes eMajorApproach = GetDiplomacyAI()->GetMajorCivApproach(eOtherPlayer, true);
 				DisputeLevelTypes eLandDisputeLevel = GetDiplomacyAI()->GetLandDisputeLevel(eOtherPlayer);
@@ -1793,4 +1969,3 @@ CvPlot* CvPlayerAI::FindBestArtistTargetPlot(CvUnit* pGreatArtist, int& iResultS
 	iResultScore = iBestScore;
 	return pBestPlot;
 }
-

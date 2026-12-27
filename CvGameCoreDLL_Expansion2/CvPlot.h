@@ -27,6 +27,7 @@
 #include "CvGlobals.h"
 #include "CvGame.h"
 #include "CvEnums.h"
+#include "CvTeam.h"
 
 #pragma warning( disable: 4251 )		// needs to have dll-interface to be used by clients of class
 
@@ -226,13 +227,7 @@ public:
 	{
 		if(bDebug && GC.getGame().isDebugMode())
 			return true;
-		else
-		{
-			if(eTeam == NO_TEAM)
-				return false;
-
-			return ((getVisibilityCount(eTeam) > 0));
-		}
+		return isVisible(eTeam);
 	}
 
 	bool isVisible(TeamTypes eTeam) const
@@ -240,7 +235,22 @@ public:
 		if(eTeam == NO_TEAM)
 			return false;
 
-		return ((getVisibilityCount(eTeam) > 0));
+		if (getVisibilityCount(eTeam) > 0)
+			return true;
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+		// Suzerain vision: an overlord sees what its vassals see, never the reverse.
+		if (MOD_GLOBAL_SUZERAIN)
+		{
+			const std::vector<int>& vSources = GET_TEAM(eTeam).GetVassalVisionSources();
+			for (size_t i = 0; i < vSources.size(); i++)
+			{
+				if (getVisibilityCount((TeamTypes)vSources[i]) > 0)
+					return true;
+			}
+		}
+#endif
+		return false;
 	}
 
 	bool isActiveVisible(bool bDebug) const;
@@ -695,17 +705,32 @@ public:
 	{
 		if(bDebug && GC.getGame().isDebugMode())
 			return true;
-		CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
-		CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
-		return m_bfRevealed.GetBit(eTeam);
+		return isRevealed(eTeam);
 	}
 
 	bool isRevealed(TeamTypes eTeam) const
 	{
 		CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
 		CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
-		return m_bfRevealed.GetBit(eTeam);
+		if (m_bfRevealed.GetBit(eTeam))
+			return true;
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+		// Suzerain vision also reveals terrain the vassals have explored.
+		if (MOD_GLOBAL_SUZERAIN)
+		{
+			const std::vector<int>& vSources = GET_TEAM(eTeam).GetVassalVisionSources();
+			for (size_t i = 0; i < vSources.size(); i++)
+			{
+				if (m_bfRevealed.GetBit((TeamTypes)vSources[i]))
+					return true;
+			}
+		}
+#endif
+		return false;
 	}
+
+	TeamTypes getRevealedSourceTeam(TeamTypes eTeam) const;
 
 #if defined(MOD_API_EXTENSIONS)
 	bool setRevealed(TeamTypes eTeam, bool bNewValue, CvUnit* pUnit = NULL, bool bTerrainOnly = false, TeamTypes eFromTeam = NO_TEAM);
@@ -747,11 +772,16 @@ public:
 
 	int getInvisibleVisibilityCount(TeamTypes eTeam, InvisibleTypes eInvisible) const;
 	bool isInvisibleVisible(TeamTypes eTeam, InvisibleTypes eInvisible) const;
+	// API_AREA_EFFECT_PROMOTIONS (ported from Community-Patch-DLL): visibility of units hidden by nearby-unit promotions
+	int getInvisibleVisibilityCountUnit(TeamTypes eTeam) const;
+	bool isInvisibleVisibleUnit(TeamTypes eTeam) const;
+	void changeInvisibleVisibilityCountUnit(TeamTypes eTeam, int iChange);
 	void changeInvisibleVisibilityCount(TeamTypes eTeam, InvisibleTypes eInvisible, int iChange);
 
 	int getNumUnits() const;
 	int GetNumCombatUnits();
 	CvUnit* getUnitByIndex(int iIndex) const;
+	CvUnit* GetFortress() const;
 	int getUnitIndex(CvUnit* pUnit) const;
 	void addUnit(CvUnit* pUnit, bool bUpdate = true);
 	void removeUnit(CvUnit* pUnit, bool bUpdate = true);
@@ -1029,6 +1059,7 @@ protected:
 	UnitHandle m_pCenterUnit;
 
 	short m_apaiInvisibleVisibilityCount[REALLY_MAX_TEAMS][NUM_INVISIBLE_TYPES];
+	short m_apaiInvisibleVisibilityUnitCount[REALLY_MAX_TEAMS];
 
 	int m_iArea;
 	int m_iLandmass;

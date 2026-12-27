@@ -6,6 +6,7 @@
 	All rights reserved. 
 	------------------------------------------------------------------------------------------------------- */
 #include "CvGameCoreDLLPCH.h"
+#include "CvBarbarianTribes.h"
 #include "CvGameCoreDLLUtil.h"
 #include "ICvDLLUserInterface.h"
 #include "CvGameCoreUtils.h"
@@ -678,7 +679,7 @@ CvGameReligions::FOUNDING_RESULT CvGameReligions::CanCreatePantheon(PlayerTypes 
 	CvPlayer& kPlayer = GET_PLAYER(ePlayer);
 	const int iFaith = kPlayer.GetFaith();
 
-	if(kPlayer.isMinorCiv())
+	if(kPlayer.isMinorCiv() || CvBarbarianTribes::HasEmpireRules(ePlayer))
 	{
 		return FOUNDING_INVALID_PLAYER;
 	}
@@ -1112,7 +1113,7 @@ void CvGameReligions::FoundReligion(PlayerTypes ePlayer, ReligionTypes eReligion
 	ApplyBeliefDiplomaticPrestige(ePlayer, eBelief4);
 #endif
 
-	if(szCustomName != NULL && strlen(szCustomName) <= sizeof(kReligion.m_szCustomName))
+	if(szCustomName != NULL && strlen(szCustomName) < sizeof(kReligion.m_szCustomName))
 	{
 		strcpy_s(kReligion.m_szCustomName, szCustomName);
 	}
@@ -1135,6 +1136,12 @@ void CvGameReligions::FoundReligion(PlayerTypes ePlayer, ReligionTypes eReligion
 	// Update game systems
 	kPlayer.UpdateReligion();
 	kPlayer.GetReligions()->SetFoundingReligion(false);
+
+	// Guizong: the newly chosen beliefs also join the overlord's religion
+	ShareBeliefWithOverlord(ePlayer, eBelief1);
+	ShareBeliefWithOverlord(ePlayer, eBelief2);
+	ShareBeliefWithOverlord(ePlayer, eBelief3);
+	ShareBeliefWithOverlord(ePlayer, eBelief4);
 
 	// Trait: all existing cities immediately follow the new religion
 	if (kPlayer.GetPlayerTraits()->IsNewCityAutomaticReligion())
@@ -1323,7 +1330,7 @@ CvGameReligions::FOUNDING_RESULT CvGameReligions::CanFoundReligion(PlayerTypes e
 		kReligion.m_Beliefs.AddBelief(eBelief4, NO_PLAYER);
 	}
 
-	if(szCustomName != NULL && strlen(szCustomName) <= sizeof(kReligion.m_szCustomName))
+	if(szCustomName != NULL && strlen(szCustomName) < sizeof(kReligion.m_szCustomName))
 	{
 		strcpy_s(kReligion.m_szCustomName, szCustomName);
 	}
@@ -1420,6 +1427,10 @@ void CvGameReligions::EnhanceReligion(PlayerTypes ePlayer, ReligionTypes eReligi
 	// Update game systems
 	UpdateAllCitiesThisReligion(eReligion);
 	kPlayer.UpdateReligion();
+
+	// Guizong: the enhancing beliefs also join the overlord's religion
+	ShareBeliefWithOverlord(ePlayer, eBelief1);
+	ShareBeliefWithOverlord(ePlayer, eBelief2);
 
 #if defined(MOD_EVENTS_FOUND_RELIGION)
 	if (MOD_EVENTS_FOUND_RELIGION) {
@@ -1615,6 +1626,9 @@ void CvGameReligions::AddReformationBelief(PlayerTypes ePlayer, ReligionTypes eR
 	UpdateAllCitiesThisReligion(eReligion);
 	kPlayer.UpdateReligion();
 
+	// Guizong: the reformation belief also joins the overlord's religion
+	ShareBeliefWithOverlord(ePlayer, eBelief1);
+
 #if defined(MOD_EVENTS_FOUND_RELIGION)
 	if (MOD_EVENTS_FOUND_RELIGION) {
 		GAMEEVENTINVOKE_HOOK(GAMEEVENT_ReligionReformed, ePlayer, eReligion, eBelief1);
@@ -1725,6 +1739,23 @@ bool CvGameReligions::AddBeliefToReligion(PlayerTypes ePlayer, ReligionTypes eRe
 	kPlayer.UpdateReligion();
 
 	return true;
+}
+
+//--------------------------------------------------------------------------------
+// Guizong: when a vassal picks a belief, a copy also joins the overlord's religion.
+// The vassal keeps its own copy; a belief the overlord already holds is skipped.
+void CvGameReligions::ShareBeliefWithOverlord(PlayerTypes ePlayer, BeliefTypes eBelief)
+{
+	if (!MOD_GLOBAL_SUZERAIN) return;
+	if (ePlayer == NO_PLAYER || eBelief == NO_BELIEF) return;
+
+	PlayerTypes eOverlord = GET_PLAYER(ePlayer).GetOverlord();
+	if (eOverlord == NO_PLAYER || eOverlord == ePlayer) return;
+
+	ReligionTypes eOverlordReligion = GetReligionCreatedByPlayer(eOverlord);
+	if (eOverlordReligion == NO_RELIGION) return;
+
+	AddBeliefToReligion(eOverlord, eOverlordReligion, eBelief);
 }
 
 #if defined(MOD_SP_UNIQUE_CITYSTATE)
@@ -2640,6 +2671,23 @@ int CvGameReligions::GetAdjacentCityReligiousPressure (ReligionTypes eReligion, 
 			iPressure *= (100 + iLeaguesMod);
 			iPressure /= 100;
 		}
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+		// Dao teaching: pressure spreads stronger from this player's cities.
+		if (MOD_GLOBAL_SUZERAIN)
+		{
+			CvPlayer& kSource = GET_PLAYER(pFromCity->getOwner());
+			if (kSource.HasDaoPerk(5))
+			{
+				int iDaoMod = GC.getDefineINT("TIANDAO_DAO_RELIGION_SPREAD", false);
+				if (iDaoMod > 0)
+				{
+					iPressure *= (100 + iDaoMod);
+					iPressure /= 100;
+				}
+			}
+		}
+#endif
 
 		// Building that boosts pressure from originating city?
 		int iModifier = pFromCity->GetCityReligions()->GetReligiousPressureModifier();
@@ -5718,7 +5766,7 @@ CvCity* CvReligionAI::ChooseMissionaryTargetCity(UnitHandle pUnit)
 	for(int iI = 0; iI < MAX_PLAYERS; iI++)
 	{
 		CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iI);
-		if(kPlayer.isAlive())
+		if(kPlayer.isAlive() && !CvBarbarianTribes::HasEmpireRules((PlayerTypes)iI))
 		{
 			// Loop through each of their cities
 			int iLoop;
@@ -7566,7 +7614,7 @@ int CvReligionAI::ScoreCityForMissionary(CvCity* pCity, UnitHandle pUnit)
 		iScore *= 2;
 	}
 
-	if (!GET_PLAYER(pCity->getOwner()).isMinorCiv())
+	if (!GET_PLAYER(pCity->getOwner()).isMinorCiv() && !GET_PLAYER(pCity->getOwner()).isBarbarian())
 	{
 		if (m_pPlayer->GetDiplomacyAI()->IsPlayerAgreeNotToConvert(pCity->getOwner()))
 		{
@@ -7729,7 +7777,7 @@ bool CvReligionAI::HaveNearbyConversionTarget(ReligionTypes eReligion, bool bCan
 		PlayerTypes ePlayer = (PlayerTypes)iPlayer;
 
 		// Must be someone else
-		if(ePlayer == m_pPlayer->GetID())
+		if(ePlayer == m_pPlayer->GetID() || CvBarbarianTribes::HasEmpireRules(ePlayer))
 		{
 			continue;
 

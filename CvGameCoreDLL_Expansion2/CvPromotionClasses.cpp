@@ -71,6 +71,23 @@ CvPromotionEntry::CvPromotionEntry():
 	m_iRangedFlankAttackModifierPercent(0),
 	m_iNearbyEnemyCombatMod(0),
 	m_iNearbyEnemyCombatRange(0),
+	m_iNearbyCityCombatMod(0),
+	m_iNearbyFriendlyCityCombatMod(0),
+	m_iNearbyEnemyCityCombatMod(0),
+	m_bIsNearbyPromotion(false),
+	m_iNearbyRange(0),
+	m_iGiveCombatMod(0),
+	m_iGiveHPHealedIfEnemyKilled(0),
+	m_iGiveExperiencePercent(0),
+	m_iGiveOutsideFriendlyLandsModifier(0),
+	m_iGiveDomain(NO_DOMAIN),
+	m_iGiveExtraAttacks(0),
+	m_iGiveDefenseMod(0),
+	m_bGiveInvisibility(false),
+	m_bGiveOnlyOnStartingTurn(false),
+	m_iNearbyHealEnemyTerritory(0),
+	m_iNearbyHealNeutralTerritory(0),
+	m_iNearbyHealFriendlyTerritory(0),
 	m_iOpenDefensePercent(0),
 	m_iRoughDefensePercent(0),
 	m_iExtraAttacks(0),
@@ -724,6 +741,26 @@ bool CvPromotionEntry::CacheResults(Database::Results& kResults, CvDatabaseUtili
 	m_iRangedFlankAttackModifierPercent = kResults.GetInt("RangedFlankAttackModifierPercent");
 	m_iNearbyEnemyCombatMod = kResults.GetInt("NearbyEnemyCombatMod");
 	m_iNearbyEnemyCombatRange = kResults.GetInt("NearbyEnemyCombatRange");
+	m_iNearbyCityCombatMod = kResults.GetInt("NearbyCityCombatMod");
+	m_iNearbyFriendlyCityCombatMod = kResults.GetInt("NearbyFriendlyCityCombatMod");
+	m_iNearbyEnemyCityCombatMod = kResults.GetInt("NearbyEnemyCityCombatMod");
+	m_bIsNearbyPromotion = kResults.GetBool("IsNearbyPromotion");
+	m_iNearbyRange = kResults.GetInt("NearbyRange");
+	m_iGiveCombatMod = kResults.GetInt("GiveCombatMod");
+	m_iGiveHPHealedIfEnemyKilled = kResults.GetInt("GiveHPHealedIfEnemyKilled");
+	m_iGiveExperiencePercent = kResults.GetInt("GiveExperiencePercent");
+	m_iGiveOutsideFriendlyLandsModifier = kResults.GetInt("GiveOutsideFriendlyLandsModifier");
+	{
+		const char* szGiveDomain = kResults.GetText("GiveDomain");
+		m_iGiveDomain = (szGiveDomain && szGiveDomain[0]) ? (int)GC.getInfoTypeForString(szGiveDomain, true) : NO_DOMAIN;
+	}
+	m_iGiveExtraAttacks = kResults.GetInt("GiveExtraAttacks");
+	m_iGiveDefenseMod = kResults.GetInt("GiveDefenseMod");
+	m_bGiveInvisibility = kResults.GetBool("GiveInvisibility");
+	m_bGiveOnlyOnStartingTurn = kResults.GetBool("GiveOnlyOnStartingTurn");
+	m_iNearbyHealEnemyTerritory = kResults.GetInt("NearbyHealEnemyTerritory");
+	m_iNearbyHealNeutralTerritory = kResults.GetInt("NearbyHealNeutralTerritory");
+	m_iNearbyHealFriendlyTerritory = kResults.GetInt("NearbyHealFriendlyTerritory");
 	m_iOpenDefensePercent = kResults.GetInt("OpenDefense");
 	m_iRoughDefensePercent = kResults.GetInt("RoughDefense");
 	m_iExtraAttacks = kResults.GetInt("ExtraAttacks");
@@ -974,6 +1011,24 @@ bool CvPromotionEntry::CacheResults(Database::Results& kResults, CvDatabaseUtili
 		pResults->Reset();
 	}
 
+	m_iNearbyEnemyStrengthPercent = kResults.GetInt("NearbyEnemyStrengthPercent");
+	m_iNearbyEnemyStrengthRange = kResults.GetInt("NearbyEnemyStrengthRange");
+	m_iRangedStrengthFromCombatPercent = kResults.GetInt("RangedStrengthFromCombatPercent");
+	m_iMoveShotDamagePercent = kResults.GetInt("MoveShotDamagePercent");
+	m_iImprovementPillageGoldModifier = kResults.GetInt("ImprovementPillageGoldModifier");
+	m_iImprovementPillageHeal = kResults.GetInt("ImprovementPillageHeal");
+	m_iCityAttackPillagePlots = kResults.GetInt("CityAttackPillagePlots");
+	m_iPillageExtraPlots = kResults.GetInt("PillageExtraPlots");
+	m_iCityAttackSiegeTurns = kResults.GetInt("CityAttackSiegeTurns");
+	m_iSiegeCaptureRadius = kResults.GetInt("SiegeCaptureRadius");
+	m_iSiegeCaptureDamage = kResults.GetInt("SiegeCaptureDamage");
+	m_iGarrisonedFortHeal = kResults.GetInt("GarrisonedFortHeal");
+	m_bNoAutoDisband = kResults.GetBool("NoAutoDisband");
+	m_bKeepBaseCombatOnUpgrade = kResults.GetBool("KeepBaseCombatOnUpgrade");
+	m_bUnitEffects = m_iNearbyEnemyStrengthPercent != 0 || m_iRangedStrengthFromCombatPercent != 0 || m_iMoveShotDamagePercent != 0 ||
+		m_iImprovementPillageGoldModifier != 0 || m_iImprovementPillageHeal != 0 || m_iCityAttackPillagePlots != 0 || m_iPillageExtraPlots != 0 ||
+		m_iCityAttackSiegeTurns != 0 || m_iSiegeCaptureRadius != 0 || m_iSiegeCaptureDamage != 0 || m_iGarrisonedFortHeal != 0 || m_bNoAutoDisband;
+
 	m_iFixDamagePerPromotionMod = kResults.GetInt("FixDamagePerPromotionMod");
 	m_iFixReducePerPromotionMod = kResults.GetInt("FixReducePerPromotionMod");
 
@@ -993,6 +1048,27 @@ bool CvPromotionEntry::CacheResults(Database::Results& kResults, CvDatabaseUtili
 	const int iNumRouteTypes = kUtility.MaxRows("Routes");
 
 	const char* szPromotionType = GetType();
+
+	// Resolve class and reward IDs once, in a fixed order even if multiple rewards match.
+	{
+		m_vKillRewards.clear();
+		const std::string strKey("UnitPromotions_KillRewards");
+		Database::Results* pResults = kUtility.GetResults(strKey);
+		if(!pResults)
+		{
+			pResults = kUtility.PrepareResults(strKey,
+				"SELECT c.ID AS ClassID, p.ID AS RewardID FROM UnitPromotions_KillRewards r "
+				"JOIN UnitClasses c ON c.Type = r.KilledUnitClassType "
+				"JOIN UnitPromotions p ON p.Type = r.GrantedPromotionType "
+				"WHERE r.PromotionType = ? ORDER BY c.ID, p.ID");
+		}
+		if(!pResults) return false;
+		pResults->Bind(1, szPromotionType);
+		while(pResults->Step())
+			m_vKillRewards.push_back(std::make_pair(pResults->GetInt("ClassID"), pResults->GetInt("RewardID")));
+		pResults->Reset();
+		m_bUnitEffects = m_bUnitEffects || !m_vKillRewards.empty();
+	}
 
 #if defined(MOD_PROMOTION_AURA_PROMOTION)
 	{
@@ -1155,6 +1231,8 @@ bool CvPromotionEntry::CacheResults(Database::Results& kResults, CvDatabaseUtili
 #if defined(MOD_PROMOTIONS_HALF_MOVE)
 		kUtility.InitializeArray(m_pbFeatureHalfMove, iNumFeatures, false);
 #endif
+		m_vbFeatureIgnoreTerrainCost.assign(iNumFeatures, false);
+		m_viFeatureFirstAttackDamage.assign(iNumFeatures, 0);
 		kUtility.InitializeArray(m_pbFeatureImpassable, iNumFeatures, false);
 
 		std::string sqlKey = "UnitPromotions_Features";
@@ -1188,6 +1266,10 @@ bool CvPromotionEntry::CacheResults(Database::Results& kResults, CvDatabaseUtili
 			const bool bHalfMove = pResults->GetBool("HalfMove");
 			m_pbFeatureHalfMove[iFeatureID] = bHalfMove;
 #endif
+
+			m_vbFeatureIgnoreTerrainCost[iFeatureID] = pResults->GetBool("IgnoreFeatureCost");
+			m_viFeatureFirstAttackDamage[iFeatureID] = pResults->GetInt("FirstAttackDamage");
+			m_bUnitEffects = m_bUnitEffects || m_vbFeatureIgnoreTerrainCost[iFeatureID] || m_viFeatureFirstAttackDamage[iFeatureID] != 0;
 
 			const bool bImpassable = pResults->GetBool("Impassable");
 			m_pbFeatureImpassable[iFeatureID] = bImpassable;
@@ -3800,6 +3882,18 @@ bool CvPromotionEntry::GetFeatureHalfMove(int i) const
 }
 #endif
 
+/// Use the underlying terrain cost when entering this feature.
+bool CvPromotionEntry::IsFeatureIgnoreTerrainCost(int i) const
+{
+	return i >= 0 && i < (int)m_vbFeatureIgnoreTerrainCost.size() && m_vbFeatureIgnoreTerrainCost[i];
+}
+
+/// Extra damage if the first attack originates on this feature.
+int CvPromotionEntry::GetFeatureFirstAttackDamage(int i) const
+{
+	return (i >= 0 && i < (int)m_viFeatureFirstAttackDamage.size()) ? m_viFeatureFirstAttackDamage[i] : 0;
+}
+
 /// Returns an array that indicates if a terrain type is impassable
 bool CvPromotionEntry::GetTerrainImpassable(int i) const
 {
@@ -4150,6 +4244,87 @@ int CvPromotionEntry::GetMeleeAttackCityReduceDamage() const
 int CvPromotionEntry::GetMeleeAttackUnitReduceDamage() const
 {
 	return m_iMeleeAttackUnitReduceDamage;
+}
+
+/// Is there anything here for CvUnit::UpdatePromotionEffects()?
+bool CvPromotionEntry::IsUnitEffects() const
+{
+	return m_bUnitEffects;
+}
+
+int CvPromotionEntry::GetNearbyEnemyStrengthPercent() const
+{
+	return m_iNearbyEnemyStrengthPercent;
+}
+
+int CvPromotionEntry::GetNearbyEnemyStrengthRange() const
+{
+	return m_iNearbyEnemyStrengthRange;
+}
+
+int CvPromotionEntry::GetRangedStrengthFromCombatPercent() const
+{
+	return m_iRangedStrengthFromCombatPercent;
+}
+
+int CvPromotionEntry::GetMoveShotDamagePercent() const
+{
+	return m_iMoveShotDamagePercent;
+}
+
+const std::vector<std::pair<int, int> >& CvPromotionEntry::GetKillRewards() const
+{
+	return m_vKillRewards;
+}
+
+int CvPromotionEntry::GetImprovementPillageGoldModifier() const
+{
+	return m_iImprovementPillageGoldModifier;
+}
+
+int CvPromotionEntry::GetImprovementPillageHeal() const
+{
+	return m_iImprovementPillageHeal;
+}
+
+int CvPromotionEntry::GetCityAttackPillagePlots() const
+{
+	return m_iCityAttackPillagePlots;
+}
+
+int CvPromotionEntry::GetPillageExtraPlots() const
+{
+	return m_iPillageExtraPlots;
+}
+
+int CvPromotionEntry::GetCityAttackSiegeTurns() const
+{
+	return m_iCityAttackSiegeTurns;
+}
+
+int CvPromotionEntry::GetSiegeCaptureRadius() const
+{
+	return m_iSiegeCaptureRadius;
+}
+
+int CvPromotionEntry::GetSiegeCaptureDamage() const
+{
+	return m_iSiegeCaptureDamage;
+}
+
+int CvPromotionEntry::GetGarrisonedFortHeal() const
+{
+	return m_iGarrisonedFortHeal;
+}
+
+bool CvPromotionEntry::IsNoAutoDisband() const
+{
+	return m_bNoAutoDisband;
+}
+
+bool CvPromotionEntry::IsKeepBaseCombatOnUpgrade() const
+{
+	return m_bKeepBaseCombatOnUpgrade;
 }
 
 int CvPromotionEntry::GetHeavyChargeAddMoves() const
@@ -4844,4 +5019,91 @@ void PromotionArrayHelpers::Write(FDataStream& kStream, const CvBitfield& kPromo
 			}
 		}
 	}
+}
+
+// Ported from Community-Patch-DLL: API_AREA_EFFECT_PROMOTIONS promotion fields
+//	--------------------------------------------------------------------------------
+int CvPromotionEntry::GetNearbyCityCombatMod() const
+{
+	return m_iNearbyCityCombatMod;
+}
+
+int CvPromotionEntry::GetNearbyFriendlyCityCombatMod() const
+{
+	return m_iNearbyFriendlyCityCombatMod;
+}
+
+int CvPromotionEntry::GetNearbyEnemyCityCombatMod() const
+{
+	return m_iNearbyEnemyCityCombatMod;
+}
+
+bool CvPromotionEntry::IsNearbyPromotion() const
+{
+	return m_bIsNearbyPromotion;
+}
+
+int CvPromotionEntry::GetNearbyRange() const
+{
+	return m_iNearbyRange;
+}
+
+int CvPromotionEntry::GetGiveCombatMod() const
+{
+	return m_iGiveCombatMod;
+}
+
+int CvPromotionEntry::GetGiveHPIfEnemyKilled() const
+{
+	return m_iGiveHPHealedIfEnemyKilled;
+}
+
+int CvPromotionEntry::GetGiveExperiencePercent() const
+{
+	return m_iGiveExperiencePercent;
+}
+
+int CvPromotionEntry::GetGiveOutsideFriendlyLandsModifier() const
+{
+	return m_iGiveOutsideFriendlyLandsModifier;
+}
+
+int CvPromotionEntry::GetGiveDomain() const
+{
+	return m_iGiveDomain;
+}
+
+int CvPromotionEntry::GetGiveExtraAttacks() const
+{
+	return m_iGiveExtraAttacks;
+}
+
+int CvPromotionEntry::GetGiveDefenseMod() const
+{
+	return m_iGiveDefenseMod;
+}
+
+bool CvPromotionEntry::IsGiveInvisibility() const
+{
+	return m_bGiveInvisibility;
+}
+
+bool CvPromotionEntry::IsGiveOnlyOnStartingTurn() const
+{
+	return m_bGiveOnlyOnStartingTurn;
+}
+
+int CvPromotionEntry::GetNearbyHealEnemyTerritory() const
+{
+	return m_iNearbyHealEnemyTerritory;
+}
+
+int CvPromotionEntry::GetNearbyHealNeutralTerritory() const
+{
+	return m_iNearbyHealNeutralTerritory;
+}
+
+int CvPromotionEntry::GetNearbyHealFriendlyTerritory() const
+{
+	return m_iNearbyHealFriendlyTerritory;
 }

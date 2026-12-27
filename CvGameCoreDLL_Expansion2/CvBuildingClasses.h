@@ -644,6 +644,10 @@ public:
 	int GetGlobalGrowthFoodNeededModifier() const;
 	int GetSecondCapitalsExtraScore() const;
 	int GetFoodKeptFromPollution() const;
+	int GetPlagueThresholdMod() const;
+	int GetPlagueTurnMod() const;
+	int GetPlagueThresholdModGlobal() const;
+	int GetPlagueTurnModGlobal() const;
 
 	int GetTradeRouteFromTheCityYields(YieldTypes eYieldTypes) const;
 	int GetTradeRouteFromTheCityYieldsPerEra(YieldTypes eYieldTypes) const;
@@ -1109,6 +1113,10 @@ private:
 	int m_iGlobalGrowthFoodNeededModifier = 0;
 	int m_iSecondCapitalsExtraScore = 0;
 	int m_iFoodKeptFromPollution = 0;
+	int m_iPlagueThresholdMod = 0;
+	int m_iPlagueTurnMod = 0;
+	int m_iPlagueThresholdModGlobal = 0;
+	int m_iPlagueTurnModGlobal = 0;
 
 	bool m_bCapitalOnly;
 	bool m_bOriginalCapitalOnly;

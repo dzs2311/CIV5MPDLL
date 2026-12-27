@@ -14,6 +14,7 @@
 #include "CvLuaCity.h"
 #include "CvLuaPlot.h"
 #include "CvLuaUnit.h"
+#include "../CvBarbarianTribes.h"
 #include "../CvMinorCivAI.h"
 #include "../CvUnitCombat.h"
 #include "../CvPromotionRank.h"
@@ -91,6 +92,7 @@ void CvLuaUnit::RegistStaticFunctions() {
 	REGIST_STATIC_FUNCTION(CvLuaUnit::lSetScenarioData);
 	REGIST_STATIC_FUNCTION(CvLuaUnit::lSetHasPromotion);
 	REGIST_STATIC_FUNCTION(CvLuaUnit::lSetDeployFromOperationTurn);
+	REGIST_STATIC_FUNCTION(CvLuaUnit::lSetBarbarianTribe);
 
 	REGIST_STATIC_FUNCTION(CvLuaUnit::lChangeCargoSpace);
 	REGIST_STATIC_FUNCTION(CvLuaUnit::lChangeDamage);
@@ -283,6 +285,8 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 
 	Method(FlavorValue);
 	Method(IsBarbarian);
+	Method(GetBarbarianTribe);
+	Method(SetBarbarianTribe);
 
 	Method(IsHuman);
 	Method(VisibilityRange);
@@ -755,6 +759,8 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 #endif
 	Method(IsNearSapper);
 	Method(GetNearbyImprovementModifier);
+	Method(GetNearbyCityBonusCombatMod);
+	Method(GetGiveCombatModToUnit);
 	Method(IsFriendlyUnitAdjacent);
 	Method(GetNumEnemyUnitsAdjacent);
 	Method(GetNumNearByEnemyUnitsAdjacent);
@@ -929,7 +935,7 @@ const char* CvLuaUnit::GetTypeName()
 //bool isNone();
 int CvLuaUnit::lIsNone(lua_State* L)
 {
-	const bool bDoesNotExist = (GetInstance(L, false) == NULL);
+	const bool bDoesNotExist = (GetInstance(L, 1, false) == NULL);
 	lua_pushboolean(L, bDoesNotExist);
 
 	return 1;
@@ -977,13 +983,36 @@ int CvLuaUnit::lUpgradeTo(lua_State* L)
 }
 #endif
 //------------------------------------------------------------------------------
+// Who killed or hurt a unit, from an optional script argument. Leaving it out has always meant player 0, and existing
+// rules may rely on that. A barbarian king changes sides when a player beats him, so for him it means nobody.
+static PlayerTypes GetCulprit(lua_State* L, int iArg, const CvUnit* pkUnit)
+{
+	if(lua_isnil(L, iArg) || (lua_isnone(L, iArg) && CvBarbarianTribes::IsKing(pkUnit)))
+		return NO_PLAYER;
+	return (PlayerTypes)lua_tointeger(L, iArg);
+}
+
+//------------------------------------------------------------------------------
 //void kill(bool bDelay, PlayerTypes ePlayer = NO_PLAYER);
 int CvLuaUnit::lKill(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 	const bool bDelay = lua_toboolean(L, 2);
-	const PlayerTypes ePlayer
-	    = (lua_isnil(L, 3))? NO_PLAYER : (PlayerTypes)lua_tointeger(L, 3);
+	const PlayerTypes ePlayer = GetCulprit(L, 3, pkUnit);
+
+	// Reject automatic disband before kill() sends notifications or invokes UnitPrekill.
+	// Explicitly attributed kills still go through.
+	if(pkUnit->IsCreatingProtectedUpgrade() && (lua_isnoneornil(L, 3) || ePlayer == NO_PLAYER))
+		return 0;
+
+	// The AI's city-capture cleanup uses Kill() with no arguments. Do not
+	// swallow explicit calls from other handlers of the same event.
+	if(lua_gettop(L) == 1 && CvBarbarianTribes::IsSpared(*pkUnit))
+		return 0;
+
+	// SP replaces obsolete barbarians with Kill() followed by InitUnit().
+	if(!bDelay && lua_isnoneornil(L, 3) && pkUnit->isBarbarian() && pkUnit->GetBarbarianTribe() >= 0)
+		CvBarbarianTribes::DoUnitDeleted(*pkUnit);
 
 	pkUnit->kill(bDelay, ePlayer);
 	return 0;
@@ -2377,6 +2406,28 @@ int CvLuaUnit::lIsBarbarian(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 	const bool bResult = pkUnit->isBarbarian();
+
+	lua_pushboolean(L, bResult);
+	return 1;
+}
+//------------------------------------------------------------------------------
+//int GetBarbarianTribe();
+// The ID in BarbarianKings of the king whom the unit follows, or -1
+int CvLuaUnit::lGetBarbarianTribe(lua_State* L)
+{
+	return BasicLuaMethod(L, &CvUnit::GetBarbarianTribe);
+}
+//------------------------------------------------------------------------------
+//bool SetBarbarianTribe(int iKing);
+// -1 = no tribe. Returns false and changes nothing for a tribe that does not exist, a unit that is not barbarian, and a king.
+// All computers of a multiplayer game have to call it, so the interface must send it like the other functions that change a unit.
+int CvLuaUnit::lSetBarbarianTribe(lua_State* L)
+{
+	CvUnit* pkUnit = GetInstance(L);
+	const int iKing = lua_isnumber(L, 2) ? lua_tointeger(L, 2) : -2;
+	const bool bResult = !CvBarbarianTribes::IsKing(pkUnit) && (iKing == -1 || (pkUnit->isBarbarian() && CvBarbarianTribes::FindTribe(iKing) != NULL));
+	if(bResult)
+		pkUnit->SetBarbarianTribe(iKing);
 
 	lua_pushboolean(L, bResult);
 	return 1;
@@ -3964,6 +4015,7 @@ int CvLuaUnit::lGetDamageFixValueToUnit(lua_State* L)
 	if(bIsAttack)
 	{
 		iResult += pkUnit->GetAttackInflictDamageChange();
+		iResult += pkUnit->GetFeatureFirstAttackDamage();
 		iResult += pkUnit->GetAttackInflictDamageChangeMaxHPPercent() * pkOtherUnit->GetMaxHitPoints() / 100;
 		iResult += pkUnit->GetOriginalCapitalDamageFixTotal();
 
@@ -4010,6 +4062,7 @@ int CvLuaUnit::lGetDamageFixValueToCity(lua_State* L)
 
 	int iResult = 0;
 	iResult += pkUnit->GetSiegeInflictDamageChange();
+	iResult += pkUnit->GetFeatureFirstAttackDamage();
 	iResult += pkUnit->GetOriginalCapitalDamageFixTotal();
 	iResult += pkUnit->GetOriginalCapitalSpecialDamageFixTotal() / 2;
 	iResult += pkUnit->GetFixDamagePerPromotionTotal() * pkUnit->GetNumPromotions() / 100;
@@ -5180,7 +5233,7 @@ int CvLuaUnit::lSetDamage(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 	const int iNewValue = lua_tointeger(L, 2);
-	const PlayerTypes ePlayer = (lua_isnil(L, 3))? NO_PLAYER : (PlayerTypes)lua_tointeger(L, 3);
+	const PlayerTypes ePlayer = GetCulprit(L, 3, pkUnit);
 	const bool bNotifyEntity = luaL_optint(L, 4, 1);
 
 #if defined(MOD_API_UNIT_STATS)
@@ -5197,7 +5250,7 @@ int CvLuaUnit::lChangeDamage(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 	const int iChange = lua_tointeger(L, 2);
-	const PlayerTypes ePlayer = (lua_isnil(L, 3))? NO_PLAYER : (PlayerTypes)lua_tointeger(L, 3);
+	const PlayerTypes ePlayer = GetCulprit(L, 3, pkUnit);
 #if defined(MOD_API_UNIT_STATS)
 	const int iUnit = (lua_isnil(L, 4))? -1 : lua_tointeger(L, 4);
 	
@@ -6287,6 +6340,27 @@ int CvLuaUnit::lIsNearSapper(lua_State* L)
 
 //------------------------------------------------------------------------------
 //bool GetNearbyImprovementModifier();
+//------------------------------------------------------------------------------
+//int GetNearbyCityBonusCombatMod();
+int CvLuaUnit::lGetNearbyCityBonusCombatMod(lua_State* L)
+{
+	CvUnit* pkUnit = GetInstance(L);
+
+	const int iResult = pkUnit->GetNearbyCityBonusCombatMod();
+	lua_pushinteger(L, iResult);
+	return 1;
+}
+//------------------------------------------------------------------------------
+//int GetGiveCombatModToUnit();
+int CvLuaUnit::lGetGiveCombatModToUnit(lua_State* L)
+{
+	CvUnit* pkUnit = GetInstance(L);
+
+	const int iResult = pkUnit->GetGiveCombatModToUnit();
+	lua_pushinteger(L, iResult);
+	return 1;
+}
+
 int CvLuaUnit::lGetNearbyImprovementModifier(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
@@ -6369,7 +6443,7 @@ int CvLuaUnit::lGetName(lua_State* L)
 int CvLuaUnit::lGetNameNoDesc(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
-	CvString name = pkUnit->getNameNoDesc();
+	CvString name = pkUnit->GetOwnName();
 	lua_pushstring(L, name.c_str());
 	return 1;
 }
@@ -6377,7 +6451,7 @@ int CvLuaUnit::lGetNameNoDesc(lua_State* L)
 int CvLuaUnit::lHasName(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
-	CvString name = pkUnit->getNameNoDesc();
+	CvString name = pkUnit->GetOwnName();
 	lua_pushboolean(L, !name.IsEmpty());
 	return 1;
 }
@@ -6387,7 +6461,7 @@ int CvLuaUnit::lGetNameKey(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 
-	lua_pushstring(L, pkUnit->getNameKey());
+	lua_pushstring(L, pkUnit->GetTypeNameKey());
 	return 1;
 }
 //------------------------------------------------------------------------------

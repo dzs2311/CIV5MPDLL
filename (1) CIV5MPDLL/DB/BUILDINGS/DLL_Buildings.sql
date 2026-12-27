@@ -442,6 +442,10 @@ alter table Buildings add LiberatedInfluence integer default 0;
 -- For World Power
 alter table Buildings add PlagueMod integer default 0;
 alter table Buildings add PlagueModGlobal integer default 0;
+alter table Buildings add PlagueThresholdMod integer default 0;
+alter table Buildings add PlagueTurnMod integer default 0;
+alter table Buildings add PlagueThresholdModGlobal integer default 0;
+alter table Buildings add PlagueTurnModGlobal integer default 0;
 
 create table Building_EnableUnitPurchase (
 	BuildingType text not null references Buildings(Type),

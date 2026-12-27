@@ -9,6 +9,7 @@
 #include "CustomMods.h"
 #include "CvCorruption.h"
 #include "CvGameCoreDLLPCH.h"
+#include "CvBarbarianTribes.h"
 #include "CvGlobals.h"
 #include "CvCity.h"
 #include "CvBuildingCityAura.h"
@@ -47,6 +48,7 @@
 
 #include "CvInfosSerializationHelper.h"
 #include "cvStopWatch.h"
+#include "CvTurnProfile.h"
 #include "CvCityManager.h"
 
 // include after all other headers
@@ -280,6 +282,8 @@ CvCity::CvCity() :
 	, m_iTradeRouteRiverBonusModifier(0)
 	, m_iSecondCapitalsExtraScore(0)
 	, m_iFoodKeptFromPollution(0)
+	, m_iCityPlagueThreshold(0)
+	, m_iCityPlagueTurn(0)
 	, m_iNumAllowsFoodTradeRoutes(0)
 	, m_iNumAllowsProductionTradeRoutes(0)
 #if defined(MOD_BUILDINGS_CITY_WORKING)
@@ -461,6 +465,7 @@ CvCity::CvCity() :
 	, m_paiNumBuildingClasses()
 	, m_paiNumActiveBuildingClasses()
 	, m_bActiveBuildingClassCountsValid(false)
+	, m_aiSieges("CvCity::m_aiSieges", m_syncArchive)
 {
 	OBJECT_ALLOCATED
 	FSerialization::citiesToCheck.insert(this);
@@ -853,6 +858,11 @@ void CvCity::init(int iID, PlayerTypes eOwner, int iX, int iY, bool bBumpUnits, 
 				if(pkMinorCivInfo->isFreeBuildingClass(iI))
 				{
 					eLoopBuilding = owningPlayer.GetCivBuilding((BuildingClassTypes)iI);
+					int iFreeBuildingType = pkMinorCivInfo->getFreeBuildingType(iI);
+					if(iFreeBuildingType != NO_BUILDING)
+					{
+						eLoopBuilding = (BuildingTypes)iFreeBuildingType;
+					}
 					if(eLoopBuilding != NO_BUILDING)
 					{
 						m_pCityBuildings->SetNumRealBuilding(eLoopBuilding, true);
@@ -1182,6 +1192,8 @@ void CvCity::reset(int iID, PlayerTypes eOwner, int iX, int iY, bool bConstructo
 	m_iTradeRouteRiverBonusModifier = 0;
 	m_iSecondCapitalsExtraScore = 0;
 	m_iFoodKeptFromPollution = 0;
+	m_iCityPlagueThreshold = 0;
+	m_iCityPlagueTurn = 0;
 	m_iNumAllowsFoodTradeRoutes = 0;
 	m_iNumAllowsProductionTradeRoutes = 0;
 #if defined(MOD_BUILDINGS_CITY_WORKING)
@@ -1228,6 +1240,7 @@ void CvCity::reset(int iID, PlayerTypes eOwner, int iX, int iY, bool bConstructo
 	m_iThingsProduced = 0;
 	m_iDemandResourceCounter = 0;
 	m_iResistanceTurns = 0;
+	m_aiSieges.reset();
 	m_iRazingTurns = 0;
 	m_iCountExtraLuxuries = 0;
 	m_iCheapestPlotInfluence = 0;
@@ -2091,10 +2104,9 @@ void CvCity::PreKill()
 }
 
 //	--------------------------------------------------------------------------------
-void CvCity::PostKill(bool bCapital, CvPlot* pPlot, PlayerTypes eOwner)
+// Static, because the city has already been deleted
+void CvCity::PostKill(bool bCapital, CvPlot* pPlot, PlayerTypes eOwner, int iWorkPlotDistance)
 {
-	VALIDATE_OBJECT
-
 	CvPlayer& owningPlayer = GET_PLAYER(eOwner);
 
 	// Recompute Happiness
@@ -2120,7 +2132,7 @@ void CvCity::PostKill(bool bCapital, CvPlot* pPlot, PlayerTypes eOwner)
 	}
 
 #if defined(MOD_GLOBAL_CITY_WORKING)
-	GC.getMap().updateWorkingCity(pPlot,getWorkPlotDistance()*2);
+	GC.getMap().updateWorkingCity(pPlot,iWorkPlotDistance*2);
 #else	
 	GC.getMap().updateWorkingCity(pPlot,NUM_CITY_RINGS*2);
 #endif
@@ -2131,7 +2143,7 @@ void CvCity::PostKill(bool bCapital, CvPlot* pPlot, PlayerTypes eOwner)
 		owningPlayer.disassembleSpaceship(pPlot);
 #endif
 		owningPlayer.findNewCapital();
-		owningPlayer.SetHasLostCapital(true, getOwner());
+		owningPlayer.SetHasLostCapital(true, eOwner);
 		GET_TEAM(owningPlayer.getTeam()).resetVictoryProgress();
 	}
 
@@ -2234,13 +2246,17 @@ void CvCity::kill()
 		pkGameTrade->ClearAllCityTradeRoutes(plot());
 #endif
 	}
-	GET_PLAYER(getOwner()).deleteCity(m_iID);
+	const int iWorkPlotDistance = getWorkPlotDistance();
+	GET_PLAYER(eOwner).deleteCity(iCityID);
+	// Direct destruction has no conqueror. Transfers go through CvPlayer::acquireCity instead.
+	if(eOwner == BARBARIAN_PLAYER)
+		CvBarbarianTribes::DoCityLost(iCityID, NO_PLAYER);
 	ModEvents::OnCityDestroyed(GET_PLAYER(eOwner), iCityID);
 	GET_PLAYER(eOwner).GetCityConnections()->Update();
 	kDeferHooks.Flush();
 
 	// clean up
-	PostKill(bCapital, pPlot, eOwner);
+	PostKill(bCapital, pPlot, eOwner, iWorkPlotDistance);
 }
 
 //	--------------------------------------------------------------------------------
@@ -2253,6 +2269,7 @@ CvPlayer* CvCity::GetPlayer()
 //	--------------------------------------------------------------------------------
 void CvCity::doTurn()
 {
+	CvTurnProfile::Scope _turnProfileCityTurn("city.doTurn", GC.getGame().getGameTurn(), getOwner());
 	AI_PERF_FORMAT("City-AI-perf.csv", ("CvCity::doTurn, Turn %03d, %s, %s,", GC.getGame().getElapsedGameTurns(), GetPlayer()->getCivilizationShortDescription(), getName().c_str()) );
 
 	VALIDATE_OBJECT
@@ -2285,72 +2302,13 @@ void CvCity::doTurn()
 	{
 		CvAssertMsg(m_iDamage <= GetMaxHitPoints(), "Somehow a city has more damage than hit points. Please show this to a gameplay programmer immediately.");
 
-		int iHitsHealed = GC.getCITY_HIT_POINTS_HEALED_PER_TURN();
-		if(isCapital() && !GET_PLAYER(getOwner()).isMinorCiv())
-		{
-			iHitsHealed++;
-		}
-		int iBuildingDefense = m_pCityBuildings->GetBuildingDefense();
-		int iBuildingDefenseMod = 100 + m_pCityBuildings->GetBuildingDefenseMod() + GET_PLAYER(m_eOwner).getCityDefenseModifierGlobal();
-		iBuildingDefense *= iBuildingDefenseMod;
-		iBuildingDefense /= 100;
-		iHitsHealed += iBuildingDefense / 500;
-
-
-		//cities heal much faster if process defense
-
 #if defined(MOD_ROG_CORE)
 		for (int iPlayerLoop = 0; iPlayerLoop < MAX_MAJOR_CIVS; iPlayerLoop++)
 		{
 			ChangeNumTimesAttackedThisTurn((PlayerTypes)iPlayerLoop, (-1 * GetNumTimesAttackedThisTurn((PlayerTypes)iPlayerLoop)));
 		}
-
-		if (getProductionProcess() != NO_PROCESS)
-		{
-			CvProcessInfo* pkProcessInfo = GC.getProcessInfo(getProductionProcess());
-			if (pkProcessInfo && pkProcessInfo->getDefenseValue() != 0)
-			{
-				int iPile = getYieldRate(YIELD_PRODUCTION, false) * pkProcessInfo->getDefenseValue();
-				iHitsHealed += iPile / 100;
-			}
-		}
-
-		iHitsHealed += getExtraDamageHeal();
 #endif
-		iHitsHealed += getExtraDamageHealPercent() * GetMaxHitPoints() / 100;
-
-#if defined(MOD_SP_UNIQUE_CITYSTATE)
-		if (MOD_SP_UNIQUE_CITYSTATE)
-		{
-			// Valletta: if an enemy combatant's owner is allied/friendly with a city-state that has this UA,
-			// and that enemy has >= threshold combat units in this city's inner ring, the city cannot heal
-			int iSiegeCount[MAX_PLAYERS] = { 0 };
-			for (int iI = 1; iI <= 6; iI++)   // inner ring = plotCity indices 1..6
-			{
-				CvPlot* pPlot = plotCity(getX(), getY(), iI);
-				if (pPlot == NULL) continue;
-				for (int iU = 0; iU < pPlot->getNumUnits(); iU++)
-				{
-					CvUnit* pUnit = pPlot->getUnitByIndex(iU);
-					if (pUnit && pUnit->IsCombatUnit() && GET_TEAM(getTeam()).isAtWar(pUnit->getTeam()))
-						iSiegeCount[pUnit->getOwner()]++;
-				}
-			}
-			for (int iP = 0; iP < MAX_PLAYERS; iP++)
-			{
-				if (iSiegeCount[iP] <= 0) continue;
-				CvPlayerCityStateUA* pUA = GET_PLAYER((PlayerTypes)iP).GetPlayerCityStateUA();
-				int iThreshold = pUA ? pUA->GetEnemyCityNoHealBesiegeCount() : 0;
-				if (iThreshold > 0 && iSiegeCount[iP] >= iThreshold)
-				{
-					iHitsHealed = 0;
-					break;
-				}
-			}
-		}
-#endif
-
-		changeDamage(-iHitsHealed);
+		changeDamage(-GetHealingPerTurn());
 	}
 	if(getDamage() < 0)
 	{
@@ -2393,11 +2351,20 @@ void CvCity::doTurn()
 	// city turn, before the city strategy and the citizen AI read them.
 	GetCityCitizens()->RefreshBlockades(true);
 
-	GetCityStrategyAI()->DoTurn();
+	{
+		CvTurnProfile::Scope _turnProfileCityStrategy("city.strategy_ai", GC.getGame().getGameTurn(), getOwner());
+		GetCityStrategyAI()->DoTurn();
+	}
 
-	GetCityCitizens()->DoTurn();
+	{
+		CvTurnProfile::Scope _turnProfileCityCitizens("city.citizens", GC.getGame().getGameTurn(), getOwner());
+		GetCityCitizens()->DoTurn();
+	}
 
-	AI_doTurn();
+	{
+		CvTurnProfile::Scope _turnProfileCityAI("city.ai_turn", GC.getGame().getGameTurn(), getOwner());
+		AI_doTurn();
+	}
 
 	bool bRazed = DoRazingTurn();
 
@@ -2406,15 +2373,31 @@ void CvCity::doTurn()
 		DoResistanceTurn();
 		DoReligionFounderChange();
 
-		bool bAllowNoProduction = !doCheckProduction();
+		bool bAllowNoProduction;
+		{
+			CvTurnProfile::Scope _turnProfileCityCheckProduction("city.check_production", GC.getGame().getGameTurn(), getOwner());
+			bAllowNoProduction = !doCheckProduction();
+		}
 
-		doGrowth();
+		{
+			CvTurnProfile::Scope _turnProfileCityGrowth("city.growth", GC.getGame().getGameTurn(), getOwner());
+			doGrowth();
+		}
 
-		DoUpdateIndustrialRouteToCapital();
+		{
+			CvTurnProfile::Scope _turnProfileCityIndustrialRoute("city.industrial_route", GC.getGame().getGameTurn(), getOwner());
+			DoUpdateIndustrialRouteToCapital();
+		}
 
-		doProduction(bAllowNoProduction);
+		{
+			CvTurnProfile::Scope _turnProfileCityProduction("city.production", GC.getGame().getGameTurn(), getOwner());
+			doProduction(bAllowNoProduction);
+		}
 
-		doDecay();
+		{
+			CvTurnProfile::Scope _turnProfileCityDecay("city.decay", GC.getGame().getGameTurn(), getOwner());
+			doDecay();
+		}
 
 #if defined(MOD_INTERNATIONAL_IMMIGRATION_FOR_SP)
 		SetCanDoImmigration(true);
@@ -2422,6 +2405,7 @@ void CvCity::doTurn()
 
 
 		{
+			CvTurnProfile::Scope _turnProfileCityImprovement("city.improvement", GC.getGame().getGameTurn(), getOwner());
 			AI_PERF_FORMAT_NESTED("City-AI-perf.csv", ("doImprovement, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), GetPlayer()->getCivilizationShortDescription(), getName().c_str()) );
 #if defined(MOD_GLOBAL_CITY_WORKING)
 			for(iI = 0; iI < GetNumWorkablePlots(); iI++)
@@ -2445,7 +2429,10 @@ void CvCity::doTurn()
 		}
 
 		// Following function also looks at WLTKD stuff
-		DoTestResourceDemanded();
+		{
+			CvTurnProfile::Scope _turnProfileCityResourceDemanded("city.resource_demanded", GC.getGame().getGameTurn(), getOwner());
+			DoTestResourceDemanded();
+		}
 
 		// Culture accumulation
 		if(getJONSCulturePerTurn() > 0)
@@ -2488,9 +2475,15 @@ void CvCity::doTurn()
 			}
 		}
 
-		updateStrengthValue();
+		{
+			CvTurnProfile::Scope _turnProfileCityStrength("city.strength", GC.getGame().getGameTurn(), getOwner());
+			updateStrengthValue();
+		}
 
-		DoNearbyEnemy();
+		{
+			CvTurnProfile::Scope _turnProfileCityNearbyEnemy("city.nearby_enemy", GC.getGame().getGameTurn(), getOwner());
+			DoNearbyEnemy();
+		}
 
 #if !defined(NO_ACHIEVEMENTS)
 		//Check for Achievements
@@ -2612,8 +2605,14 @@ void CvCity::doTurn()
 		}
 #endif
 		// XXX
+
+		// Keep the last turn of siege active through healing, growth and production.
+		DoSiegeTurn();
 	}
-	ModEvents::OnCityTurn(*this);
+	{
+		CvTurnProfile::Scope _turnProfileCityModEvents("city.mod_events", GC.getGame().getGameTurn(), getOwner());
+		ModEvents::OnCityTurn(*this);
+	}
 }
 
 
@@ -2648,7 +2647,7 @@ bool CvCity::canBeSelected() const
 
 
 //	--------------------------------------------------------------------------------
-void CvCity::updateYield(bool bRecalcPlotYields)
+void CvCity::updateYield(bool bRecalcPlotYields, bool bUpdateNonPlotYields)
 {
 	VALIDATE_OBJECT
 		if (bRecalcPlotYields)
@@ -2670,7 +2669,8 @@ void CvCity::updateYield(bool bRecalcPlotYields)
 				}
 			}
 		}
-	UpdateAllNonPlotYields();
+	if (bUpdateNonPlotYields)
+		UpdateAllNonPlotYields();
 }
 
 
@@ -3481,7 +3481,7 @@ bool CvCity::canTrain(UnitTypes eUnit, bool bContinue, bool bTestVisible, bool b
 
 #if defined(MOD_TROOPS_AND_CROPS_FOR_SP)
 		//when lacking Troops, can't built combat unit
-		if(GET_PLAYER(getOwner()).IsLackingTroops() && (pkUnitEntry->GetCombat() > 0 || pkUnitEntry->GetRangedCombat() > 0) && !pkUnitEntry->IsNoTroops())
+		if(!CvBarbarianTribes::HasEmpireRules(getOwner()) && GET_PLAYER(getOwner()).IsLackingTroops() && (pkUnitEntry->GetCombat() > 0 || pkUnitEntry->GetRangedCombat() > 0) && !pkUnitEntry->IsNoTroops())
 		{
 			GC.getGame().BuildCannotPerformActionHelpText(toolTipSink, "TXT_KEY_NO_ACTION_LACKING_TROOPS");
 			if(toolTipSink == NULL)
@@ -3575,6 +3575,43 @@ bool CvCity::canConstruct(BuildingTypes eBuilding, bool bContinue, bool bTestVis
 	{
 		return false;
 	}
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// A wonder placed in an overlord's reward pool is reserved: only that
+	// overlord, or a vassal it explicitly approved, may build it.
+	if (MOD_GLOBAL_SUZERAIN)
+	{
+		BuildingClassTypes eBuildingClass = (BuildingClassTypes)pkBuildingInfo->GetBuildingClassType();
+		CvBuildingClassInfo* pBuildingClass = GC.getBuildingClassInfo(eBuildingClass);
+		if (pBuildingClass != NULL && isWorldWonderClass(*pBuildingClass))
+		{
+			PlayerTypes eCityOwner = getOwner();
+			PlayerTypes eOverlord = kPlayer.GetOverlord();
+
+			if (eOverlord != NO_PLAYER)
+			{
+				if (!GET_PLAYER(eOverlord).CanVassalBuildWonder(eCityOwner, eBuilding))
+					return false;
+			}
+			else
+			{
+				for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+				{
+					PlayerTypes eOther = (PlayerTypes)i;
+					if (eOther == eCityOwner) continue;
+
+					CvPlayer& kOther = GET_PLAYER(eOther);
+					if (!kOther.isAlive()) continue;
+
+					for (int j = 0; j < kOther.GetVassalWonderPoolCount(); j++)
+					{
+						if (kOther.GetVassalWonderPoolEntry(j) == (int)eBuilding)
+							return false;
+					}
+				}
+			}
+		}
+	}
+#endif
 
 	if(pkBuildingInfo->IsNoPuppet() && IsPuppet() && !kPlayer.GetPlayerTraits()->IsNoAnnexing())
 	{
@@ -6263,6 +6300,14 @@ int CvCity::GetFaithPurchaseCost(UnitTypes eUnit, bool bIncludeBeliefDiscounts)
 					}
 #endif
 
+#if defined(MOD_GLOBAL_SUZERAIN)
+					// Dao insight grace: faith may buy any great person.
+					if (MOD_GLOBAL_SUZERAIN && kPlayer.HasDaoFaithGreatPeople())
+					{
+						bAllUnlockedByBelief = true;
+					}
+#endif
+
 #if defined(MOD_RELIGION_POLICY_BRANCH_FAITH_GP)
 					if (MOD_RELIGION_POLICY_BRANCH_FAITH_GP)
 					{
@@ -6594,6 +6639,18 @@ int CvCity::GetFaithPurchaseCost(BuildingTypes eBuilding)
 
 	// Cost goes up in later eras
 	iCost = pkBuildingInfo->GetFaithCost();
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Dao abundance: world wonders may be bought with faith, priced from their
+	// production cost. Regular buildings without a FaithCost stay unbuyable.
+	if (iCost <= 0 && GET_PLAYER(getOwner()).HasDaoPerk(8)
+		&& isWorldWonderClass(pkBuildingInfo->GetBuildingClassInfo()))
+	{
+		int iMultiplier = GC.getDefineINT("SUZERAIN_DAO_WONDER_FAITH_MULTIPLIER", false);
+		if (iMultiplier <= 0) iMultiplier = 2;
+		iCost = getProductionNeeded(eBuilding) * iMultiplier;
+	}
+#endif
 	int iTraitCost = GET_PLAYER(getOwner()).GetPlayerTraits()->GetBuildingClassFaithCost((BuildingClassTypes)pkBuildingInfo->GetBuildingClassType());
 	if(iTraitCost > 0 && iCost > 0) iCost = std::min(iTraitCost, iCost);
 	else if(iTraitCost > 0) iCost = iTraitCost;
@@ -6841,6 +6898,12 @@ int CvCity::getProductionModifier(UnitTypes eUnit, CvString* toolTipSink) const
 	int iMultiplier = getGeneralProductionModifiers(toolTipSink);
 
 	iMultiplier += thisPlayer.getProductionModifier(eUnit, toolTipSink);
+
+	if(isBarbarian() && CvBarbarianTribes::IsEnabled())
+	{
+		// Unlike other cities, theirs never grow, so new eras have to make up for the higher costs of units
+		iMultiplier += GC.getBARBARIAN_CITY_UNIT_PRODUCTION_MODIFIER() + GC.getBARBARIAN_CITY_UNIT_PRODUCTION_MODIFIER_PER_ERA() * max(0, (int)thisPlayer.GetCurrentEra());
+	}
 
 	int iTempMod;
 
@@ -8234,6 +8297,8 @@ void CvCity::processBuilding(BuildingTypes eBuilding, int iChange, bool bFirst, 
 		ChangeTradeRouteRiverBonusModifier(pBuildingInfo->GetTradeRouteRiverBonusModifier() * iChange);
 		ChangeSecondCapitalsExtraScore(pBuildingInfo->GetSecondCapitalsExtraScore() * iChange);
 		ChangeFoodKeptFromPollution(pBuildingInfo->GetFoodKeptFromPollution() * iChange);
+		ChangeCityPlagueThreshold(pBuildingInfo->GetPlagueThresholdMod() * iChange);
+		ChangeCityPlagueTurn(pBuildingInfo->GetPlagueTurnMod() * iChange);
 		ChangeNumAllowsFoodTradeRoutes(pBuildingInfo->AllowsFoodTradeRoutes() ? iChange : 0);
 		ChangeNumAllowsProductionTradeRoutes(pBuildingInfo->AllowsProductionTradeRoutes() ? iChange : 0);
 #if defined(MOD_BUILDINGS_CITY_WORKING)
@@ -9045,7 +9110,8 @@ void CvCity::UpdateReligion(ReligionTypes eNewMajority)
 	m_bUpdatingReligion = true;
 #endif
 
-	updateYield();
+	// core_refresh rebuilds the non-plot yields after the religion values change; only the plot pass is needed here.
+	updateYield(true, false);
 
 	// Reset city level yields
 	for(int iYield = 0; iYield < NUM_YIELD_TYPES; iYield++)
@@ -9761,6 +9827,19 @@ int CvCity::growthThreshold() const
 	}
 #endif
 
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Dao diligence: lower the food needed for growth.
+	if (MOD_GLOBAL_SUZERAIN && GET_PLAYER(getOwner()).HasDaoPerk(1))
+	{
+		int iDaoMod = GC.getDefineINT("SUZERAIN_DAO_GROWTH_COST", false);
+		if (iDaoMod > 0)
+		{
+			iNumFoodNeeded *= (100 - iDaoMod);
+			iNumFoodNeeded /= 100;
+		}
+	}
+#endif
+
 	return (iNumFoodNeeded);
 }
 
@@ -10302,6 +10381,7 @@ int CvCity::getPopulation() const
 //  the CityCitizens unassigned worker value.
 void CvCity::setPopulation(int iNewValue, bool bReassignPop /* = true */)
 {
+	CvTurnProfile::Scope _turnProfileSetPopulation("city.set_population", GC.getGame().getGameTurn(), getOwner());
 	VALIDATE_OBJECT
 	int iOldPopulation;
 	
@@ -10381,9 +10461,15 @@ void CvCity::setPopulation(int iNewValue, bool bReassignPop /* = true */)
 		GET_TEAM(getTeam()).changeTotalPopulation(getPopulation() - iOldPopulation);
 		GC.getGame().changeTotalPopulation(getPopulation() - iOldPopulation);
 
-		plot()->updateYield();
+		{
+			CvTurnProfile::Scope _turnProfileSetPopYield("setpop.update_yield", GC.getGame().getGameTurn(), getOwner());
+			plot()->updateYield();
+		}
 
-		UpdateReligion(GetCityReligions()->GetReligiousMajority());
+		{
+			CvTurnProfile::Scope _turnProfileSetPopReligion("setpop.update_religion", GC.getGame().getGameTurn(), getOwner());
+			UpdateReligion(GetCityReligions()->GetReligiousMajority());
+		}
 
 		ChangeBaseYieldRateFromMisc(YIELD_SCIENCE, (iNewValue - iOldPopulation) * GC.getSCIENCE_PER_POPULATION());
 
@@ -10397,6 +10483,7 @@ void CvCity::setPopulation(int iNewValue, bool bReassignPop /* = true */)
 				// Need to Add Citizens
 				for(int iNewPopLoop = 0; iNewPopLoop < iPopChange; iNewPopLoop++)
 				{
+					CvTurnProfile::Scope _turnProfileSetPopAddCitizen("setpop.add_citizen", GC.getGame().getGameTurn(), getOwner());
 					GetCityCitizens()->DoAddBestCitizenFromUnassigned();
 				}
 			}
@@ -10404,6 +10491,7 @@ void CvCity::setPopulation(int iNewValue, bool bReassignPop /* = true */)
 
 		setLayoutDirty(true);
 		{
+			CvTurnProfile::Scope _turnProfileSetPopEvent("setpop.pop_changed_event", GC.getGame().getGameTurn(), getOwner());
 			auto_ptr<ICvCity1> pkDllCity(new CvDllCity(this));
 			gDLL->GameplayCityPopulationChanged(pkDllCity.get(), iNewValue);
 		}
@@ -10417,12 +10505,21 @@ void CvCity::setPopulation(int iNewValue, bool bReassignPop /* = true */)
 		}
 
 		// Update Unit Maintenance for the player
-		kPlayer.UpdateUnitProductionMaintenanceMod();
+		{
+			CvTurnProfile::Scope _turnProfileSetPopUnitMaint("setpop.unit_maint_mod", GC.getGame().getGameTurn(), getOwner());
+			kPlayer.UpdateUnitProductionMaintenanceMod();
+		}
 
-		kPlayer.DoUpdateHappiness();
+		{
+			CvTurnProfile::Scope _turnProfileSetPopHappiness("setpop.happiness", GC.getGame().getGameTurn(), getOwner());
+			kPlayer.DoUpdateHappiness();
+		}
 
 		//updateGenericBuildings();
-		updateStrengthValue();
+		{
+			CvTurnProfile::Scope _turnProfileSetPopStrength("setpop.strength", GC.getGame().getGameTurn(), getOwner());
+			updateStrengthValue();
+		}
 
 #ifdef MOD_GLOBAL_CITY_SCALES
 		if (MOD_GLOBAL_CITY_SCALES)
@@ -10445,7 +10542,10 @@ void CvCity::setPopulation(int iNewValue, bool bReassignPop /* = true */)
 		args->Push(iNewValue);
 
 		bool bResult;
-		LuaSupport::CallHook(pkScriptSystem, "SetPopulation", args.get(), bResult);
+		{
+			CvTurnProfile::Scope _turnProfileSetPopLua("setpop.lua_hook", GC.getGame().getGameTurn(), getOwner());
+			LuaSupport::CallHook(pkScriptSystem, "SetPopulation", args.get(), bResult);
+		}
 	}
 }
 
@@ -10459,7 +10559,10 @@ void CvCity::changePopulation(int iChange, bool bReassignPop)
 	setPopulation(getPopulation() + iChange, bReassignPop);
 
 	// Update the religious system
-	GetCityReligions()->DoPopulationChange(iChange);
+	{
+		CvTurnProfile::Scope _turnProfilePopReligion("city.population_religion", GC.getGame().getGameTurn(), getOwner());
+		GetCityReligions()->DoPopulationChange(iChange);
+	}
 }
 
 
@@ -11863,6 +11966,26 @@ void CvCity::ChangeFoodKeptFromPollution(int iChange)
 	VALIDATE_OBJECT
 	m_iFoodKeptFromPollution += iChange;
 }
+int CvCity::GetCityPlagueThreshold() const
+{
+	VALIDATE_OBJECT
+	return m_iCityPlagueThreshold + GET_PLAYER(getOwner()).GetPlagueThresholdModGlobal();
+}
+void CvCity::ChangeCityPlagueThreshold(int iChange)
+{
+	VALIDATE_OBJECT
+	m_iCityPlagueThreshold += iChange;
+}
+int CvCity::GetCityPlagueTurn() const
+{
+	VALIDATE_OBJECT
+	return m_iCityPlagueTurn + GET_PLAYER(getOwner()).GetPlagueTurnModGlobal();
+}
+void CvCity::ChangeCityPlagueTurn(int iChange)
+{
+	VALIDATE_OBJECT
+	m_iCityPlagueTurn += iChange;
+}
 //	--------------------------------------------------------------------------------
 bool CvCity::IsAllowsFoodTradeRoutes()
 {
@@ -12634,6 +12757,152 @@ void CvCity::changeNukeModifier(int iChange)
 }
 
 //	--------------------------------------------------------------------------------
+// Each player can maintain one siege. Use one synced vector so cities without
+// an active siege never allocate per-player state.
+namespace
+{
+	enum CitySiegeField
+	{
+		SIEGE_ATTACKER, SIEGE_TURNS, SIEGE_RADIUS, SIEGE_DAMAGE, NUM_SIEGE_FIELDS
+	};
+}
+
+// Hit points this city could recover on its next turn (offset zero), or
+// later in a projected siege. A full city may still take damage before then.
+int CvCity::GetHealingPerTurn(int iTurnsAhead) const
+{
+	VALIDATE_OBJECT
+	if(GetSiegeTurns() > iTurnsAhead)
+		return 0;
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+	if(HasPlague() && (GetPlagueTurns() <= 0 || GetPlagueTurns() > iTurnsAhead))
+		return 0;
+#endif
+
+	int iHitsHealed = GC.getCITY_HIT_POINTS_HEALED_PER_TURN();
+	if(isCapital() && !GET_PLAYER(getOwner()).isMinorCiv())
+	{
+		iHitsHealed++;
+	}
+	int iBuildingDefense = m_pCityBuildings->GetBuildingDefense();
+	int iBuildingDefenseMod = 100 + m_pCityBuildings->GetBuildingDefenseMod() + GET_PLAYER(m_eOwner).getCityDefenseModifierGlobal();
+	iBuildingDefense *= iBuildingDefenseMod;
+	iBuildingDefense /= 100;
+	iHitsHealed += iBuildingDefense / 500;
+
+#if defined(MOD_ROG_CORE)
+	if (getProductionProcess() != NO_PROCESS)
+	{
+		CvProcessInfo* pkProcessInfo = GC.getProcessInfo(getProductionProcess());
+		if (pkProcessInfo && pkProcessInfo->getDefenseValue() != 0)
+		{
+			int iPile = getYieldRate(YIELD_PRODUCTION, false) * pkProcessInfo->getDefenseValue();
+			iHitsHealed += iPile / 100;
+		}
+	}
+
+	iHitsHealed += getExtraDamageHeal();
+#endif
+	iHitsHealed += getExtraDamageHealPercent() * GetMaxHitPoints() / 100;
+
+#if defined(MOD_SP_UNIQUE_CITYSTATE)
+	if (MOD_SP_UNIQUE_CITYSTATE)
+	{
+		// Valletta: if an enemy combatant's owner is allied/friendly with a city-state that has this UA,
+		// and that enemy has >= threshold combat units in this city's inner ring, the city cannot heal
+		int iSiegeCount[MAX_PLAYERS] = { 0 };
+		for (int iI = 1; iI <= 6; iI++)   // inner ring = plotCity indices 1..6
+		{
+			CvPlot* pPlot = plotCity(getX(), getY(), iI);
+			if (pPlot == NULL) continue;
+			for (int iU = 0; iU < pPlot->getNumUnits(); iU++)
+			{
+				CvUnit* pUnit = pPlot->getUnitByIndex(iU);
+				if (pUnit && pUnit->IsCombatUnit() && GET_TEAM(getTeam()).isAtWar(pUnit->getTeam()))
+					iSiegeCount[pUnit->getOwner()]++;
+			}
+		}
+		for (int iP = 0; iP < MAX_PLAYERS; iP++)
+		{
+			if (iSiegeCount[iP] <= 0) continue;
+			CvPlayerCityStateUA* pUA = GET_PLAYER((PlayerTypes)iP).GetPlayerCityStateUA();
+			int iThreshold = pUA ? pUA->GetEnemyCityNoHealBesiegeCount() : 0;
+			// Dao war grace: a besieged city stops healing while besiegers remain.
+			if (GET_PLAYER((PlayerTypes)iP).HasDaoSiegeNoHeal() || (iThreshold > 0 && iSiegeCount[iP] >= iThreshold))
+				return 0;
+		}
+	}
+#endif
+
+	return iHitsHealed;
+}
+
+void CvCity::ApplySiege(PlayerTypes eAttacker, int iTurns, int iRadius, int iDamage)
+{
+	VALIDATE_OBJECT
+	if(iTurns <= 0 || eAttacker < 0 || eAttacker >= MAX_PLAYERS || eAttacker == getOwner())
+		return;
+
+	size_t i = 0;
+	while(i < m_aiSieges.size() && m_aiSieges[i + SIEGE_ATTACKER] != eAttacker)
+		i += NUM_SIEGE_FIELDS;
+
+	if(i == m_aiSieges.size())
+	{
+		m_aiSieges.resize(i + NUM_SIEGE_FIELDS);
+		m_aiSieges.setAt(i + SIEGE_ATTACKER, eAttacker);
+	}
+
+	// Refresh the attacking player's record, never add turns or damage.
+	m_aiSieges.setAt(i + SIEGE_TURNS, iTurns);
+	m_aiSieges.setAt(i + SIEGE_RADIUS, max(0, iRadius));
+	m_aiSieges.setAt(i + SIEGE_DAMAGE, max(0, iDamage));
+	UpdateResistanceBanner();
+}
+
+bool CvCity::GetSiegeCaptureEffect(PlayerTypes eAttacker, int& iRadius, int& iDamage) const
+{
+	VALIDATE_OBJECT
+	iRadius = iDamage = 0;
+	for(size_t i = 0; i < m_aiSieges.size(); i += NUM_SIEGE_FIELDS)
+	{
+		if(m_aiSieges[i + SIEGE_ATTACKER] == eAttacker)
+		{
+			iRadius = m_aiSieges[i + SIEGE_RADIUS];
+			iDamage = m_aiSieges[i + SIEGE_DAMAGE];
+			return iDamage > 0;
+		}
+	}
+	return false;
+}
+
+void CvCity::DoSiegeTurn()
+{
+	if(m_aiSieges.size() == 0)
+		return;
+
+	for(size_t i = m_aiSieges.size(); i > 0; )
+	{
+		i -= NUM_SIEGE_FIELDS;
+		const int iTurns = m_aiSieges[i + SIEGE_TURNS] - 1;
+		if(iTurns > 0)
+			m_aiSieges.setAt(i + SIEGE_TURNS, iTurns);
+		else
+		{
+			for(int j = 0; j < NUM_SIEGE_FIELDS; ++j)
+				m_aiSieges.erase(i);
+		}
+	}
+	UpdateResistanceBanner();
+}
+
+void CvCity::UpdateResistanceBanner()
+{
+	auto_ptr<ICvCity1> pCity = GC.WrapCityPointer(this);
+	DLLUI->SetSpecificCityInfoDirty(pCity.get(), CITY_UPDATE_TYPE_BANNER);
+}
+
+//	--------------------------------------------------------------------------------
 bool CvCity::IsResistance() const
 {
 	VALIDATE_OBJECT
@@ -12644,7 +12913,15 @@ bool CvCity::IsResistance() const
 int CvCity::GetResistanceTurns() const
 {
 	VALIDATE_OBJECT
-	return m_iResistanceTurns;
+	return max((int)m_iResistanceTurns, GetSiegeTurns());
+}
+
+int CvCity::GetSiegeTurns() const
+{
+	int iTurns = 0;
+	for(size_t i = 0; i < m_aiSieges.size(); i += NUM_SIEGE_FIELDS)
+		iTurns = max(iTurns, m_aiSieges[i + SIEGE_TURNS]);
+	return iTurns;
 }
 
 //	--------------------------------------------------------------------------------
@@ -12653,10 +12930,10 @@ void CvCity::ChangeResistanceTurns(int iChange)
 	VALIDATE_OBJECT
 	if(iChange != 0)
 	{
-		m_iResistanceTurns += iChange;
-
-		auto_ptr<ICvCity1> pCity = GC.WrapCityPointer(this);
-		DLLUI->SetSpecificCityInfoDirty(pCity.get(), CITY_UPDATE_TYPE_BANNER);
+		// A caller may clear occupation with -GetResistanceTurns(), which
+		// also includes any longer siege. Never make the native timer negative.
+		m_iResistanceTurns = max(0, m_iResistanceTurns + iChange);
+		UpdateResistanceBanner();
 	}
 }
 
@@ -12664,7 +12941,7 @@ void CvCity::ChangeResistanceTurns(int iChange)
 void CvCity::DoResistanceTurn()
 {
 	VALIDATE_OBJECT
-	if(IsResistance())
+	if(m_iResistanceTurns > 0)
 	{
 		ChangeResistanceTurns(-1);
 	}
@@ -14954,6 +15231,31 @@ int CvCity::getBaseYieldRateModifier(YieldTypes eIndex, int iExtra, CvString* to
 	// note: player->invalidateYieldRankCache() must be called for anything that is checked here
 	// so if any extra checked things are added here, the cache needs to be invalidated
 
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Mandate punishment: the punished civ's cities lose a share of food and production.
+	if (owner.IsUnderMandatePunishment())
+	{
+		int iPenalty = 0;
+		if (eIndex == YIELD_FOOD)
+			iPenalty = GC.getDefineINT("SUZERAIN_MANDATE_TIANFA_FOOD_PERCENT", false);
+		else if (eIndex == YIELD_PRODUCTION)
+			iPenalty = GC.getDefineINT("SUZERAIN_MANDATE_TIANFA_PRODUCTION_PERCENT", false);
+
+		if (iPenalty > 0)
+			iModifier -= iPenalty;
+	}
+#endif
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Resource monopoly: the overlord and its vassals share the per-resource
+	// yield bonuses.
+	{
+		PlayerTypes eOverlord = owner.GetOverlord();
+		CvPlayer& kPoolOwner = (eOverlord != NO_PLAYER) ? GET_PLAYER(eOverlord) : owner;
+		iModifier += kPoolOwner.GetMonopolyYieldBonus(eIndex);
+	}
+#endif
+
 	return std::max(0, iModifier);
 }
 
@@ -15271,6 +15573,28 @@ int CvCity::getBaseYieldRate(YieldTypes eIndex, const bool bIgnoreFromOtherYield
 			if (leftHealth < 0)
 			{
 				iValue += leftHealth;
+			}
+		}
+	}
+#endif
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Observatory: each vassal adds science in a city that has one.
+	if (MOD_GLOBAL_SUZERAIN && eIndex == YIELD_SCIENCE)
+	{
+		CvString sBuildingType = GC.getDefineSTRING("SUZERAIN_OBSERVATORY_BUILDING", false);
+		if (!sBuildingType.empty())
+		{
+			BuildingTypes eObs = (BuildingTypes)GC.getInfoTypeForString(sBuildingType.c_str(), true);
+			if (eObs != NO_BUILDING && GetCityBuildings()->GetNumBuilding(eObs) > 0)
+			{
+				int iVassals = (int)GET_PLAYER(getOwner()).GetVassals().size();
+				if (iVassals > 0)
+				{
+					int iPerVassal = GC.getDefineINT("SUZERAIN_OBSERVATORY_SCIENCE_PER_VASSAL", false);
+					if (iPerVassal > 0)
+						iValue += iVassals * iPerVassal;
+				}
 			}
 		}
 	}
@@ -17445,7 +17769,16 @@ bool CvCity::isRevealed(TeamTypes eIndex, bool bDebug) const
 		CvAssertMsg(eIndex >= 0, "eIndex expected to be >= 0");
 		CvAssertMsg(eIndex < MAX_TEAMS, "eIndex expected to be < MAX_TEAMS");
 
-		return m_abRevealed[eIndex];
+		if (m_abRevealed[eIndex]) return true;
+#if defined(MOD_GLOBAL_SUZERAIN)
+		if (MOD_GLOBAL_SUZERAIN)
+		{
+			const std::vector<int>& vSources = GET_TEAM(eIndex).GetVassalVisionSources();
+			for (size_t i = 0; i < vSources.size(); i++)
+				if (m_abRevealed[vSources[i]]) return true;
+		}
+#endif
+		return false;
 	}
 }
 
@@ -17457,7 +17790,7 @@ bool CvCity::setRevealed(TeamTypes eIndex, bool bNewValue)
 	CvAssertMsg(eIndex >= 0, "eIndex expected to be >= 0");
 	CvAssertMsg(eIndex < MAX_TEAMS, "eIndex expected to be < MAX_TEAMS");
 
-	if(isRevealed(eIndex, false) != bNewValue)
+	if(m_abRevealed[eIndex] != bNewValue)
 	{
 		m_abRevealed.setAt(eIndex, bNewValue);
 
@@ -18184,6 +18517,11 @@ void CvCity::setDamage(int iValue, bool noMessage)
 		iValue = 0;
 	else if(iValue > GetMaxHitPoints())
 		iValue = GetMaxHitPoints();
+
+	// Block healing, including scripted heals. Keep the mandatory HP clamp
+	// and the one-HP recovery after a non-capturing attacker sacks the city.
+	if(m_aiSieges.size() != 0 && iValue < getDamage() && iValue < GetMaxHitPoints() - 1)
+		return;
 
 	if(iValue != getDamage())
 	{
@@ -20097,6 +20435,11 @@ int CvCity::CreateUnit(UnitTypes eUnitType, bool bIsGold, bool bIsFaith, UnitAIT
 	}
 	CvUnitEntry & pkUnitInfo = pUnit->getUnitInfo();
 
+	if(isBarbarian())
+	{
+		CvBarbarianTribes::DoUnitTrained(*this, pUnit);
+	}
+
 #if defined(MOD_SP_UNIQUE_CITYSTATE)
 	// Belgrade UA: ally-built military units gain XP; purchases (gold/faith) do not apply
 	if (MOD_SP_UNIQUE_CITYSTATE && !bIsGold && !bIsFaith)
@@ -20270,6 +20613,18 @@ int CvCity::CreateUnit(UnitTypes eUnitType, bool bIsGold, bool bIsFaith, UnitAIT
 		}
 		
 	}
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Chronicle: count units actually trained in a province (purchases excluded).
+	if (MOD_GLOBAL_SUZERAIN && !bIsGold && !bIsFaith && GC.getGame().getGameTurn() > 0)
+	{
+		int iProv = thisPlayer.GetCityProvince(GetID());
+		if (iProv >= 0)
+			thisPlayer.AddProvinceReport(iProv,
+				CvPlayer::SuzerainReportType("SUZERAIN_REPORT_UNIT_TRAINED", 15), eUnitType, pUnit->GetID());
+	}
+#endif
+
 	return pUnit->GetID();
 }
 
@@ -20336,6 +20691,17 @@ bool CvCity::CreateBuilding(BuildingTypes eBuildingType)
 	{
 		kPlayer.ChangeNumWorldWondersBuilt(1);
 	}
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Chronicle: count buildings acquired by a province city.
+	if (MOD_GLOBAL_SUZERAIN && GC.getGame().getGameTurn() > 0)
+	{
+		int iProv = kPlayer.GetCityProvince(GetID());
+		if (iProv >= 0)
+			kPlayer.AddProvinceReport(iProv,
+				CvPlayer::SuzerainReportType("SUZERAIN_REPORT_BUILDING_BUILT", 14), eBuildingType, 0);
+	}
+#endif
 
 	return true;
 }
@@ -20742,8 +21108,19 @@ bool CvCity::IsCanPurchase(bool bTestPurchaseCost, bool bTestTrainable, UnitType
 		{
 			if(bTestPurchaseCost)
 			{
-				// Trying to buy something when you don't have enough money!!
-				if(iGoldCost > GET_PLAYER(getOwner()).GetTreasury()->GetGold())
+				// Trying to buy something when you don't have enough money!
+				long long iAvailableGold = GET_PLAYER(getOwner()).GetTreasury()->GetGold();
+#if defined(MOD_GLOBAL_SUZERAIN)
+				// A province's own treasury can cover its purchases.
+				if (MOD_GLOBAL_SUZERAIN)
+				{
+					CvPlayer& kOwner = GET_PLAYER(getOwner());
+					int iProv = kOwner.GetCityProvince(GetID());
+					if (iProv >= 0 && !kOwner.IsCapitalProvince(iProv))
+						iAvailableGold += kOwner.GetProvinceTreasury(iProv);
+				}
+#endif
+				if(iGoldCost > iAvailableGold)
 					return false;
 			}
 		}
@@ -21093,6 +21470,21 @@ void CvCity::Purchase(UnitTypes eUnitType, BuildingTypes eBuildingType, ProjectT
 			kPlayer.GetTreasury()->LogExpenditure((CvString)GC.getProjectInfo(eProjectType)->GetText(), iGoldCost, 2);
 		}
 
+#if defined(MOD_GLOBAL_SUZERAIN)
+		// Let the province pay first; the national treasury only covers the rest.
+		bool bProvincePaid = false;
+		if (MOD_GLOBAL_SUZERAIN && iGoldCost > 0)
+		{
+			int iProv = kPlayer.GetCityProvince(GetID());
+			if (iProv >= 0 && !kPlayer.IsCapitalProvince(iProv)
+				&& kPlayer.GetProvinceTreasury(iProv) >= iGoldCost
+				&& kPlayer.SpendProvinceTreasury(iProv, iGoldCost))
+			{
+				bProvincePaid = true;
+			}
+		}
+		if (!bProvincePaid)
+#endif
 		kPlayer.GetTreasury()->ChangeGold(-iGoldCost);
 
 		bool bResult = false;
@@ -21486,7 +21878,11 @@ void CvCity::doGrowth()
 		return;
 	}
 
-	int iDiff = foodDifferenceTimes100();
+	int iDiff;
+	{
+		CvTurnProfile::Scope _turnProfileGrowthDiff("growth.food_diff", GC.getGame().getGameTurn(), getOwner());
+		iDiff = foodDifferenceTimes100();
+	}
 
 	if(iDiff < 0)
 	{
@@ -21502,15 +21898,27 @@ void CvCity::doGrowth()
 		}
 	}
 
-	changeFoodTimes100(iDiff);
-	changeFoodKept(iDiff/100);
+	{
+		CvTurnProfile::Scope _turnProfileGrowthFoodUpdate("growth.food_update", GC.getGame().getGameTurn(), getOwner());
+		changeFoodTimes100(iDiff);
+		changeFoodKept(iDiff/100);
+	}
 
-	int iGrowthThreshold = growthThreshold();
-	setFoodKept(range(getFoodKept(), 0, ((iGrowthThreshold * getMaxFoodKeptPercent()) / 100)));
+	int iGrowthThreshold;
+	{
+		CvTurnProfile::Scope _turnProfileGrowthThreshold("growth.threshold", GC.getGame().getGameTurn(), getOwner());
+		iGrowthThreshold = growthThreshold();
+		setFoodKept(range(getFoodKept(), 0, ((iGrowthThreshold * getMaxFoodKeptPercent()) / 100)));
+	}
 
 	int iLoopTime = 1;
 #ifdef MOD_GLOBAL_UNLIMITED_ONE_TURN_GROWTH
 	if (MOD_GLOBAL_UNLIMITED_ONE_TURN_GROWTH) iLoopTime = 1000;
+#endif
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Dao diligence: a food surplus can grow the city repeatedly in one turn.
+	if (MOD_GLOBAL_SUZERAIN && GET_PLAYER(getOwner()).HasDaoPerk(1))
+		iLoopTime = 1000;
 #endif
 	while (getFood() >= iGrowthThreshold && iLoopTime--)
 	{
@@ -21520,9 +21928,15 @@ void CvCity::doGrowth()
 			break;
 		}
 
-		changeFood(-(std::max(0, (iGrowthThreshold - getFoodKept()))));
-		changePopulation(1);
-		iGrowthThreshold = growthThreshold();
+		{
+			CvTurnProfile::Scope _turnProfileGrowthChangeFood("growth.change_food", GC.getGame().getGameTurn(), getOwner());
+			changeFood(-(std::max(0, (iGrowthThreshold - getFoodKept()))));
+		}
+		{
+			CvTurnProfile::Scope _turnProfileGrowthChangePopulation("growth.change_pop", GC.getGame().getGameTurn(), getOwner());
+			changePopulation(1);
+			iGrowthThreshold = growthThreshold();
+		}
 
 		// Only show notification if the city is small
 		if(getPopulation() <= GC.getMAX_POPULATION_INCREASE_NOTIOFACATION())
@@ -21541,6 +21955,7 @@ void CvCity::doGrowth()
 
 	if (getFood() < 0)
 	{
+		CvTurnProfile::Scope _turnProfileGrowthStarve("growth.starve", GC.getGame().getGameTurn(), getOwner());
 		changeFood(-(getFood()));
 
 		if(getPopulation() > 1)
@@ -21568,6 +21983,10 @@ bool CvCity::doCheckProduction()
 
 	CvPlayerAI& thisPlayer = GET_PLAYER(getOwner());
 
+	// All barbarians are one player, and camps soon have as many ships of one class as a player may have. The cities of barbarian kings train
+	// without that limit (CvPlayer::canTrain), so their orders must not lose their production to it either
+	const bool bBarbarianCity = isBarbarian() && CvBarbarianTribes::IsEnabled();
+
 	int iNumUnitInfos = GC.getNumUnitInfos();
 	{
 		AI_PERF_FORMAT_NESTED("City-AI-perf.csv", ("CvCity::doCheckProduction_Unit, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), GetPlayer()->getCivilizationShortDescription(), getName().c_str()) );
@@ -21580,7 +21999,7 @@ bool CvCity::doCheckProduction()
 				int iUnitProduction = getUnitProduction(eUnit);
 				if(iUnitProduction > 0)
 				{
-					if(thisPlayer.isProductionMaxedUnitClass((UnitClassTypes)(pkUnitInfo)->GetUnitClassType()))
+					if(!bBarbarianCity && thisPlayer.isProductionMaxedUnitClass((UnitClassTypes)(pkUnitInfo)->GetUnitClassType()))
 					{
 						iProductionGold = ((iUnitProduction * iMaxedUnitGoldPercent) / 100);
 
@@ -21818,6 +22237,15 @@ void CvCity::doProduction(bool bAllowNoProduction)
 
 	int iMaxProductionCount = 1;
 	iMaxProductionCount += GET_PLAYER(getOwner()).getPolicyModifiers(POLICYMOD_CITY_EXTRA_PRODUCTION_COUNT);
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Dao industry: more projects may finish per city per turn.
+	if (MOD_GLOBAL_SUZERAIN && GET_PLAYER(getOwner()).HasDaoPerk(2))
+	{
+		int iExtra = GC.getDefineINT("SUZERAIN_DAO_MULTI_BUILD_COUNT", false);
+		if (iExtra > 0)
+			iMaxProductionCount += iExtra;
+	}
+#endif
 #ifdef MOD_GLOBAL_UNLIMITED_ONE_TURN_PRODUCTION
 	if (MOD_GLOBAL_UNLIMITED_ONE_TURN_PRODUCTION) iMaxProductionCount += 4;
 #endif
@@ -22546,6 +22974,14 @@ void CvCity::read(FDataStream& kStream)
 	MOD_SERIALIZE_READ(170, kStream, m_iReligiousUnrestModifier, 0);
 	MOD_SERIALIZE_READ(170, kStream, m_iClassDivideUnrestModifier, 0);
 	MOD_SERIALIZE_READ(170, kStream, m_iEthnicConflictUnrestModifier, 0);
+	MOD_SERIALIZE_READ(173, kStream, m_iCityPlagueThreshold, 0);
+	MOD_SERIALIZE_READ(173, kStream, m_iCityPlagueTurn, 0);
+	if(uiVersion >= 7)
+	{
+		kStream >> m_aiSieges;
+		if(m_aiSieges.size() % NUM_SIEGE_FIELDS != 0 || m_aiSieges.size() > MAX_PLAYERS * NUM_SIEGE_FIELDS)
+			m_aiSieges.reset();
+	}
 
 	// The active class counter is derived state and is rebuilt lazily on first use, once the
 	// whole game state (including team techs/obsolete building counts) is available.
@@ -22559,7 +22995,7 @@ void CvCity::write(FDataStream& kStream) const
 	VALIDATE_OBJECT
 
 	// Current version number
-	uint uiVersion = 6;
+	uint uiVersion = 7;
 	kStream << uiVersion;
 	MOD_SERIALIZE_INIT_WRITE(kStream);
 
@@ -22942,6 +23378,9 @@ void CvCity::write(FDataStream& kStream) const
 	MOD_SERIALIZE_WRITE(kStream, m_iReligiousUnrestModifier);
 	MOD_SERIALIZE_WRITE(kStream, m_iClassDivideUnrestModifier);
 	MOD_SERIALIZE_WRITE(kStream, m_iEthnicConflictUnrestModifier);
+	MOD_SERIALIZE_WRITE(kStream, m_iCityPlagueThreshold);
+	MOD_SERIALIZE_WRITE(kStream, m_iCityPlagueTurn);
+	kStream << m_aiSieges;
 }
 
 
@@ -26891,7 +27330,7 @@ void CvCity::SetPlagueType(int iValue)
 		m_iPlagueType = iValue;
 	}
 }
-bool CvCity::HasPlague()
+bool CvCity::HasPlague() const
 {
 	return(m_iPlagueType >= 0);
 }

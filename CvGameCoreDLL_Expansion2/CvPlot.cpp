@@ -7,6 +7,7 @@
 	------------------------------------------------------------------------------------------------------- */
 
 #include "CvGameCoreDLLPCH.h"
+#include "CvBarbarianTribes.h"
 #include "CvPlot.h"
 #include "CvCity.h"
 #include "CvUnit.h"
@@ -372,6 +373,10 @@ void CvPlot::reset(int iX, int iY, bool bConstructorCall)
 			m_apaiInvisibleVisibilityCount[iI][iJ] = 0;
 		}
 	}
+	for(int iI = 0; iI < REALLY_MAX_TEAMS; ++iI)
+	{
+		m_apaiInvisibleVisibilityUnitCount[iI] = 0;
+	}
 
 	m_kArchaeologyData.Reset();
 
@@ -730,6 +735,11 @@ void CvPlot::updateVisibility()
 					gDLL->GameplayUnitVisibility(pDllUnit.get(), (pLoopUnit->getTeam() == eActiveTeam)?true:isInvisibleVisible(eActiveTeam, eInvisibleType), true, 0.01f);
 #endif
 				}
+				if (MOD_API_AREA_EFFECT_PROMOTIONS && pLoopUnit->IsHiddenByNearbyUnit(this))
+				{
+					auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
+					gDLL->GameplayUnitVisibility(pDllUnit.get(), (pLoopUnit->getTeam() == eActiveTeam) ? true : isInvisibleVisibleUnit(eActiveTeam), true, 0.01f);
+				}
 			}
 		}
 
@@ -754,6 +764,11 @@ void CvPlot::updateVisibility()
 #else
 						gDLL->GameplayUnitVisibility(pDllUnit.get(), (pLoopUnit->getTeam() == eActiveTeam)?true:isInvisibleVisible(eActiveTeam, eInvisibleType), true, 0.01f);
 #endif
+					}
+					if (MOD_API_AREA_EFFECT_PROMOTIONS && pLoopUnit->IsHiddenByNearbyUnit(this))
+					{
+						auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
+						gDLL->GameplayUnitVisibility(pDllUnit.get(), (pLoopUnit->getTeam() == eActiveTeam) ? true : isInvisibleVisibleUnit(eActiveTeam), true, 0.01f);
 					}
 				}
 			}
@@ -2944,8 +2959,16 @@ bool CvPlot::canBuild(BuildTypes eBuild, PlayerTypes ePlayer, bool bTestVisible,
 				// Gifts for minors can ignore borders requirements
 				if(bTestPlotOwner)
 				{
+					// Some builds work outside our lands whatever the improvement says, also in the lands of our enemies
+					if(thisBuildInfo.IsOutsideBorders())
+					{
+						if (getTeam() != eTeam && getTeam() != NO_TEAM && !GET_TEAM(eTeam).isAtWar(getTeam()))
+						{
+							return false;
+						}
+					}
 					// Outside Borders - Can be built in or outside our lands, but not in other lands
-					if(pkImprovement->IsOutsideBorders())
+					else if(pkImprovement->IsOutsideBorders())
 					{
 						if (getTeam() != eTeam && getTeam() != NO_TEAM)
 						{
@@ -4284,7 +4307,12 @@ bool CvPlot::isFriendlyCityOrPassableImprovement(PlayerTypes ePlayer, bool, cons
 		// Not a city or a fort
 		return false;
 	}
-	
+
+	// Barbarians have no friendly territory, but their ships can still use their own cities
+	if (pPlotCity && pPlotCity->getOwner() == ePlayer && CvBarbarianTribes::HasEmpireRules(ePlayer)) {
+		return true;
+	}
+
 	if (IsFriendlyTerritory(ePlayer)) {
 		// In friendly lands (ours, an allied CS or a major with open borders)
 
@@ -10348,19 +10376,20 @@ PlotVisibilityChangeResult CvPlot::changeVisibilityCount(TeamTypes eTeam, int iC
 
 		if(bAlwaysSeeInvisible)
 		{
+			changeInvisibleVisibilityCountUnit(eTeam, iChange);
 			for(int iI = 0; iI < NUM_INVISIBLE_TYPES; iI++)
 			{
 				changeInvisibleVisibilityCount(eTeam, (InvisibleTypes) iI, iChange);
 			}
 		}
 
-		if(bOldVisible != isVisible(eTeam))
+		if(bOldVisible != (getVisibilityCount(eTeam) > 0))
 		{
 			// We couldn't see the Plot before but we can now
-			if(isVisible(eTeam))
+			if(getVisibilityCount(eTeam) > 0)
 			{
 				eResult = VISIBILITY_CHANGE_TO_VISIBLE;
-				bool bOldRevealed = isRevealed(eTeam);
+				bool bOldRevealed = m_bfRevealed.GetBit(eTeam);
 #if defined(MOD_API_EXTENSIONS)
 				if (!setRevealed(eTeam, true, pUnit))	// Change to revealed, returns true if the visibility was changed
 #else
@@ -10444,12 +10473,44 @@ PlotVisibilityChangeResult CvPlot::changeVisibilityCount(TeamTypes eTeam, int iC
 				updateCenterUnit();
 			}
 		}
+#if defined(MOD_GLOBAL_SUZERAIN)
+		const TeamTypes eActiveTeam = GC.getGame().getActiveTeam();
+		if (MOD_GLOBAL_SUZERAIN && bOldVisible != (getVisibilityCount(eTeam) > 0) && eActiveTeam != NO_TEAM && eActiveTeam != eTeam)
+		{
+			const std::vector<int>& vSources = GET_TEAM(eActiveTeam).GetVassalVisionSources();
+			if (std::find(vSources.begin(), vSources.end(), (int)eTeam) != vSources.end())
+			{
+				updateSymbols();
+				updateFog(true);
+				updateVisibility();
+				updateCenterUnit();
+			}
+		}
+#endif
 	}
 
 	return eResult;
 }
 
 //	--------------------------------------------------------------------------------
+TeamTypes CvPlot::getRevealedSourceTeam(TeamTypes eTeam) const
+{
+#if defined(MOD_GLOBAL_SUZERAIN)
+	if (MOD_GLOBAL_SUZERAIN)
+	{
+		const std::vector<int>& vSources = GET_TEAM(eTeam).GetVassalVisionSources();
+		for (size_t i = 0; i < vSources.size(); i++)
+			if (getVisibilityCount((TeamTypes)vSources[i]) > 0)
+				return (TeamTypes)vSources[i];
+		if (!m_bfRevealed.GetBit(eTeam))
+			for (size_t i = 0; i < vSources.size(); i++)
+				if (m_bfRevealed.GetBit((TeamTypes)vSources[i]))
+					return (TeamTypes)vSources[i];
+	}
+#endif
+	return eTeam;
+}
+
 PlayerTypes CvPlot::getRevealedOwner(TeamTypes eTeam, bool bDebug) const
 {
 	if(bDebug && GC.getGame().isDebugMode())
@@ -10461,7 +10522,7 @@ PlayerTypes CvPlot::getRevealedOwner(TeamTypes eTeam, bool bDebug) const
 		CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
 		CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
 
-		return (PlayerTypes)m_aiRevealedOwner[eTeam];
+		return getRevealedOwner(eTeam);
 	}
 }
 
@@ -10490,7 +10551,7 @@ PlayerTypes CvPlot::getRevealedOwner(TeamTypes eTeam) const
 	CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
 	CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
 
-	return (PlayerTypes)m_aiRevealedOwner[eTeam];
+	return (PlayerTypes)m_aiRevealedOwner[getRevealedSourceTeam(eTeam)];
 }
 
 
@@ -10519,7 +10580,7 @@ bool CvPlot::setRevealedOwner(TeamTypes eTeam, PlayerTypes eNewValue)
 	CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
 	CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
 
-	if(getRevealedOwner(eTeam, false) != eNewValue)
+	if(m_aiRevealedOwner[eTeam] != eNewValue)
 	{
 		m_aiRevealedOwner[eTeam] = eNewValue;
 
@@ -10778,7 +10839,7 @@ bool CvPlot::setRevealed(TeamTypes eTeam, bool bNewValue, bool bTerrainOnly, Tea
 #endif
 {
 	int iI;
-	if (bNewValue && !isRevealed(eTeam))  
+	if (bNewValue && !m_bfRevealed.GetBit(eTeam))
 {
 #if defined(MOD_API_EXTENSIONS)
     if (pUnit != NULL)  
@@ -10836,7 +10897,7 @@ bool CvPlot::setRevealed(TeamTypes eTeam, bool bNewValue, bool bTerrainOnly, Tea
 	ICvUserInterface2* pInterface =  GC.GetEngineUserInterface();
 
 	bool bVisbilityUpdated = false;
-	if(isRevealed(eTeam) != bNewValue)
+	if(m_bfRevealed.GetBit(eTeam) != bNewValue)
 	{
 
 		uint uiOldHash = GetVisibilityHash(eTeam);
@@ -11218,7 +11279,7 @@ bool CvPlot::setRevealed(TeamTypes eTeam, bool bNewValue, bool bTerrainOnly, Tea
 	{
 		bool bVisibilityChanged = false;
 		bool bImprovementVisibilityChanged = false;
-		if(isRevealed(eTeam))
+		if(m_bfRevealed.GetBit(eTeam))
 		{
 			// If this plot is owned by someone, let the team know
 			if(getOwner() != NO_PLAYER)
@@ -11387,7 +11448,7 @@ ImprovementTypes CvPlot::getRevealedImprovementType(TeamTypes eTeam, bool bDebug
 		CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
 		CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
 
-		return (ImprovementTypes)m_aeRevealedImprovementType[eTeam];
+		return getRevealedImprovementType(eTeam);
 	}
 }
 
@@ -11397,7 +11458,7 @@ ImprovementTypes CvPlot::getRevealedImprovementType(TeamTypes eTeam) const
 	CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
 	CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
 
-	return (ImprovementTypes)m_aeRevealedImprovementType[eTeam];
+	return (ImprovementTypes)m_aeRevealedImprovementType[getRevealedSourceTeam(eTeam)];
 }
 
 //	--------------------------------------------------------------------------------
@@ -11411,7 +11472,7 @@ bool CvPlot::setRevealedImprovementType(TeamTypes eTeam, ImprovementTypes eNewVa
 	if (eNewValue > NO_IMPROVEMENT && GC.getImprovementInfo(eNewValue) == NULL) return false;
 #endif
 
-	ImprovementTypes eOldImprovementType = getRevealedImprovementType(eTeam);
+	ImprovementTypes eOldImprovementType = (ImprovementTypes)m_aeRevealedImprovementType[eTeam];
 	if(eOldImprovementType != eNewValue)
 	{
 		m_aeRevealedImprovementType[eTeam] = eNewValue;
@@ -11447,7 +11508,7 @@ RouteTypes CvPlot::getRevealedRouteType(TeamTypes eTeam, bool bDebug) const
 		CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
 		CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
 
-		return (RouteTypes)m_aeRevealedRouteType[eTeam];
+		return getRevealedRouteType(eTeam);
 	}
 }
 
@@ -11457,7 +11518,7 @@ RouteTypes CvPlot::getRevealedRouteType(TeamTypes eTeam) const
 	CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
 	CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
 
-	return (RouteTypes)m_aeRevealedRouteType[eTeam];
+	return (RouteTypes)m_aeRevealedRouteType[getRevealedSourceTeam(eTeam)];
 }
 
 //	--------------------------------------------------------------------------------
@@ -11471,7 +11532,7 @@ bool CvPlot::setRevealedRouteType(TeamTypes eTeam, RouteTypes eNewValue)
 	if (eNewValue > NO_ROUTE && GC.getRouteInfo(eNewValue) == NULL) return false;
 #endif
 
-	if(getRevealedRouteType(eTeam, false) != eNewValue)
+	if(m_aeRevealedRouteType[eTeam] != eNewValue)
 	{
 		if(eTeam == GC.getGame().getActiveTeam())
 		{
@@ -11938,6 +11999,67 @@ void CvPlot::setCenterUnit(UnitHandle pNewValue)
 }
 
 //	--------------------------------------------------------------------------------
+//	--------------------------------------------------------------------------------
+// API_AREA_EFFECT_PROMOTIONS (ported from Community-Patch-DLL)
+//	--------------------------------------------------------------------------------
+int CvPlot::getInvisibleVisibilityCountUnit(TeamTypes eTeam) const
+{
+	CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
+	CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
+	if(eTeam < 0 || eTeam >= REALLY_MAX_TEAMS) return 0;
+	return m_apaiInvisibleVisibilityUnitCount[eTeam];
+}
+
+bool CvPlot::isInvisibleVisibleUnit(TeamTypes eTeam) const
+{
+	return (getInvisibleVisibilityCountUnit(eTeam) > 0);
+}
+
+void CvPlot::changeInvisibleVisibilityCountUnit(TeamTypes eTeam, int iChange)
+{
+	bool bOldInvisibleVisible = false;
+	bool bNewInvisibleVisible = false;
+
+	CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
+	CvAssertMsg(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
+	if(eTeam < 0 || eTeam >= REALLY_MAX_TEAMS) return;
+
+	if(iChange != 0)
+	{
+		bOldInvisibleVisible = isInvisibleVisibleUnit(eTeam);
+
+		m_apaiInvisibleVisibilityUnitCount[eTeam] = (short)(m_apaiInvisibleVisibilityUnitCount[eTeam] + iChange);
+		CvAssertFmt(m_apaiInvisibleVisibilityUnitCount[eTeam] >= 0, "Invisible Unit Visibility going negative for %d, %d", m_iX, m_iY);
+		if(m_apaiInvisibleVisibilityUnitCount[eTeam] < 0)
+			m_apaiInvisibleVisibilityUnitCount[eTeam] = 0;
+
+		bNewInvisibleVisible = isInvisibleVisibleUnit(eTeam);
+		if(bOldInvisibleVisible != bNewInvisibleVisible)
+		{
+			TeamTypes activeTeam = GC.getGame().getActiveTeam();
+			if(eTeam == activeTeam)
+			{
+				// for all units hidden by nearby unit promotions in this plot
+				// tell the engine to flip whether they are being drawn or not
+				IDInfo* pUnitNode = headUnitNode();
+				while(pUnitNode != NULL)
+				{
+					CvUnit* pLoopUnit = GetPlayerUnit(*pUnitNode);
+					pUnitNode = nextUnitNode(pUnitNode);
+
+					if(pLoopUnit != NULL && pLoopUnit->getTeam() != activeTeam && pLoopUnit->IsHiddenByNearbyUnit(pLoopUnit->plot()))
+					{
+						auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
+						gDLL->GameplayUnitVisibility(pDllUnit.get(), bNewInvisibleVisible, true);
+					}
+				}
+
+				updateCenterUnit();
+			}
+		}
+	}
+}
+
 int CvPlot::getInvisibleVisibilityCount(TeamTypes eTeam, InvisibleTypes eInvisible) const
 {
 	CvAssertMsg(eTeam >= 0, "eTeam is expected to be non-negative (invalid Index)");
@@ -11953,7 +12075,17 @@ int CvPlot::getInvisibleVisibilityCount(TeamTypes eTeam, InvisibleTypes eInvisib
 //	--------------------------------------------------------------------------------
 bool CvPlot::isInvisibleVisible(TeamTypes eTeam, InvisibleTypes eInvisible)	const
 {
-	return (getInvisibleVisibilityCount(eTeam, eInvisible) > 0);
+	if (getInvisibleVisibilityCount(eTeam, eInvisible) > 0) return true;
+#if defined(MOD_GLOBAL_SUZERAIN)
+	if (MOD_GLOBAL_SUZERAIN && eTeam >= 0 && eTeam < MAX_TEAMS)
+	{
+		const std::vector<int>& vSources = GET_TEAM(eTeam).GetVassalVisionSources();
+		for (size_t i = 0; i < vSources.size(); i++)
+			if (getInvisibleVisibilityCount((TeamTypes)vSources[i], eInvisible) > 0)
+				return true;
+	}
+#endif
+	return false;
 }
 
 
@@ -11974,13 +12106,13 @@ void CvPlot::changeInvisibleVisibilityCount(TeamTypes eTeam, InvisibleTypes eInv
 
 	if(iChange != 0)
 	{
-		bOldInvisibleVisible = isInvisibleVisible(eTeam, eInvisible);
+		bOldInvisibleVisible = getInvisibleVisibilityCount(eTeam, eInvisible) > 0;
 
 		m_apaiInvisibleVisibilityCount[eTeam][eInvisible] = (m_apaiInvisibleVisibilityCount[eTeam][eInvisible] + iChange);
 
 		CvAssertFmt(m_apaiInvisibleVisibilityCount[eTeam][eInvisible] >= 0, "Invisible Visibility going negative for %d, %d", m_iX, m_iY);
 
-		bNewInvisibleVisible = isInvisibleVisible(eTeam, eInvisible);
+		bNewInvisibleVisible = getInvisibleVisibilityCount(eTeam, eInvisible) > 0;
 
 		if(bOldInvisibleVisible != bNewInvisibleVisible)
 		{
@@ -12000,13 +12132,24 @@ void CvPlot::changeInvisibleVisibilityCount(TeamTypes eTeam, InvisibleTypes eInv
 					if(NULL != pLoopUnit && pLoopUnit->getTeam() != activeTeam && pLoopUnit->getInvisibleType() == eInvisible)
 					{
 						auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
-						gDLL->GameplayUnitVisibility(pDllUnit.get(), bNewInvisibleVisible, true);
+						gDLL->GameplayUnitVisibility(pDllUnit.get(), isInvisibleVisible(eTeam, eInvisible), true);
 					}
 				}
 
 				updateCenterUnit();
 
 			}
+#if defined(MOD_GLOBAL_SUZERAIN)
+			else if (MOD_GLOBAL_SUZERAIN && activeTeam != NO_TEAM)
+			{
+				const std::vector<int>& vSources = GET_TEAM(activeTeam).GetVassalVisionSources();
+				if (std::find(vSources.begin(), vSources.end(), (int)eTeam) != vSources.end())
+				{
+					updateVisibility();
+					updateCenterUnit();
+				}
+			}
+#endif
 		}
 	}
 }
@@ -12125,6 +12268,19 @@ CvUnit* CvPlot::getUnitByIndex(int iIndex) const
 	{
 		return NULL;
 	}
+}
+
+//	---------------------------------------------------------------------------
+/// The unit that belongs to the improvement here, such as the guns of a citadel
+CvUnit* CvPlot::GetFortress() const
+{
+	for(int iI = 0; iI < getNumUnits(); iI++)
+	{
+		CvUnit* pUnit = getUnitByIndex(iI);
+		if(pUnit != NULL && !pUnit->isDelayedDeath() && pUnit->IsFortress())
+			return pUnit;
+	}
+	return NULL;
 }
 
 //	---------------------------------------------------------------------------
@@ -12607,6 +12763,7 @@ void CvPlot::read(FDataStream& kStream)
 	}
 
 	FDataStreamReadBlock(kStream, &m_apaiInvisibleVisibilityCount[0][0], REALLY_MAX_TEAMS * NUM_INVISIBLE_TYPES);
+	FDataStreamReadBlock(kStream, m_apaiInvisibleVisibilityUnitCount, REALLY_MAX_TEAMS);
 
 	//m_units.Read(kStream);
 	UINT uLength;
@@ -12771,6 +12928,8 @@ void CvPlot::write(FDataStream& kStream) const
 	}
 
 	kStream << m_apaiInvisibleVisibilityCount;
+	for(uint i = 0; i < REALLY_MAX_TEAMS; i++)
+		kStream << m_apaiInvisibleVisibilityUnitCount[i];
 
 	//  Write m_units.Write(kStream);
 	UINT uLength = (UINT)m_units.getLength();

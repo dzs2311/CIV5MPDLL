@@ -2891,11 +2891,13 @@ bool CvMinorCivQuest::DoCancelQuest()
 				strSummary = Localization::Lookup(pQuestInfo->getCancelSummary().c_str());
 			} else {
 				const CvString sSuffix = QuestTypeSuffix(pQuestInfo->GetType());
-				CvString sMessageKey = "TXT_KEY_NTFN_QUEST_ENDED_";
+				// Reuse the existing translated contest-expiry texts; the NTFN_*_S naming
+				// only exists for the vanilla KILL_CAMP notification, not for contests.
+				CvString sMessageKey = "TXT_KEY_NOTIFICATION_QUEST_ENDED_";
 				sMessageKey += sSuffix;
 				strMessage = Localization::Lookup(sMessageKey.c_str());
-				CvString sSummaryKey = sMessageKey;
-				sSummaryKey += "_S";
+				CvString sSummaryKey = "TXT_KEY_NOTIFICATION_SUMMARY_QUEST_ENDED_";
+				sSummaryKey += sSuffix;
 				strSummary = Localization::Lookup(sSummaryKey.c_str());
 			}
 		} else if (UseEvents() && !IsInternal()) {
@@ -4854,10 +4856,16 @@ bool CvMinorCivAI::IsProxyWarActiveForMajor(PlayerTypes eMajor)
 /// Update turn for Quests
 void CvMinorCivAI::DoTurnQuests()
 {
-	// Permanent ally: no quests for anyone
-	for (int i = 0; i < MAX_MAJOR_CIVS; i++)
-		if (GET_PLAYER((PlayerTypes)i).IsPermanentAlly(GetPlayer()->GetID()))
-			return;
+	if (!MOD_GLOBAL_SUZERAIN)
+	{
+		// Permanent ally: no quests for anyone
+		for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+			if (GET_PLAYER((PlayerTypes)i).IsPermanentAlly(GetPlayer()->GetID()))
+				return;
+	}
+
+	// Permanent ally: quests stay enabled. Permanent allies have their influence
+	// locked, so quest rewards cannot inflate the relationship any further.
 
 	// ********************
 	// Check Current Quests
@@ -8610,6 +8618,11 @@ int CvMinorCivAI::GetFriendshipChangePerTurnTimes100(PlayerTypes ePlayer)
 	CvPlayer& kPlayer = GET_PLAYER(ePlayer);
 	int iChangeThisTurn = 0;
 
+#if defined(MOD_SP_CITYSTATE_BASIC)
+	// Five city-state basic effects: flat influence added after game speed scaling (Times100)
+	int iBasicEffectInfluence = 0;
+#endif
+
 #if defined(MOD_SP_UNIQUE_CITYSTATE)
 	if (kPlayer.IsPermanentAlly(GetPlayer()->GetID()))
 		return 0;
@@ -8727,11 +8740,64 @@ int CvMinorCivAI::GetFriendshipChangePerTurnTimes100(PlayerTypes ePlayer)
 		{
 			iChangeThisTurn += iShift;
 		}
+
+#if defined(MOD_SP_CITYSTATE_BASIC)
+		if (MOD_SP_CITYSTATE_BASIC)
+		{
+			// City-State basic effects: +X influence per turn while the condition holds.
+			// Founding another city / adopting another policy only refreshes the timer.
+			switch (GetTrait())
+			{
+			case MINOR_CIV_TRAIT_MERCANTILE:
+				if (GC.getGame().GetGameTrade()->IsPlayerConnectedToPlayer(ePlayer, GetPlayer()->GetID()))
+					iBasicEffectInfluence += GC.getCS_MERCANTILE_TRADE_ROUTE_INFLUENCE_PER_TURN() * 100;
+				break;
+			case MINOR_CIV_TRAIT_MARITIME:
+				{
+					const int iTurns = GC.getCS_MARITIME_FOUND_CITY_INFLUENCE_TURNS();
+					const int iFounded = kPlayer.GetLatestCityFoundedTurn();
+					if (iTurns > 0 && iFounded >= 0 && GC.getGame().getGameTurn() - iFounded < iTurns)
+						iBasicEffectInfluence += GC.getCS_MARITIME_FOUND_CITY_INFLUENCE_PER_TURN() * 100;
+				}
+				break;
+			case MINOR_CIV_TRAIT_RELIGIOUS:
+				{
+					CvCity* pMinorCapital = GetPlayer()->getCapitalCity();
+					if (pMinorCapital)
+					{
+						ReligionTypes eMinorReligion = pMinorCapital->GetCityReligions()->GetReligiousMajority();
+						if (eMinorReligion != NO_RELIGION && eMinorReligion == kPlayer.GetReligions()->GetReligionInMostCities())
+							iBasicEffectInfluence += GC.getCS_RELIGIOUS_SAME_RELIGION_INFLUENCE_PER_TURN() * 100;
+					}
+				}
+				break;
+			case MINOR_CIV_TRAIT_MILITARISTIC:
+				if (CanMajorBullyGold(ePlayer))
+					iBasicEffectInfluence += GC.getCS_MILITARISTIC_AFRAID_INFLUENCE_PER_TURN() * 100;
+				break;
+			case MINOR_CIV_TRAIT_CULTURED:
+				{
+					const int iTurns = GC.getCS_CULTURED_NEW_POLICY_INFLUENCE_TURNS();
+					const int iLast = kPlayer.GetLastPolicyAdoptedTurn();
+					if (iTurns > 0 && iLast >= 0 && GC.getGame().getGameTurn() - iLast < iTurns)
+						iBasicEffectInfluence += GC.getCS_CULTURED_NEW_POLICY_INFLUENCE_PER_TURN() * 100;
+				}
+				break;
+			default:
+				break;
+			}
+		}
+#endif
 	}
 
 	// Mod everything by game speed
 	iChangeThisTurn *= GC.getGame().getGameSpeedInfo().getGoldGiftMod();
 	iChangeThisTurn /= 100;
+
+#if defined(MOD_SP_CITYSTATE_BASIC)
+	if (MOD_SP_CITYSTATE_BASIC)
+		iChangeThisTurn += iBasicEffectInfluence;
+#endif
 
 #if defined(MOD_VOTING_NEW_EFFECT_FOR_SP)
 	if (iChangeThisTurn < 0 && MOD_VOTING_NEW_EFFECT_FOR_SP)
@@ -10333,6 +10399,46 @@ void CvMinorCivAI::SetPendingGiftUnit(PlayerTypes eMajor, UnitTypes eUnit)
 		m_aePendingGiftUnit[eMajor] = eUnit;
 		GC.GetEngineUserInterface()->setDirty(GameData_DIRTY_BIT, true);
 	}
+}
+
+// Read-only precheck for the aid-point reroll: can this city-state hand this major at least one
+// valid personal quest type other than the ones it currently holds? The AI calls this before
+// offering a reroll so a city-state with no eligible replacement is left alone for the turn.
+bool CvMinorCivAI::CanRerollPersonalQuestsForPlayer(PlayerTypes eMajor)
+{
+	if(eMajor < 0 || eMajor >= MAX_MAJOR_CIVS) return false;
+	if(!GetPlayer()->isAlive() || !IsHasMetPlayer(eMajor)) return false;
+
+	std::vector<QuestTypes> veExclude;
+	for(uint iQuestLoop = 0; iQuestLoop < m_QuestsGiven[eMajor].size(); iQuestLoop++)
+	{
+		const QuestTypes eQuest = m_QuestsGiven[eMajor][iQuestLoop].GetType();
+		if(IsPersonalQuest(eQuest))
+			veExclude.push_back(eQuest);
+	}
+
+	for(int iQuestLoop = 0; iQuestLoop < GC.getNumQuestInfos(); iQuestLoop++)
+	{
+		const QuestTypes eQuest = (QuestTypes)iQuestLoop;
+		if(!IsPersonalQuest(eQuest))
+			continue;
+		if(!IsValidQuestForPlayer(eMajor, eQuest))
+			continue;
+
+		bool bExcluded = false;
+		for(uint iExcludeLoop = 0; iExcludeLoop < veExclude.size(); iExcludeLoop++)
+		{
+			if(veExclude[iExcludeLoop] == eQuest)
+			{
+				bExcluded = true;
+				break;
+			}
+		}
+		if(!bExcluded && GetPersonalityQuestBias(eQuest) > 0)
+			return true;
+	}
+
+	return false;
 }
 
 // Economic Aid point spending (Super Power V11): reroll this major's personal quests.
@@ -12565,13 +12671,13 @@ void CvMinorCivAI::DoAcquire(PlayerTypes eMajor, int &iNumUnits, int& iCapitalX,
 #endif
 {
 	// Clean up permanent ally status when CS is acquired/conquered
+	// (SetPermanentAlly keeps the prestige-exempt count in sync on its own)
 	for (int i = 0; i < MAX_MAJOR_CIVS; i++)
 	{
 		PlayerTypes e = (PlayerTypes)i;
 		if (GET_PLAYER(e).isAlive() && GET_PLAYER(e).IsPermanentAlly(GetPlayer()->GetID()))
 		{
 			GET_PLAYER(e).SetPermanentAlly(GetPlayer()->GetID(), false);
-			GET_PLAYER(e).ChangePrestigeExemptAllyCount(-1);
 		}
 	}
 
@@ -13484,6 +13590,13 @@ void CvMinorCivAI::SetTurnLastAidPointDenounce(PlayerTypes eTarget, int iTurn)
 	m_aiTurnLastAidPointDenounce[eTarget] = iTurn;
 }
 
+int CvMinorCivAI::GetTurnLastAidPointDenounce(PlayerTypes eTarget) const
+{
+	if(eTarget < 0 || eTarget >= MAX_MAJOR_CIVS)
+		return -1;
+	return m_aiTurnLastAidPointDenounce[eTarget];
+}
+
 /// Has this city-state been made to denounce eTarget too recently to do it again?
 bool CvMinorCivAI::IsAidPointDenounceOnCooldown(PlayerTypes eTarget) const
 {
@@ -13767,6 +13880,14 @@ int CvMinorCivAI::GetPermanentAllyTargetInfluence(PlayerTypes ePlayer)
 	return iTarget;
 }
 
+bool CvMinorCivAI::HasPermanentAlly()
+{
+	for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+		if (GET_PLAYER((PlayerTypes)i).IsPermanentAlly(GetPlayer()->GetID()))
+			return true;
+	return false;
+}
+
 void CvMinorCivAI::DoUnitGiftFromMajor(PlayerTypes eFromPlayer, CvUnit* pGiftUnit, bool bDistanceGift)
 {
 	CvAssertMsg(eFromPlayer >= 0, "eFromPlayer is expected to be non-negative (invalid Index)");
@@ -13776,10 +13897,16 @@ void CvMinorCivAI::DoUnitGiftFromMajor(PlayerTypes eFromPlayer, CvUnit* pGiftUni
 	CvAssertMsg(pGiftUnit != NULL, "pGiftUnit is NULL");
 	if (pGiftUnit == NULL) return;
 
-	// Permanent ally: no unit gifts are accepted, the ally's influence is fully locked and the gift would be wasted
-	for (int i = 0; i < MAX_MAJOR_CIVS; i++)
-		if (GET_PLAYER((PlayerTypes)i).IsPermanentAlly(GetPlayer()->GetID()))
-			return;
+	// Permanent ally: only the permanent ally itself may gift units; other majors are refused.
+	// Influence is locked for a permanent ally, so the gift has no friendship effect but the unit transfers.
+	// The gift copy already exists on our side, so kill it when the giver is refused.
+	bool bGiverIsPermanentAlly = GET_PLAYER(eFromPlayer).IsPermanentAlly(GetPlayer()->GetID());
+	if (HasPermanentAlly() && !(MOD_GLOBAL_SUZERAIN && bGiverIsPermanentAlly))
+	{
+		if (MOD_GLOBAL_SUZERAIN)
+			pGiftUnit->kill(false);
+		return;
+	}
 
 	ChangeNumUnitsGifted(eFromPlayer, 1);
 
@@ -13791,19 +13918,21 @@ void CvMinorCivAI::DoUnitGiftFromMajor(PlayerTypes eFromPlayer, CvUnit* pGiftUni
 	if (pGiftUnit->IsGreatPerson() && GET_PLAYER(eFromPlayer).GetPlayerTraits()->IsGreatPersonGiftPermanentAlly())
 	{
 		// Only the first player to gift a Great Person becomes the permanent ally
-		bool bAlreadyPermanentAlly = false;
-		for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+		if (!HasPermanentAlly())
 		{
-			if (GET_PLAYER((PlayerTypes)i).IsPermanentAlly(GetPlayer()->GetID()))
+			if (MOD_GLOBAL_SUZERAIN)
 			{
-				bAlreadyPermanentAlly = true;
-				break;
+				// The gift above adds the gap against EFFECTIVE influence, but the
+				// change lands on BASE influence. When the two differ (temporary
+				// modifiers) the stored value can stop short of the target, so top
+				// up the base influence before locking the permanent ally.
+				int iBaseInf = GetBaseFriendshipWithMajorTimes100(eFromPlayer) / 100;
+				int iTargetInf = GetPermanentAllyTargetInfluence(eFromPlayer);
+				if (iBaseInf < iTargetInf)
+					ChangeFriendshipWithMajor(eFromPlayer, iTargetInf - iBaseInf);
 			}
-		}
-		if (!bAlreadyPermanentAlly)
-		{
+
 			GET_PLAYER(eFromPlayer).SetPermanentAlly(GetPlayer()->GetID(), true);
-			GET_PLAYER(eFromPlayer).ChangePrestigeExemptAllyCount(1);
 
 			// Clear all quests and notify players
 			ResetQuestList();
@@ -13933,10 +14062,16 @@ static CvCityStateUAEffectEntry* GetMinorUAGrantedEffect(CvMinorCivAI* pMinorAI,
 
 void CvMinorCivAI::DoGoldGiftFromMajor(PlayerTypes ePlayer, int iGold)
 {
-	// Permanent ally: no gold gifts from anyone
-	for (int i = 0; i < MAX_MAJOR_CIVS; i++)
-		if (GET_PLAYER((PlayerTypes)i).IsPermanentAlly(GetPlayer()->GetID()))
-			return;
+	if (!MOD_GLOBAL_SUZERAIN)
+	{
+		// Permanent ally: no gold gifts from anyone
+		for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+			if (GET_PLAYER((PlayerTypes)i).IsPermanentAlly(GetPlayer()->GetID()))
+				return;
+	}
+
+	// Permanent ally: gold gifts stay enabled. Influence is locked by the
+	// permanent-ally floor, so the gift only spends gold.
 
 	if(GET_PLAYER(ePlayer).GetTreasury()->GetGold() >= iGold)
 	{
@@ -14033,9 +14168,8 @@ void CvMinorCivAI::DoGoldGiftFromMajor(PlayerTypes ePlayer, int iGold)
 void CvMinorCivAI::DoFaithGiftFromMajor(PlayerTypes eMajor, int iEquivalentGold)
 {
 	// Permanent ally: no faith gifts from anyone
-	for (int i = 0; i < MAX_MAJOR_CIVS; i++)
-		if (GET_PLAYER((PlayerTypes)i).IsPermanentAlly(GetPlayer()->GetID()))
-			return;
+	if (HasPermanentAlly())
+		return;
 
 	CvPlayer& kMajor = GET_PLAYER(eMajor);
 
@@ -14465,6 +14599,8 @@ void CvMinorCivAI::DoTeamDeclaredWarOnMe(TeamTypes eEnemyTeam)
 
 		//antonjs: consider: forcibly revoke PtP here instead, and have negative INF / broken PtP fallout
 		
+		if (MOD_GLOBAL_SUZERAIN && GET_PLAYER(eEnemyMajorLoop).IsPermanentAlly(GetPlayer()->GetID()))
+			GET_PLAYER(eEnemyMajorLoop).SetPermanentAlly(GetPlayer()->GetID(), false);
 		SetFriendshipWithMajor(eEnemyMajorLoop, GC.getMINOR_FRIENDSHIP_AT_WAR());
 	}
 
@@ -15201,6 +15337,7 @@ CvMinorCivInfo::CvMinorCivInfo() :
 	m_iCityStateUAIndex(-1),
 	m_piFlavorValue(NULL),
 	m_pbFreeBuildingClass(NULL),
+	m_piFreeBuildingType(NULL),
 	m_pbPurchaseBuildingClass(NULL)
 {
 }
@@ -15209,6 +15346,7 @@ CvMinorCivInfo::~CvMinorCivInfo()
 {
 	SAFE_DELETE_ARRAY(m_piFlavorValue);
 	SAFE_DELETE_ARRAY(m_pbFreeBuildingClass);
+	SAFE_DELETE_ARRAY(m_piFreeBuildingType);
 	SAFE_DELETE_ARRAY(m_pbPurchaseBuildingClass);
 }
 //------------------------------------------------------------------------------
@@ -15324,6 +15462,15 @@ bool CvMinorCivInfo::isFreeBuildingClass(int i) const
 	return m_pbFreeBuildingClass ? m_pbFreeBuildingClass[i] : false;
 }
 //------------------------------------------------------------------------------
+int CvMinorCivInfo::getFreeBuildingType(int i) const
+{
+	CvAssertMsg(i < GC.getNumBuildingClassInfos(), "Index out of bounds");
+	CvAssertMsg(i > -1, "Index out of bounds");
+	if (!m_piFreeBuildingType || i < 0 || i >= GC.getNumBuildingClassInfos())
+		return NO_BUILDING;
+	return m_piFreeBuildingType[i];
+}
+//------------------------------------------------------------------------------
 bool CvMinorCivInfo::isPurchaseBuildingClass(int i) const
 {
 	CvAssertMsg(i < GC.getNumBuildingClassInfos(), "Index out of bounds");
@@ -15417,6 +15564,31 @@ bool CvMinorCivInfo::CacheResults(Database::Results& kResults, CvDatabaseUtility
 	kUtility.PopulateArrayByExistence(m_pbFreeBuildingClass,
 	                                  "BuildingClasses", "MinorCivilization_FreeBuildingClasses",
 	                                  "BuildingClassType", "MinorCivType", szType);
+
+	// Optional exact building per free class: several city-states may share one class
+	// while each still grants its own building type.
+	kUtility.InitializeArray(m_piFreeBuildingType, "BuildingClasses", -1);
+	{
+		std::string strKey = "MinorCiv - FreeBuildingType";
+		Database::Results* pResults = kUtility.GetResults(strKey);
+		if (pResults == NULL)
+		{
+			pResults = kUtility.PrepareResults(strKey,
+				"select BuildingClasses.ID, Buildings.ID from MinorCivilization_FreeBuildingClasses "
+				"inner join BuildingClasses on MinorCivilization_FreeBuildingClasses.BuildingClassType = BuildingClasses.Type "
+				"inner join Buildings on MinorCivilization_FreeBuildingClasses.BuildingType = Buildings.Type "
+				"where MinorCivilization_FreeBuildingClasses.MinorCivType = ?");
+		}
+		if (pResults != NULL)
+		{
+			pResults->Bind(1, szType);
+			while (pResults->Step())
+			{
+				m_piFreeBuildingType[pResults->GetInt(0)] = pResults->GetInt(1);
+			}
+			pResults->Reset();
+		}
+	}
 
 	// Purchasable building classes (a single global list shared by all city-states)
 	kUtility.InitializeArray(m_pbPurchaseBuildingClass, "BuildingClasses");

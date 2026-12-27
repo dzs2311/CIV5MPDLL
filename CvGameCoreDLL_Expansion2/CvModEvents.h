@@ -48,6 +48,12 @@ namespace ModEvents
 
 	std::vector<std::string> GetQueue(CvPlayer& kPlayer);
 	std::vector<std::string> GetCityQueue(CvCity& kCity);
+	// True when the player has at least one queued player-scope event that
+	// still exists in ModEvents and has not been resolved yet. Used by
+	// CvGame to stop a human ending the turn while an event waits for a choice.
+	bool HasPendingPlayerEvents(CvPlayer& kPlayer);
+	// Drops the cached pending flag after the serialized player state changes.
+	void InvalidatePlayerCache(CvPlayer& kPlayer);
 
 	bool IsChoiceValid(CvPlayer& kPlayer, const char* szType, int iChoice);
 	bool IsCityChoiceValid(CvCity& kCity, const char* szType, int iChoice);

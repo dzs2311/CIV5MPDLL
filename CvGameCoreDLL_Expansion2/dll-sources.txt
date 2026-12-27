@@ -28,6 +28,8 @@ CvArea.cpp
 CvArmyAI.cpp
 CvAStar.cpp
 CvBarbarians.cpp
+CvBarbarianTribeAI.cpp
+CvBarbarianTribes.cpp
 CvBeliefClasses.cpp
 CvBuilderTaskingAI.cpp
 CvBuildingCityAura.cpp
@@ -194,3 +196,7 @@ Lua\CvLuaSupport.cpp
 Lua\CvLuaTeam.cpp
 Lua\CvLuaTeamTech.cpp
 Lua\CvLuaUnit.cpp
+CvCentralTreasury.cpp
+CvNationalMilitaryDispatcher.cpp
+CvProvinceChronicle.cpp
+CvProvinceProductionAI.cpp

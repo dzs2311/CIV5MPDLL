@@ -2221,7 +2221,9 @@ ReligionTypes CvCivilizationInfo::GetReligion() const
 int CvCivilizationInfo::getCivilizationBuildings(int i) const
 {
 	CvAssertMsg(i < GC.getNumBuildingClassInfos(), "Index out of bounds");
-	CvAssertMsg(i > -1, "Index out of bounds");
+	// The AI also asks for classes that a mod may have removed (NO_BUILDINGCLASS)
+	if(i < 0)
+		return NO_BUILDING;
 	return m_piCivilizationBuildings ? m_piCivilizationBuildings[i] : -1;
 }
 //------------------------------------------------------------------------------
@@ -2896,6 +2898,8 @@ CvHandicapInfo::CvHandicapInfo() :
 	m_iAIUnitUpgradePercent(0),
 	m_iAIInflationPercent(0),
 	m_iAIPerEraModifier(0),
+	m_iBarbarianTribeMaxUnitsChange(0),
+	m_iBarbarianTribeCityAttackChange(0),
 	m_iAIAdvancedStartPercent(0),
 	m_iAIFreeXP(0),
 	m_iAIFreeXPPercent(0),
@@ -3201,6 +3205,16 @@ int CvHandicapInfo::getAIPerEraModifier() const
 	return m_iAIPerEraModifier;
 }
 //------------------------------------------------------------------------------
+int CvHandicapInfo::GetBarbarianTribeMaxUnitsChange() const
+{
+	return m_iBarbarianTribeMaxUnitsChange;
+}
+//------------------------------------------------------------------------------
+int CvHandicapInfo::GetBarbarianTribeCityAttackChange() const
+{
+	return m_iBarbarianTribeCityAttackChange;
+}
+//------------------------------------------------------------------------------
 int CvHandicapInfo::getAIAdvancedStartPercent() const
 {
 	return m_iAIAdvancedStartPercent;
@@ -3319,6 +3333,8 @@ bool CvHandicapInfo::CacheResults(Database::Results& kResults, CvDatabaseUtility
 	m_iAIUnitUpgradePercent = kResults.GetInt("AIUnitUpgradePercent");
 	m_iAIInflationPercent = kResults.GetInt("AIInflationPercent");
 	m_iAIPerEraModifier = kResults.GetInt("AIPerEraModifier");
+	m_iBarbarianTribeMaxUnitsChange = kResults.GetInt("BarbarianTribeMaxUnitsChange");
+	m_iBarbarianTribeCityAttackChange = kResults.GetInt("BarbarianTribeCityAttackChange");
 	m_iAIAdvancedStartPercent = kResults.GetInt("AIAdvancedStartPercent");
 	m_iAIFreeXP = kResults.GetInt("AIFreeXP");
 	m_iAIFreeXPPercent = kResults.GetInt("AIFreeXPPercent");
@@ -4069,6 +4085,10 @@ bool CvBuildInfo::CacheResults(Database::Results& kResults, CvDatabaseUtility& k
 
 	const char* szEntityEvent = kResults.GetText("EntityEvent");
 	m_iEntityEvent = GC.getInfoTypeForString(szEntityEvent, true);
+
+	m_bOutsideBorders = kResults.GetBool("OutsideBorders");
+	m_iCooldownPromotion = GC.getInfoTypeForString(kResults.GetText("CooldownPromotionType"), true);
+	m_iGarrisonUnitClass = GC.getInfoTypeForString(kResults.GetText("GarrisonUnitClassType"), true);
 
 	//NOTE: Why isn't this really a struct? o_O
 	//HACK: Temporary until the stored proc system is finished

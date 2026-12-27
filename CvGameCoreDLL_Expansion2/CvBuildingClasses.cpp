@@ -741,6 +741,10 @@ bool CvBuildingEntry::CacheResults(Database::Results& kResults, CvDatabaseUtilit
 	m_iGlobalGrowthFoodNeededModifier = kResults.GetInt("GlobalGrowthFoodNeededModifier");
 	m_iSecondCapitalsExtraScore = kResults.GetInt("SecondCapitalsExtraScore");
 	m_iFoodKeptFromPollution = kResults.GetInt("FoodKeptFromPollution");
+	m_iPlagueThresholdMod = kResults.GetInt("PlagueThresholdMod");
+	m_iPlagueTurnMod = kResults.GetInt("PlagueTurnMod");
+	m_iPlagueThresholdModGlobal = kResults.GetInt("PlagueThresholdModGlobal");
+	m_iPlagueTurnModGlobal = kResults.GetInt("PlagueTurnModGlobal");
 
 	m_bCapitalOnly = kResults.GetBool("CapitalOnly");
 	m_bOriginalCapitalOnly = kResults.GetBool("OriginalCapitalOnly");
@@ -2703,6 +2707,22 @@ int CvBuildingEntry::GetSecondCapitalsExtraScore() const {
 
 int CvBuildingEntry::GetFoodKeptFromPollution() const {
 	return m_iFoodKeptFromPollution;
+}
+
+int CvBuildingEntry::GetPlagueThresholdMod() const {
+	return m_iPlagueThresholdMod;
+}
+
+int CvBuildingEntry::GetPlagueTurnMod() const {
+	return m_iPlagueTurnMod;
+}
+
+int CvBuildingEntry::GetPlagueThresholdModGlobal() const {
+	return m_iPlagueThresholdModGlobal;
+}
+
+int CvBuildingEntry::GetPlagueTurnModGlobal() const {
+	return m_iPlagueTurnModGlobal;
 }
 
 int CvBuildingEntry::GetExtraAttacks() const

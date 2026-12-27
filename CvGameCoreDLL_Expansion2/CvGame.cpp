@@ -36,6 +36,7 @@
 #include "CvTypes.h"
 
 #include "cvStopWatch.h"
+#include "CvTurnProfile.h"
 #include "CvUnitMission.h"
 
 #include "CvDLLUtilDefines.h"
@@ -48,7 +49,9 @@
 #include "FAutoVariableBase.h"
 #include "CvStringUtils.h"
 #include "CvBarbarians.h"
+#include "CvBarbarianTribes.h"
 #include "CvGoodyHuts.h"
+#include "CvModEvents.h"
 
 #include <sstream>
 
@@ -75,6 +78,12 @@
 //	 * CvGame save version reset for expansion pack 2.
 //------------------------------------------------------------------------------
 const int g_CurrentCvGameVersion = 1;
+
+#if defined(MOD_SP_UNIQUE_CITYSTATE)
+// Optional recorder for aid-point quest checks. Those checks call the normal synchronous RNG
+// through target-selection helpers, so a cached result must replay the same draws.
+std::vector<int>* g_pAidPointQuestRandRecord = NULL;
+#endif
 
 
 CvGameInitialItemsOverrides::CvGameInitialItemsOverrides()
@@ -1620,6 +1629,8 @@ void CvGame::assignStartingPlots()
 //	---------------------------------------------------------------------------
 void CvGame::update()
 {
+	CvTurnProfile::Scope _turnProfileUpdate("game.update", getGameTurn(), -1);
+
 	m_iCacheStamp++; // bug 0116: see GetCacheStamp
 	if (GC.getMap().IsVisibilityHashesDirty())
 		GC.getMap().RecomputeVisibilityHashes();
@@ -2318,10 +2329,20 @@ void CvGame::GetTurnTimerData(float& fCurTurnTime, float& fTurnStartTime)
 }
 
 //	-----------------------------------------------------------------------------------------------
+// A human player with a pending player-level ModEvent (for example a Han
+// chronicle event waiting for a choice) may not end the turn.  The block is
+// enforced in the DLL so neither auto-end, the End Turn button, Alt+Enter nor
+// Shift+Enter (CONTROL_FORCEENDTURN) can skip the choice.
+static bool IsModEventTurnBlocked(CvPlayer& kPlayer)
+{
+	return kPlayer.isHuman() && kPlayer.isAlive() && ModEvents::HasPendingPlayerEvents(kPlayer);
+}
+
 void CvGame::updateTestEndTurn()
 {
 	PlayerTypes activePlayerID = getActivePlayer();
 	CvPlayer& activePlayer = GET_PLAYER(activePlayerID);
+	const bool bModEventBlocked = IsModEventTurnBlocked(activePlayer);
 
 	ICvUserInterface2* pkIface = GC.GetEngineUserInterface();
 	if(pkIface != NULL)
@@ -2344,7 +2365,7 @@ void CvGame::updateTestEndTurn()
 			{
 				if(m_endTurnTimerSemaphore < 1)
 				{
-					if(pkIface->canEndTurn() && gDLL->allAICivsProcessedThisTurn() && allUnitAIProcessed() && !gDLL->HasSentTurnComplete())
+					if(pkIface->canEndTurn() && gDLL->allAICivsProcessedThisTurn() && allUnitAIProcessed() && !gDLL->HasSentTurnComplete() && !bModEventBlocked)
 					{
 #if !defined(NO_ACHIEVEMENTS)
 						activePlayer.GetPlayerAchievements().EndTurn();
@@ -2405,7 +2426,17 @@ void CvGame::updateTestEndTurn()
 				{
 					if((activePlayer.isOption(PLAYEROPTION_WAIT_END_TURN) && !isGameMultiPlayer()) || !(GC.GetEngineUserInterface()->isHasMovedUnit()) || isHotSeat() || isPbem())
 					{
-						GC.GetEngineUserInterface()->setCanEndTurn(true);
+						if(bModEventBlocked)
+						{
+							if(GC.GetEngineUserInterface()->canEndTurn())
+							{
+								GC.GetEngineUserInterface()->setCanEndTurn(false);
+							}
+						}
+						else
+						{
+							GC.GetEngineUserInterface()->setCanEndTurn(true);
+						}
 					}
 				}
 				else
@@ -2422,7 +2453,17 @@ void CvGame::updateTestEndTurn()
 					{
 						if((activePlayer.isOption(PLAYEROPTION_WAIT_END_TURN) && !isGameMultiPlayer()) || !(GC.GetEngineUserInterface()->isHasMovedUnit()) || isHotSeat() || isPbem())
 						{
-							GC.GetEngineUserInterface()->setCanEndTurn(true);
+							if(bModEventBlocked)
+							{
+								if(GC.GetEngineUserInterface()->canEndTurn())
+								{
+									GC.GetEngineUserInterface()->setCanEndTurn(false);
+								}
+							}
+							else
+							{
+								GC.GetEngineUserInterface()->setCanEndTurn(true);
+							}
 						}
 						else
 						{
@@ -2432,7 +2473,7 @@ void CvGame::updateTestEndTurn()
 							}
 							else
 							{
-								if(!gDLL->HasSentTurnComplete() && gDLL->allAICivsProcessedThisTurn() && allUnitAIProcessed() && pkIface && pkIface->IsMPAutoEndTurnEnabled())
+								if(!gDLL->HasSentTurnComplete() && gDLL->allAICivsProcessedThisTurn() && allUnitAIProcessed() && pkIface && pkIface->IsMPAutoEndTurnEnabled() && !bModEventBlocked)
 								{
 #if !defined(NO_ACHIEVEMENTS)
 									activePlayer.GetPlayerAchievements().EndTurn();
@@ -2446,7 +2487,17 @@ void CvGame::updateTestEndTurn()
 								GC.GetEngineUserInterface()->setEndTurnCounter(3); // XXX
 								if(isGameMultiPlayer())
 								{
-									GC.GetEngineUserInterface()->setCanEndTurn(true);
+									if(bModEventBlocked)
+									{
+										if(GC.GetEngineUserInterface()->canEndTurn())
+										{
+											GC.GetEngineUserInterface()->setCanEndTurn(false);
+										}
+									}
+									else
+									{
+										GC.GetEngineUserInterface()->setCanEndTurn(true);
+									}
 									// x64: call through a function pointer, not inline: clang -O2 turns the direct call
 	// after m_endTurnTimer.Start() into int3 (treats Start as noreturn).
 	{ void (FTimer::*pfnStart)() = &FTimer::Start; (m_endTurnTimer.*pfnStart)(); }
@@ -3570,6 +3621,12 @@ void CvGame::handleAction(int iAction)
 //	--------------------------------------------------------------------------------
 bool CvGame::canDoControl(ControlTypes eControl)
 {
+	if((eControl == CONTROL_ENDTURN || eControl == CONTROL_ENDTURN_ALT || eControl == CONTROL_FORCEENDTURN)
+		&& getActivePlayer() != NO_PLAYER && IsModEventTurnBlocked(GET_PLAYER(getActivePlayer())))
+	{
+		return false;
+	}
+
 	switch(eControl)
 	{
 	case CONTROL_SELECTYUNITTYPE:
@@ -3856,7 +3913,8 @@ void CvGame::doControl(ControlTypes eControl)
 
 	case CONTROL_ENDTURN:
 	case CONTROL_ENDTURN_ALT:
-		if(GC.GetEngineUserInterface()->canEndTurn() && gDLL->allAICivsProcessedThisTurn() && allUnitAIProcessed())
+		if(GC.GetEngineUserInterface()->canEndTurn() && gDLL->allAICivsProcessedThisTurn() && allUnitAIProcessed()
+			&& !IsModEventTurnBlocked(GET_PLAYER(getActivePlayer())))
 		{
 			CvPlayerAI& kActivePlayer = GET_PLAYER(getActivePlayer());
 			if (!isNetworkMultiPlayer() && kActivePlayer.isHuman() && GC.GetPostTurnAutosaves())
@@ -3878,7 +3936,8 @@ void CvGame::doControl(ControlTypes eControl)
 	case CONTROL_FORCEENDTURN:
 	{
 		EndTurnBlockingTypes eBlock = GET_PLAYER(getActivePlayer()).GetEndTurnBlockingType();
-		if(gDLL->allAICivsProcessedThisTurn() && allUnitAIProcessed() && (eBlock == NO_ENDTURN_BLOCKING_TYPE || eBlock == ENDTURN_BLOCKING_UNITS))
+		if(gDLL->allAICivsProcessedThisTurn() && allUnitAIProcessed() && (eBlock == NO_ENDTURN_BLOCKING_TYPE || eBlock == ENDTURN_BLOCKING_UNITS)
+			&& !IsModEventTurnBlocked(GET_PLAYER(getActivePlayer())))
 		{
 #if !defined(NO_ACHIEVEMENTS)
 			CvPlayerAI& kActivePlayer = GET_PLAYER(getActivePlayer());
@@ -8314,6 +8373,7 @@ void CvGame::removeGreatPersonBornName(const CvString& szName)
 //	--------------------------------------------------------------------------------
 void CvGame::doTurn()
 {
+	CvTurnProfile::Scope _turnProfileGameTurn("game.doTurn", getGameTurn(), -1);
 	AI_PERF_FORMAT("AI-perf.csv", ("CvGame::doTurn, Turn %03d", GC.getGame().getElapsedGameTurns()) );
 
 	// Safety net for load paths that never call setFinalInitialized(true).
@@ -8351,33 +8411,67 @@ void CvGame::doTurn()
 	DoEconomicAidRoundTurn();
 #endif
 
-	doUpdateCacheOnTurn();
-
-	DoUpdateCachedWorldReligionTechProgress();
-
-	updateScore();
-
-	m_kGameDeals.DoTurn();
-
-	for(iI = 0; iI < MAX_TEAMS; iI++)
 	{
-		if(GET_TEAM((TeamTypes)iI).isAlive())
+		CvTurnProfile::Scope _turnProfileCache("game.cache", getGameTurn(), -1);
+		doUpdateCacheOnTurn();
+	}
+
+	{
+		CvTurnProfile::Scope _turnProfileReligionTechCache("game.religion_tech_cache", getGameTurn(), -1);
+		DoUpdateCachedWorldReligionTechProgress();
+	}
+
+	{
+		CvTurnProfile::Scope _turnProfileScore("game.score", getGameTurn(), -1);
+		updateScore();
+	}
+
+	{
+		CvTurnProfile::Scope _turnProfileDeals("game.deals", getGameTurn(), -1);
+		m_kGameDeals.DoTurn();
+	}
+
+	{
+		CvTurnProfile::Scope _turnProfileTeamLoop("game.teams", getGameTurn(), -1);
+		for(iI = 0; iI < MAX_TEAMS; iI++)
 		{
-			GET_TEAM((TeamTypes)iI).doTurn();
+			if(GET_TEAM((TeamTypes)iI).isAlive())
+			{
+				GET_TEAM((TeamTypes)iI).doTurn();
+			}
 		}
 	}
 
-	GC.getMap().doTurn();
+	{
+		CvTurnProfile::Scope _turnProfileMap("game.map", getGameTurn(), -1);
+		GC.getMap().doTurn();
+	}
 
 	GC.GetEngineUserInterface()->doTurn();
 
-	CvBarbarians::DoCamps();
+	{
+		CvTurnProfile::Scope _turnProfileBarbCamps("game.barb_camps", getGameTurn(), -1);
+		CvBarbarians::DoCamps();
+	}
+	CvBarbarianTribes::DoCities();
 
-	CvBarbarians::DoUnits();
+	{
+		CvTurnProfile::Scope _turnProfileBarbUnits("game.barb_units", getGameTurn(), -1);
+		CvBarbarians::DoUnits();
+	}
 
-	GetGameReligions()->DoTurn();
-	GetGameTrade()->DoTurn();
-	GetGameLeagues()->DoTurn();
+	{
+		CvTurnProfile::Scope _turnProfileReligions("game.religions", getGameTurn(), -1);
+		GetGameReligions()->DoTurn();
+	}
+	{
+		CvTurnProfile::Scope _turnProfileTrade("game.trade", getGameTurn(), -1);
+		GetGameTrade()->DoTurn();
+	}
+	{
+		CvTurnProfile::Scope _turnProfileLeagues("game.leagues", getGameTurn(), -1);
+		GetGameLeagues()->DoTurn();
+	}
 
 #if defined(MOD_GLOBAL_SUZERAIN)
 	// Resolve all vassal taxes once, before any player's doTurn, so a vassal's
@@ -8452,7 +8546,10 @@ void CvGame::doTurn()
 	}
 #endif
 
-	GetGameCulture()->DoTurn();
+	{
+		CvTurnProfile::Scope _turnProfileCulture("game.culture", getGameTurn(), -1);
+		GetGameCulture()->DoTurn();
+	}
 
 	GC.GetEngineUserInterface()->setCanEndTurn(false);
 	GC.GetEngineUserInterface()->setHasMovedUnit(false);
@@ -8467,7 +8564,10 @@ void CvGame::doTurn()
 		}
 	}
 
-	DoMinorCivAlliesThresholdRampTurn();
+	{
+		CvTurnProfile::Scope _turnProfileThresholdRamp("game.threshold_ramp", getGameTurn(), -1);
+		DoMinorCivAlliesThresholdRampTurn();
+	}
 
 	incrementGameTurn();
 	incrementElapsedGameTurns();
@@ -9282,6 +9382,7 @@ void CvGame::updateWar()
 //	-----------------------------------------------------------------------------------------------
 void CvGame::updateMoves()
 {
+	CvTurnProfile::Scope _turnProfileUpdateMoves("game.updateMoves", getGameTurn(), -1);
 	UnitHandle pLoopUnit;
 	pLoopUnit.ignoreDestruction(true); // It's acceptable for the unit to become invalid during AutoMoves()
 
@@ -9323,6 +9424,12 @@ void CvGame::updateMoves()
 	// every source and add it back, which restores what was lost and leaves consistent plots unchanged.
 	if(m_firstActivationOfPlayersAfterLoad)
 	{
+#if defined(MOD_GLOBAL_SUZERAIN)
+		for (int i = 0; i < MAX_MAJOR_CIVS; ++i)
+			if (GET_PLAYER((PlayerTypes)i).isAlive()) GET_PLAYER((PlayerTypes)i).RefreshUCFromVassals();
+#endif
+		for(int iTeam = 0; iTeam < MAX_TEAMS; iTeam++)
+			GET_TEAM((TeamTypes)iTeam).UpdateVassalVisionSources();
 		GC.getMap().updateSight(false);
 		GC.getMap().updateSight(true);
 		GC.getMap().updateDeferredFog();
@@ -9567,6 +9674,9 @@ void CvGame::updateMoves()
 								int iNumTurnsFortified = pLoopUnit->getFortifyTurns();
 								IDInfo* pUnitNodeInner;
 								pUnitNodeInner = pLoopUnit->plot()->headUnitNode();
+								// A barbarian king stays where he is. If it is too full, one of the others has to go
+								if(CvBarbarianTribes::IsKing(pLoopUnit.pointer()))
+									pUnitNodeInner = NULL;
 								while(pUnitNodeInner != NULL && !bMoveMe)
 								{
 									CvUnit* pLoopUnitInner = ::getUnit(*pUnitNodeInner);
@@ -10296,6 +10406,10 @@ CvRandom& CvGame::getJonRand()
 /// Allows for logging.
 int CvGame::getJonRandNum(int iNum, const char* pszLog)
 {
+#if defined(MOD_SP_UNIQUE_CITYSTATE)
+	if (g_pAidPointQuestRandRecord != NULL)
+		g_pAidPointQuestRandRecord->push_back(iNum);
+#endif
 #if defined(MOD_BUGFIX_RANDOM)
 	if (iNum > 0)
 		return m_jonRand.get(iNum, pszLog);
@@ -13033,6 +13147,16 @@ void CvGame::DoTestConquestVictory()
 		}
 	}
 
+	// A capital that barbarians hold still has to be taken from them
+	int iBarbarianLoop;
+	for(const CvCity* pLoopCity = GET_PLAYER(BARBARIAN_PLAYER).firstCity(&iBarbarianLoop); pLoopCity != NULL && CvBarbarianTribes::HasEmpireRules(BARBARIAN_PLAYER); pLoopCity = GET_PLAYER(BARBARIAN_PLAYER).nextCity(&iBarbarianLoop))
+	{
+		if(pLoopCity->getOriginalOwner() < MAX_MAJOR_CIVS && pLoopCity->IsOriginalCapital())
+		{
+			iNumOriginalCapitals += 1;
+		}
+	}
+
 	CvAssertMsg(iNumOriginalCapitals > 0, "No one controls an original capital. This is wrong.");
 
 	// find out if any team controls all the capitals
@@ -14675,3 +14799,59 @@ void CvGame::GenerateMPSignalNotification(PlayerTypes iFromPlayer, int iPlotX, i
 #endif // MOD_API_MP_PLOT_SIGNAL
 
 
+
+//	--------------------------------------------------------------------------------
+// API_AREA_EFFECT_PROMOTIONS (ported from Community-Patch-DLL)
+int CvGame::GetClosestCityDistanceInPlots(const CvPlot* pPlot, bool bMajorOnly) const
+{
+	if (pPlot == NULL)
+		return INT_MAX;
+
+	int iMinDistance = INT_MAX;
+	for (int iI = 0; iI < MAX_PLAYERS; iI++)
+	{
+		CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iI);
+		if (!kPlayer.isAlive())
+			continue;
+		if (bMajorOnly && !kPlayer.isMajorCiv())
+			continue;
+
+		int iLoop = 0;
+		for (CvCity* pLoopCity = kPlayer.firstCity(&iLoop); pLoopCity != NULL; pLoopCity = kPlayer.nextCity(&iLoop))
+		{
+			int iDistance = plotDistance(pPlot->getX(), pPlot->getY(), pLoopCity->getX(), pLoopCity->getY());
+			if (iDistance < iMinDistance)
+				iMinDistance = iDistance;
+		}
+	}
+	return iMinDistance;
+}
+
+CvCity* CvGame::GetClosestCityByPlots(const CvPlot* pPlot, bool bMajorOnly) const
+{
+	if (pPlot == NULL)
+		return NULL;
+
+	CvCity* pClosestCity = NULL;
+	int iMinDistance = INT_MAX;
+	for (int iI = 0; iI < MAX_PLAYERS; iI++)
+	{
+		CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iI);
+		if (!kPlayer.isAlive())
+			continue;
+		if (bMajorOnly && !kPlayer.isMajorCiv())
+			continue;
+
+		int iLoop = 0;
+		for (CvCity* pLoopCity = kPlayer.firstCity(&iLoop); pLoopCity != NULL; pLoopCity = kPlayer.nextCity(&iLoop))
+		{
+			int iDistance = plotDistance(pPlot->getX(), pPlot->getY(), pLoopCity->getX(), pLoopCity->getY());
+			if (iDistance < iMinDistance)
+			{
+				iMinDistance = iDistance;
+				pClosestCity = pLoopCity;
+			}
+		}
+	}
+	return pClosestCity;
+}

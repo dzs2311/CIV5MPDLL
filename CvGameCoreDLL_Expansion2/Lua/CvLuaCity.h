@@ -649,6 +649,11 @@ protected:
 	static int lSetPlagueType(lua_State* L);
 	static int lHasPlague(lua_State* L);
 
+	static int lGetCityPlagueThreshold(lua_State* L);
+	static int lChangeCityPlagueThreshold(lua_State* L);
+	static int lGetCityPlagueTurn(lua_State* L);
+	static int lChangeCityPlagueTurn(lua_State* L);
+
 	static int lChangeLoyaltyCounter(lua_State* L);
 	static int lSetLoyaltyCounter(lua_State* L);
 	static int lGetLoyaltyCounter(lua_State* L);

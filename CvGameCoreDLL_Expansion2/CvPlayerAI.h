@@ -70,6 +70,7 @@ public:
 	virtual void AI_launch(VictoryTypes eVictory);
 
 	void ProcessGreatPeople(void);
+	void ProcessGreatPersonGiftToMinors();
 	GreatPeopleDirectiveTypes GetDirectiveWriter(CvUnit* pGreatWriter);
 	GreatPeopleDirectiveTypes GetDirectiveArtist(CvUnit* pGreatArtist);
 	GreatPeopleDirectiveTypes GetDirectiveMusician(CvUnit* pGreatMusician);
@@ -81,6 +82,7 @@ public:
 	GreatPeopleDirectiveTypes GetDirectiveAdmiral(CvUnit* pGreatAdmiral);
 
 	bool GreatMerchantWantsCash();
+	bool HasSuitableCityStateForGreatMerchant();
 	CvPlot* FindBestMerchantTargetPlot(CvUnit* pGreatMerchant, bool bOnlySafePaths);
 	CvPlot* FindBestArtistTargetPlot(CvUnit* pGreatArtist, int& iScore);
 	CvPlot* FindBestMusicianTargetPlot(CvUnit* pGreatMerchant, bool bOnlySafePaths);

@@ -269,6 +269,8 @@ namespace
 	};
 
 	Cache g_cache;
+	// -1 = unknown, 0 = no pending player-scope event, 1 = pending.
+	std::vector<int> g_vPendingPlayerEvents(MAX_PLAYERS, -1);
 
 	static std::string GetTextOrEmpty(Database::Results& kResults, const char* szColumn)
 	{
@@ -616,6 +618,30 @@ namespace
 		g_cache.bLoaded = true;
 	}
 
+	static bool HasPendingPlayerScope(const ScopeState& kScope)
+	{
+		EnsureCache();
+		for (size_t i = 0; i < kScope.vQueue.size(); ++i)
+		{
+			const std::string& sType = kScope.vQueue[i];
+			const int iEvent = FindEventIndex(sType);
+			if (iEvent < 0)
+			{
+				continue; // definition removed since the queue entry was written
+			}
+			if (g_cache.vEvents[iEvent].sScope != "PLAYER")
+			{
+				continue;
+			}
+			if (kScope.mDone.find(sType) != kScope.mDone.end())
+			{
+				continue; // stale queue entry left behind after a resolution
+			}
+			return true;
+		}
+		return false;
+	}
+
 	static bool IsCivMatch(const CvPlayer& kPlayer, const EventDef& kDef)
 	{
 		if (kDef.sCivType.empty())
@@ -856,6 +882,11 @@ namespace
 	static void SaveState(CvPlayer& kPlayer, const State& kState)
 	{
 		kPlayer.setPlayerEventState(SerializeState(kState));
+		const int iPlayer = (int)kPlayer.GetID();
+		if (iPlayer >= 0 && iPlayer < (int)g_vPendingPlayerEvents.size())
+		{
+			g_vPendingPlayerEvents[iPlayer] = HasPendingPlayerScope(kState.kPlayer) ? 1 : 0;
+		}
 	}
 
 	static int GetCounterValue(const State& kState, const char* szKey)
@@ -2319,6 +2350,34 @@ namespace
 void ModEvents::ResetCache()
 {
 	g_cache = Cache();
+	std::fill(g_vPendingPlayerEvents.begin(), g_vPendingPlayerEvents.end(), -1);
+}
+
+void ModEvents::InvalidatePlayerCache(CvPlayer& kPlayer)
+{
+	const int iPlayer = (int)kPlayer.GetID();
+	if (iPlayer >= 0 && iPlayer < (int)g_vPendingPlayerEvents.size())
+	{
+		g_vPendingPlayerEvents[iPlayer] = -1;
+	}
+}
+
+bool ModEvents::HasPendingPlayerEvents(CvPlayer& kPlayer)
+{
+	const int iPlayer = (int)kPlayer.GetID();
+	if (iPlayer < 0 || iPlayer >= (int)g_vPendingPlayerEvents.size())
+	{
+		return false;
+	}
+	int& iCached = g_vPendingPlayerEvents[iPlayer];
+	if (iCached < 0)
+	{
+		EnsureCache();
+		State kState;
+		EnsureState(kPlayer, kState);
+		iCached = HasPendingPlayerScope(kState.kPlayer) ? 1 : 0;
+	}
+	return iCached == 1;
 }
 
 void ModEvents::OnPlayerTurn(CvPlayer& kPlayer)
@@ -2685,6 +2744,7 @@ bool ModEvents::ChooseCityChoice(CvCity& kCity, const char* szType, int iChoice)
 void ModEvents::ResetState(CvPlayer& kPlayer)
 {
 	kPlayer.setPlayerEventState("v1\n");
+	InvalidatePlayerCache(kPlayer);
 }
 
 int ModEvents::GetCounter(CvPlayer& kPlayer, const char* szKey)

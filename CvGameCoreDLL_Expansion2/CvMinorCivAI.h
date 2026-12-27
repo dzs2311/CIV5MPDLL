@@ -573,6 +573,7 @@ public:
 	void ChangeEconomicAidPoints(PlayerTypes eMajor, int iDelta);
 	// Economic Aid point spending (Super Power V11)
 	// Reroll this major's personal quests (global quest copies are kept); returns false if no quest could be granted
+	bool CanRerollPersonalQuestsForPlayer(PlayerTypes eMajor);
 	bool DoRerollPersonalQuestsForPlayer(PlayerTypes eMajor);
 	// Preselected military gift unit for this major (NO_UNIT = none); DoSpawnUnit uses it instead of the random pick
 	UnitTypes GetPendingGiftUnit(PlayerTypes eMajor) const;
@@ -727,6 +728,7 @@ public:
 	void SetTurnLastRiggedElectionByMajor(PlayerTypes ePlayer, int iTurn);
 	//! Cooldown of the aid-point denounce action for this (target major, this city-state) pair.
 	void SetTurnLastAidPointDenounce(PlayerTypes eTarget, int iTurn);
+	int GetTurnLastAidPointDenounce(PlayerTypes eTarget) const;
 	bool IsAidPointDenounceOnCooldown(PlayerTypes eTarget) const;
 
 	// ****************
@@ -742,6 +744,7 @@ public:
 	void SetNumUnitsGifted(PlayerTypes ePlayer, int iValue);
 	void ChangeNumUnitsGifted(PlayerTypes ePlayer, int iChange);
 
+	bool HasPermanentAlly();
 	void DoUnitGiftFromMajor(PlayerTypes eFromPlayer, CvUnit* pGiftUnit, bool bDistanceGift);
 	int GetFriendshipFromUnitGift(PlayerTypes eFromPlayer, bool bGreatPerson, bool bDistanceGift);
 
@@ -923,6 +926,7 @@ public:
 	int GetCityStateUAIndex() const;
 	void SetCityStateUAIndex(int iIndex);
 	bool isFreeBuildingClass(int i) const;
+	int getFreeBuildingType(int i) const;
 	bool isPurchaseBuildingClass(int i) const;
 
 	// Deprecated Members
@@ -963,6 +967,7 @@ protected:
 	// Arrays
 	int* m_piFlavorValue;
 	bool* m_pbFreeBuildingClass;
+	int* m_piFreeBuildingType;
 	bool* m_pbPurchaseBuildingClass;
 	std::vector<CvString> m_vCityNames;
 };

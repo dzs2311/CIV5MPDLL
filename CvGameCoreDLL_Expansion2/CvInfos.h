@@ -919,6 +919,8 @@ public:
 	int getAIUnitUpgradePercent() const;
 	int getAIInflationPercent() const;
 	int getAIPerEraModifier() const;
+	int GetBarbarianTribeMaxUnitsChange() const;
+	int GetBarbarianTribeCityAttackChange() const;
 	int getAIAdvancedStartPercent() const;
 	int getAIFreeXP() const;
 	int getAIFreeXPPercent() const;
@@ -993,6 +995,8 @@ protected:
 	int m_iAIUnitUpgradePercent;
 	int m_iAIInflationPercent;
 	int m_iAIPerEraModifier;
+	int m_iBarbarianTribeMaxUnitsChange;
+	int m_iBarbarianTribeCityAttackChange;
 	int m_iAIAdvancedStartPercent;
 	int m_iAIFreeXP;
 	int m_iAIFreeXPPercent;
@@ -1200,6 +1204,10 @@ public:
 
 	int getTerrainChange() const { return m_iTerrainChange; }
 
+	bool IsOutsideBorders() const { return m_bOutsideBorders; }
+	int GetCooldownPromotion() const { return m_iCooldownPromotion; }
+	int GetGarrisonUnitClass() const { return m_iGarrisonUnitClass; }
+
 	// Arrays
 	int getFeatureTech(int i) const;
 	int getFeatureTime(int i) const;
@@ -1240,6 +1248,10 @@ protected:
 	bool m_bCanBeEmbarked;
 
 	int m_iTerrainChange;
+
+	bool m_bOutsideBorders = false;
+	int m_iCooldownPromotion = NO_PROMOTION;
+	int m_iGarrisonUnitClass = NO_UNITCLASS;
 
 	// Arrays
 	int* m_paiFeatureTech;

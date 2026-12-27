@@ -557,7 +557,7 @@
 			<Text>首次</Text>
 		</Row>
 		<Row Tag="TXT_KEY_NOTIFICATION_NW_SUBSEQUENT">
-			<Text></Text>
+			<Text>再次</Text>
 		</Row>
 		<Row Tag="TXT_KEY_CITYBANNER_CORRUPTION_SCORE_FROM_RESOURCE">
 			<Text>来自资源：{1_score}</Text>
@@ -954,6 +954,8 @@
 				[NEWLINE]盟友加成：
 				[NEWLINE][ICON_BULLET]奢侈品提供的[ICON_HAPPINESS_1]快乐总额增加5%
 				[NEWLINE][ICON_BULLET]每回合获得1%国库结息（单次利息上限=时代数×100×游戏速度修正）
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]如果你与该城邦有商路相连，每回合对其[ICON_INFLUENCE]影响力+1
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_RELIGIOUS_TT">
@@ -962,6 +964,8 @@
 				[NEWLINE]盟友加成：
 				[NEWLINE][ICON_BULLET][ICON_PEACE]信仰购买价格下降5%
 				[NEWLINE][ICON_BULLET]盟友创立的宗教基础压力+10%
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]如果你的主流宗教与该城邦相同，每回合对其[ICON_INFLUENCE]影响力+1
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_MILITARISTIC_NO_UU_TT">
@@ -969,6 +973,8 @@
 				友好的[COLOR_POSITIVE_TEXT]军事型[ENDCOLOR]城邦将向你提供高级军事单位。
 				[NEWLINE]盟友加成：
 				[NEWLINE][ICON_BULLET]盟友的陆军单位每回合获得1经验
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]如果该城邦害怕你，每回合对其[ICON_INFLUENCE]影响力+1
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_CULTURED_TT">
@@ -977,6 +983,8 @@
 				[NEWLINE]盟友加成：
 				[NEWLINE][ICON_BULLET]推行社会政策所需[ICON_CULTURE]文化降低2%
 				[NEWLINE][ICON_BULLET]接收国际移民所需阈值降低2%
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]你在解锁新政策后的5回合内，每回合对其[ICON_INFLUENCE]影响力+1
 			 </Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_MILITARISTIC_TT">
@@ -986,6 +994,8 @@
 				[NEWLINE]他们掌握[COLOR_POSITIVE_TEXT]{@1_UniqueUnitName}[ENDCOLOR]的秘密。如果你是他们的盟友，并已发现{@2_PrereqTech}，他们会赠送你此单位。
 				[NEWLINE]盟友加成：
 				[NEWLINE][ICON_BULLET]盟友的陆军单位每回合获得1经验
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]如果该城邦害怕你，每回合对其[ICON_INFLUENCE]影响力+1
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_MARITIME_TT">
@@ -994,6 +1004,8 @@
 				[NEWLINE]盟友加成：
 				[NEWLINE][ICON_BULLET]将为全国城市提供[ICON_FOOD]食物
 				[NEWLINE][ICON_BULLET]盟友的海上商路+1[ICON_GOLD]金钱（随时代增加）
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]你在新城市建立后的10回合内，每回合对其[ICON_INFLUENCE]影响力+1
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_DIPLO_STATUS_TT">

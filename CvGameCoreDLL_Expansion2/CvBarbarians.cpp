@@ -8,6 +8,7 @@
 
 #include "CvGameCoreDLLPCH.h"
 #include "CvBarbarians.h"
+#include "CvBarbarianTribes.h"
 #include "CvGameCoreUtils.h"
 #include "CvTypes.h"
 
@@ -167,6 +168,15 @@ void CvBarbarians::DoCampActivationNotice(CvPlot* pPlot)
 }
 
 //	--------------------------------------------------------------------------------
+/// Remove a camp that was not cleared. Nobody is paid for it, and other camps may appear in the area
+void CvBarbarians::RemoveCamp(CvPlot* pPlot)
+{
+	pPlot->setImprovementType(NO_IMPROVEMENT);
+	m_aiPlotBarbCampSpawnCounter[pPlot->GetPlotIndex()] = -1;
+	m_aiPlotBarbCampNumUnitsSpawned[pPlot->GetPlotIndex()] = -1;
+}
+
+//	--------------------------------------------------------------------------------
 /// Gameplay informing a camp has been attacked - make it more likely to spawn
 void CvBarbarians::DoCampAttacked(CvPlot* pPlot)
 {
@@ -184,6 +194,8 @@ void CvBarbarians::BeginTurn()
 {
 	CvGame &kGame = GC.getGame();
 	const ImprovementTypes eCamp = kGame.GetBarbarianCampImprovementType();
+
+	CvBarbarianTribes::BeginTurn();
 
 	CvMap& kMap = GC.getMap();
 	int iWorldNumPlots = kMap.numPlots();
@@ -217,6 +229,8 @@ void CvBarbarians::BeginTurn()
 //	--------------------------------------------------------------------------------
 void CvBarbarians::MapInit(int iWorldNumPlots)
 {
+	CvBarbarianTribes::Reset();
+
 	if (m_aiPlotBarbCampSpawnCounter != NULL)
 	{
 		SAFE_DELETE_ARRAY(m_aiPlotBarbCampSpawnCounter);
@@ -252,6 +266,8 @@ void CvBarbarians::MapInit(int iWorldNumPlots)
 /// Uninit
 void CvBarbarians::Uninit()
 {
+	CvBarbarianTribes::Reset();
+
 	if (m_aiPlotBarbCampSpawnCounter != NULL)
 	{
 		SAFE_DELETE_ARRAY(m_aiPlotBarbCampSpawnCounter);
@@ -278,6 +294,9 @@ void CvBarbarians::Read(FDataStream& kStream, uint uiParentVersion)
 
 	{ ArrayWrapper<short> w(iWorldNumPlots, m_aiPlotBarbCampSpawnCounter); kStream >> w; }
 	{ ArrayWrapper<short> w(iWorldNumPlots, m_aiPlotBarbCampNumUnitsSpawned); kStream >> w; }
+
+	if (uiVersion >= 2)
+		CvBarbarianTribes::Read(kStream, uiVersion);
 }
 
 //	---------------------------------------------------------------------------
@@ -285,13 +304,20 @@ void CvBarbarians::Read(FDataStream& kStream, uint uiParentVersion)
 void CvBarbarians::Write(FDataStream& kStream)
 {
 	// Current version number
-	uint uiVersion = 1;
+	// 2: barbarian kings
+	// 3: their raids
+	// 4: their tribes
+	// 5: promotions of kings waiting to surrender, also their level and experience
+	// 6: all the cities that they lose
+	uint uiVersion = 6;
 	kStream << uiVersion;
 	MOD_SERIALIZE_INIT_WRITE(kStream);
 
 	int iWorldNumPlots = GC.getMap().numPlots();
 	kStream << ArrayWrapper<short>(iWorldNumPlots, m_aiPlotBarbCampSpawnCounter);
 	kStream << ArrayWrapper<short>(iWorldNumPlots, m_aiPlotBarbCampNumUnitsSpawned);
+
+	CvBarbarianTribes::Write(kStream);
 }
 
 //	--------------------------------------------------------------------------------
@@ -408,7 +434,7 @@ void CvBarbarians::DoCamps()
 					{
 #if defined(MOD_BUGFIX_BARB_CAMP_TERRAINS)
 						CvImprovementEntry* pkImprovementInfo = GC.getImprovementInfo(eCamp);
-						if(MOD_BUGFIX_BARB_CAMP_TERRAINS == false || pkImprovementInfo == NULL || (pkImprovementInfo->GetTerrainMakesValid(pLoopPlot->getTerrainType()) && pkImprovementInfo->GetFeatureMakesValid(pLoopPlot->getFeatureType()))) {
+						if(MOD_BUGFIX_BARB_CAMP_TERRAINS == false || pkImprovementInfo == NULL || (pkImprovementInfo->GetTerrainMakesValid(pLoopPlot->getTerrainType()) && (pLoopPlot->getFeatureType() == NO_FEATURE || pkImprovementInfo->GetFeatureMakesValid(pLoopPlot->getFeatureType())))) {
 #endif
 						if(!pLoopPlot->isOwned() && !pLoopPlot->isVisibleToCivTeam())
 						{

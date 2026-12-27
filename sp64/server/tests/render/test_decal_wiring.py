@@ -570,18 +570,97 @@ def test_farm_references_resolve_through_the_mods_farm_types(rig, tap):
     assert fatal_calls(rig.stdout()) == 0 and decal_loud(t) == [], decal_loud(t)
 
 
-@pytest.mark.parametrize("case", ["missing_file", "no_attribute", "no_farm_types"])
-def test_unresolvable_name_is_an_install_failure(rig, tap, case):
-    """A texture the install and the mods' folders lack, a reference to an attribute farm_types.xml does not have, or no
-    farm_types.xml at all: the set is refused by the residency (the previous one stays), LOUD once, fatal once."""
-    files = {"Assets/Decals/RoadsandRails_new_D.dds": b"x"}
-    if case != "no_farm_types":
-        files["Assets/Gameplay/farm_types.xml"] = FARM_XML
-        files["Assets/Decals/Crops_Africa_01_D.dds"] = b"x"
-    inst = _install(rig.tmp, files)
-    names = {"missing_file": ["RoadsandRails_new_D.dds", "not_there_d.dds"],
-             "no_attribute": ["RoadsandRails_new_D.dds", "@farm_types.xml/Crops_Africa/0/heightmap"],
-             "no_farm_types": ["RoadsandRails_new_D.dds", "@farm_types.xml/Crops_Africa/0/albedo"]}[case]
+def left_out(text):
+    """Ticket 5858: the LOUD lines of names whose decals were left out."""
+    return [ln for ln in decal_loud(text) if "are left out (nothing is drawn there)" in ln]
+
+
+@pytest.mark.parametrize("case", ["missing_file", "no_attribute", "empty_attribute"])
+def test_one_unknown_name_leaves_out_its_decal(rig, tap, case):
+    """Ticket 5858: one wrong entry of a mod among good ones. A texture the install and the mods' folders lack, a reference to
+    an attribute farm_types.xml does not have, and one whose value is empty: the decals that use it are left out, the set is
+    used with the others, the game goes on; one LOUD line for the name, naming it and where it was looked for, though two more
+    generations carry it (a live change that adds a good decal, then one that takes the bad one away)."""
+    bad, say = {"missing_file": ("not_there_d.dds", "texture 'not_there_d.dds' is not in the install or the mods' folders"),
+                "no_attribute": ("@farm_types.xml/Crops_Africa/0/heightmap", "names no attribute of the farm_types.xml"),
+                "empty_attribute": ("@farm_types.xml/Crops_Wheat/0/albedo", "is an empty attribute in farm_types.xml")}[case]
+    xml = FARM_XML.replace(b"</FarmTypes>", b'<Crops_Wheat><Crop_01 albedo=""/></Crops_Wheat></FarmTypes>')
+    inst = _install(rig.tmp, {"Assets/Decals/RoadsandRails_new_D.dds": b"x", "Assets/Decals/RoadsandRails_new_H.dds": b"x",
+                              "Assets/Gameplay/farm_types.xml": xml})
+    (rig.docs / "My Games" / "Sid Meier's Civilization 5" / "MODS" / "(3) Wrong Entry").mkdir()
+    names = [bad] + NAMES                                                  # the bad name first: a hole would move the others
+    wrong = (DEC_A[0], 0.5, 0, (1, 2, 0), 2)                               # tile (1, 1): its spec is the bad name
+    good = (DEC_B[0], 0.7, 0, (1, 2, 0xFFFFFFFF), 2)                       # tile (3, 3)
+    good2 = ((330.0, 70.0, 370.0, 110.0), 0.5, 0, (1, 2, 0xFFFFFFFF), 2)   # tile (5, 1)
+    p = start(rig, render_bake_install=str(inst))
+    cams = Cameras(rig)
+    try:
+        rig.wait_log(r"residency: bake-ahead complete", p=p)
+        tap.publish(1, image(1, [wrong, good], names, [wrong[0], good[0]]))
+        assert tap.wait_ack(1) == 0
+        fatal_or_set(rig, p)
+        assert "result: fatal hook code" not in rig.stdout(), rig.stdout()[-2000:]   # the fault: one name ended the game
+        rig.wait_log(r"decals: bake \d+ tile \(3, 3\) gen \d+ with 1 decals of set generation 1", p=p)
+        tap.publish(2, image(2, [wrong, good, good2], names, [good2[0]]))
+        assert tap.wait_ack(2) == 0
+        rig.wait_log(r"decals: bake \d+ tile \(5, 1\) gen \d+ with 1 decals of set generation 2", p=p)
+        tap.publish(3, image(3, [good, good2], names, [wrong[0]]))
+        assert tap.wait_ack(3) == 0
+        rig.wait_log(r"decals: generation 3: its 1 land tiles re-baked", p=p)
+    finally:
+        cams.close()
+    assert rig.stop(p) == 0, rig.stdout()[-2000:]
+    t = rig.text()
+    assert fatal_calls(rig.stdout()) == 0
+    lines = left_out(t)
+    assert len(lines) == 1 and decal_loud(t) == lines, decal_loud(t)
+    for s in (bad, say, "looked for in '%s'" % inst, "(3) Wrong Entry", "the 1 decals of set generation 1"):
+        assert s in lines[0], (s, lines[0])
+    use = [re.search(r"set generation %d \(load 1\) in use: (\d+) decals, 3 names.* ms(.*)" % g, t) for g in (1, 2, 3)]
+    assert [m and m.groups() for m in use] == [("2", ", 1 decals left out (ticket 5858)"),
+                                               ("3", ", 1 decals left out (ticket 5858)"), ("2", "")], use
+    dt = decal_totals(t)
+    assert dt["sets"] == 3 and dt["sets refused by names"] == 0 and dt["install failure"] == 0, dt
+
+
+@pytest.mark.parametrize("lost, names, ends", [(7, 7, False), (8, 16, False), (9, 17, True), (8, 8, True)])
+def test_a_set_without_most_of_its_names_is_an_install_failure(rig, tap, lost, names, ends):
+    """Ticket 5858's bound (DecalNamesBroken): at least 8 distinct names and more than half of the set's cannot be had: the
+    install is broken, not an entry: the set is refused, LOUD once, fatal once, as before 5858. Below it the game goes on with
+    one LOUD line per name. One decal uses every lost name in turn, as a broken install's would."""
+    have = ["there_%02d.dds" % i for i in range(names - lost)]
+    gone = ["gone_%02d.dds" % i for i in range(lost)]
+    inst = _install(rig.tmp, dict({"Assets/Decals/" + n: b"x" for n in have}, **{"Assets/Decals/other.dds": b"x"}))
+    table = gone + have
+    decs = [((70.0 + i, 70.0, 80.0 + i, 80.0), 0.5, 0, (i, 0xFFFFFFFF, 0xFFFFFFFF), 2) for i in range(len(table))]
+    p = start(rig, render_bake_install=str(inst))
+    cams = Cameras(rig)
+    try:
+        rig.wait_log(r"residency: bake-ahead complete", p=p)
+        tap.publish(1, image(1, decs, table, [(70.0, 70.0, 100.0, 80.0)]))
+        assert tap.wait_ack(1) == 0
+        fatal_or_set(rig, p)
+    finally:
+        cams.close()
+    assert rig.stop(p) == 0, rig.stdout()[-2000:]
+    out, t = rig.stdout(), rig.text()
+    assert fatal_calls(out) == int(ends), out[-2000:]
+    assert decal_totals(t)["sets refused by names"] == int(ends)
+    if ends:
+        why = re.search(r"result: fatal hook code 5: (.*)", out).group(1)
+        assert "texture 'gone_00.dds' is not in the install or the mods' folders; %d of the set's %d names cannot be had" % (
+            lost, names) in why, why
+        assert left_out(t) == [] and traced_bakes(t) == [], left_out(t)
+    else:
+        assert sorted(re.search(r"texture '([^']*)'", ln).group(1) for ln in left_out(t)) == gone, left_out(t)
+        assert ", %d decals left out (ticket 5858)" % lost in t, t[-2000:]
+
+
+def test_no_farm_types_is_an_install_failure(rig, tap):
+    """A reference and no farm_types.xml at all: not an entry but the file every farm field is named in. The set is refused by
+    the residency (the previous one stays), LOUD once, fatal once (ticket 5858 changed the other cases of this test)."""
+    inst = _install(rig.tmp, {"Assets/Decals/RoadsandRails_new_D.dds": b"x"})
+    names = ["RoadsandRails_new_D.dds", "@farm_types.xml/Crops_Africa/0/albedo"]
     p = start(rig, render_bake_install=str(inst))
     cams = Cameras(rig)
     try:
@@ -596,10 +675,7 @@ def test_unresolvable_name_is_an_install_failure(rig, tap, case):
     out, t = rig.stdout(), rig.text()
     assert fatal_calls(out) == 1, out[-2000:]
     why = re.search(r"result: fatal hook code 5: (.*)", out).group(1)
-    want = {"missing_file": "texture 'not_there_d.dds' is not in the install or the mods' folders",
-            "no_attribute": "names no attribute of the farm_types.xml",
-            "no_farm_types": "farm_types.xml cannot be read"}[case]
-    assert want in why, why
+    assert "farm_types.xml cannot be read" in why, why
     assert traced_bakes(t) == [], traced_bakes(t)        # no bake ever carried the refused set
     assert decal_totals(t)["sets refused by names"] == 1
 

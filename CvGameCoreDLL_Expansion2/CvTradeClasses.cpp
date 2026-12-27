@@ -15,6 +15,7 @@
 #include "CvDiplomacyAI.h"
 
 #include "CvBarbarians.h"
+#include "CvBarbarianTribes.h"
 
 #include "CvNotifications.h"
 #include "cvStopWatch.h"
@@ -67,6 +68,8 @@ void CvGameTrade::Reset (void)
 {
 	m_aTradeConnections.clear();
 	m_iNextID = 0;
+	// The upstream fix also calls ResetPolicyDifference, which SP does not have; only clear the tech difference here.
+	ResetTechDifference();
 	m_landTradePathValid.clear();
 	m_waterTradePathValid.clear();
 	m_iTradePathCacheTurn = -1;
@@ -81,6 +84,58 @@ void CvGameTrade::DoTurn (void)
 {
 	ResetTechDifference();
 	BuildTechDifference();
+
+#if defined(MOD_GLOBAL_SUZERAIN)
+	DoVassalTariff();
+#endif
+}
+
+//	--------------------------------------------------------------------------------
+// Charges the tariff on international trade routes between an overlord and a
+// non-vassal. Vassals trade tariff-free with their overlord and other vassals.
+void CvGameTrade::DoVassalTariff()
+{
+	if (!MOD_GLOBAL_SUZERAIN) return;
+
+	for (uint ui = 0; ui < m_aTradeConnections.size(); ui++)
+	{
+		TradeConnection& kConnection = m_aTradeConnections[ui];
+		if (!IsConnectionInternational(kConnection)) continue;
+
+		PlayerTypes eOrigin = kConnection.m_eOriginOwner;
+		PlayerTypes eDest = kConnection.m_eDestOwner;
+		if (eOrigin == NO_PLAYER || eDest == NO_PLAYER) continue;
+
+		PlayerTypes eOverlord = NO_PLAYER;
+		PlayerTypes ePayer = NO_PLAYER;
+
+		if (GET_PLAYER(eOrigin).HasAnyVassal() && !GET_PLAYER(eDest).IsVassalOf(eOrigin))
+		{
+			eOverlord = eOrigin;
+			ePayer = eDest;
+		}
+		else if (GET_PLAYER(eDest).HasAnyVassal() && !GET_PLAYER(eOrigin).IsVassalOf(eDest))
+		{
+			eOverlord = eDest;
+			ePayer = eOrigin;
+		}
+		else
+		{
+			continue;
+		}
+
+		int iPercent = GET_PLAYER(eOverlord).GetTariffPercentFor(ePayer);
+		if (iPercent <= 0) continue;
+
+		bool bPayerIsOrigin = (ePayer == eOrigin);
+		int iValueTimes100 = GET_PLAYER(ePayer).GetTrade()->GetTradeConnectionValueTimes100(kConnection, YIELD_GOLD, bPayerIsOrigin);
+		int iValue = iValueTimes100 / 100;
+		int iTariff = iValue * iPercent / 100;
+		if (iTariff <= 0) continue;
+
+		GET_PLAYER(ePayer).GetTreasury()->ChangeGold(-iTariff);
+		GET_PLAYER(eOverlord).GetTreasury()->ChangeGold(iTariff);
+	}
 }
 
 //	--------------------------------------------------------------------------------
@@ -3432,6 +3487,15 @@ bool CvPlayerTrade::IsConnectedToPlayer(PlayerTypes eOtherPlayer)
 //	--------------------------------------------------------------------------------
 bool CvPlayerTrade::CanCreateTradeRoute(CvCity* pOriginCity, CvCity* pDestCity, DomainTypes eDomain, TradeConnectionType eConnectionType, bool bIgnoreExisting, bool bCheckPath /* = true */)
 {
+#if defined(MOD_GLOBAL_SUZERAIN)
+	// Mandate punishment: the punished civ cannot trade with the punisher or its vassals.
+	if (pOriginCity != NULL && pDestCity != NULL
+		&& GET_PLAYER(pOriginCity->getOwner()).IsTradeBlockedWith(pDestCity->getOwner()))
+	{
+		return false;
+	}
+#endif
+
 	CvGameTrade* pTrade = GC.getGame().GetGameTrade();
 
 	// if you can't see the plot, you're not allowed to connect it
@@ -4149,7 +4213,16 @@ bool CvPlayerTrade::PlunderTradeRoute(int iTradeConnectionID)
 		{
 			if (pLoopUnit->plot() == pPlunderPlot)
 			{
-				CvBarbarians::DoSpawnBarbarianUnit(pPlunderPlot, true, true);
+#if defined(MOD_API_EXTENSIONS)
+				// Two of them can share the tile, and plunder heals the one that did it
+				if (pUnit != NULL && pUnit->plot() == pPlunderPlot && CvBarbarianTribes::IsPlunderUsed())
+					pLoopUnit = pUnit;
+#endif
+				// New members of a tribe appear in its city
+				if (CvBarbarianTribes::FindTribe(*pLoopUnit) != NULL)
+					CvBarbarianTribes::DoPillaged(*pLoopUnit, NO_IMPROVEMENT);
+				else
+					CvBarbarians::DoSpawnBarbarianUnit(pPlunderPlot, true, true);
 				break;
 			}
 		}

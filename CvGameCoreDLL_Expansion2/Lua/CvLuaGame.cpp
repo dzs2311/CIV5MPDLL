@@ -25,6 +25,7 @@
 #include "CvLuaLeague.h"
 #include "CvLuaExtraScript.h"
 
+#include "../CvBarbarianTribes.h"
 #include "../CvGame.h"
 #include "../CvGameCoreUtils.h"
 #include "../CvInternalGameCoreUtils.h"
@@ -293,6 +294,8 @@ void CvLuaGame::RegisterMembers(lua_State* L)
 	Method(GetNumWorldWonders);
 
 	Method(GetAIAutoPlay);
+	Method(GetBarbarianKings);
+	Method(GetBarbarianUnitWeights);
 	Method(SetAIAutoPlay);
 
 	Method(IsScoreDirty);
@@ -1430,6 +1433,76 @@ int CvLuaGame::lGetNumWorldWonders(lua_State* L)
 int CvLuaGame::lGetAIAutoPlay(lua_State* L)
 {
 	return BasicLuaMethod(L, &CvGame::getAIAutoPlay);
+}
+//------------------------------------------------------------------------------
+// table Game.GetBarbarianKings()
+// The kings whom nobody has beaten yet, and what their tribes are doing. Strategy: 0 = they gather, 1 = they raid, 2 = they invade.
+// Phase: 0 = they march, 1 = they attack. TrainingBoost by pillaging: 1 = the unit in training has had it, 2 = saved for the next one
+int CvLuaGame::lGetBarbarianKings(lua_State* L)
+{
+	const std::vector<CvBarbarianTribes::Tribe>& vTribes = CvBarbarianTribes::GetTribes();
+	lua_createtable(L, (int)vTribes.size(), 0);
+	for(size_t i = 0; i < vTribes.size(); i++)
+	{
+		const CvBarbarianTribes::Tribe& kTribe = vTribes[i];
+		const CvBarbarianTribes::Campaign& kCampaign = kTribe.kCampaign;
+		const std::pair<const char*, int> akNumbers[] = {
+			std::make_pair("Tribe", kTribe.iKing), std::make_pair("UnitID", kTribe.iUnitID), std::make_pair("CityID", kTribe.iCityID), std::make_pair("Burned", kTribe.iBurned),
+			std::make_pair("Strategy", (int)kCampaign.eStrategy), std::make_pair("Phase", (int)kCampaign.ePhase),
+			std::make_pair("TargetPlayer", (int)kCampaign.eEnemy), std::make_pair("TargetCityID", kCampaign.iCityID),
+			std::make_pair("LandMeeting", kCampaign.iLandMeeting), std::make_pair("SeaMeeting", kCampaign.iSeaMeeting),
+			std::make_pair("PhaseTurn", kCampaign.iPhaseTurn), std::make_pair("CommitUntil", kCampaign.iCommitUntil), std::make_pair("NextTurn", kCampaign.iNextTurn),
+			std::make_pair("TrainingBoost", (int)kTribe.eTrainingBoost),
+		};
+		lua_createtable(L, 0, 16);
+		for(size_t j = 0; j < sizeof(akNumbers) / sizeof(akNumbers[0]); j++)
+		{
+			lua_pushinteger(L, akNumbers[j].second);
+			lua_setfield(L, -2, akNumbers[j].first);
+		}
+		const std::pair<const char*, const std::vector<int>*> akLists[] = { std::make_pair("Held", &kTribe.viHeld), std::make_pair("Units", &kCampaign.viUnits) };
+		for(size_t j = 0; j < sizeof(akLists) / sizeof(akLists[0]); j++)
+		{
+			const std::vector<int>& viIDs = *akLists[j].second;
+			lua_createtable(L, (int)viIDs.size(), 0);
+			for(size_t k = 0; k < viIDs.size(); k++)
+			{
+				lua_pushinteger(L, viIDs[k]);
+				lua_rawseti(L, -2, (int)k + 1);
+			}
+			lua_setfield(L, -2, akLists[j].first);
+		}
+		lua_rawseti(L, -2, (int)i + 1);
+	}
+	return 1;
+}
+//------------------------------------------------------------------------------
+// table Game.GetBarbarianUnitWeights(int iCityID)
+// What this barbarian city may train next: {Unit = unit type, Weight = weight, Sea = true for ships}. The city first decides between
+// ships and land units, and then the chance of each one is its weight divided by the sum of its kind. Empty if the barbarians do not own it
+int CvLuaGame::lGetBarbarianUnitWeights(lua_State* L)
+{
+	const CvCity* pCity = GET_PLAYER(BARBARIAN_PLAYER).getCity(luaL_checkint(L, 1));
+	CvBarbarianTribes::UnitWeights avChoices[2];
+	if(pCity != NULL)
+		CvBarbarianTribes::GetUnitWeights(*pCity, avChoices);
+	lua_createtable(L, (int)(avChoices[0].size() + avChoices[1].size()), 0);
+	int iIndex = 1;
+	for(int iSea = 0; iSea < 2; iSea++)
+	{
+		for(size_t i = 0; i < avChoices[iSea].size(); i++)
+		{
+			lua_createtable(L, 0, 3);
+			lua_pushinteger(L, avChoices[iSea][i].first);
+			lua_setfield(L, -2, "Unit");
+			lua_pushinteger(L, avChoices[iSea][i].second);
+			lua_setfield(L, -2, "Weight");
+			lua_pushboolean(L, iSea == 1);
+			lua_setfield(L, -2, "Sea");
+			lua_rawseti(L, -2, iIndex++);
+		}
+	}
+	return 1;
 }
 //------------------------------------------------------------------------------
 //void setAIAutoPlay(int iNewValue);
@@ -3613,6 +3686,33 @@ int CvLuaGame::lIsProcessingMessages(lua_State* L)
 	lua_pushboolean(L, gDLL->IsProcessingGameCoreMessages());
 	return 1;
 }
+//------------------------------------------------------------------------------
+// The Game.GetGreatWork* bindings below take a great work's index, and the CvGameCulture function each one calls starts
+// with PRECONDITION(iIndex >= 0 && iIndex < GetNumGreatWorks()), which stops the game in release builds too. The
+// bindings always returned nothing for an index past the end but let a negative one through: City:GetBuildingGreatWork
+// returns -1 for an empty slot, and a script that passed that on stopped the game. Outside the range a binding now makes
+// no call and returns nothing (nil to Lua), as it did past the end. The first negative indices (the calls that used to
+// stop the game; an index past the end stays silent, as before) are logged to CustomMods.log with the Lua caller's
+// position (stack level 2, as in CvLuaIsMajorCivIndex), to find the script that made the call.
+static bool IsLuaGreatWorkIndex(lua_State* L, int iIndex, const char* szFunction)
+{
+	const int iNumGreatWorks = GC.getGame().GetGameCulture()->GetNumGreatWorks();
+	if (iIndex >= 0 && iIndex < iNumGreatWorks)
+		return true;
+
+	static int s_iNumLogged = 0;
+	const int iMaxLogged = 20;
+	if (iIndex < 0 && s_iNumLogged < iMaxLogged)
+	{
+		s_iNumLogged++;
+		luaL_where(L, 2);
+		const char* szWhere = lua_tostring(L, -1);
+		CUSTOMLOG("Game.%s: %d is not a great work index (the game has %d); call refused, called from %s%s", szFunction, iIndex, iNumGreatWorks,
+			(szWhere && *szWhere) ? szWhere : "(unknown)", (s_iNumLogged == iMaxLogged) ? " (later refusals are not logged)" : "");
+		lua_pop(L, 1);
+	}
+	return false;
+}
 #if defined(MOD_API_LUA_EXTENSIONS)
 //------------------------------------------------------------------------------
 int CvLuaGame::lCreateGreatWork(lua_State* L)
@@ -3633,7 +3733,7 @@ int CvLuaGame::lGetGreatWorkTooltip(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
 	PlayerTypes eOwner = (PlayerTypes)lua_tointeger(L, 2);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkTooltip"))
 	{
 		CvString szTooltip = GC.getGame().GetGameCulture()->GetGreatWorkTooltip(iIndex, eOwner);
 		lua_pushstring(L, szTooltip);
@@ -3645,7 +3745,7 @@ int CvLuaGame::lGetGreatWorkTooltip(lua_State* L)
 int CvLuaGame::lGetGreatWorkName(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkName"))
 	{
 		CvString szTooltip = GC.getGame().GetGameCulture()->GetGreatWorkName(iIndex);
 		lua_pushstring(L, szTooltip);
@@ -3657,7 +3757,7 @@ int CvLuaGame::lGetGreatWorkName(lua_State* L)
 int CvLuaGame::lGetGreatWorkType(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkType"))
 	{
 		GreatWorkType eGreatWork = GC.getGame().GetGameCulture()->GetGreatWorkType(iIndex);
 		lua_pushinteger(L, eGreatWork);
@@ -3670,7 +3770,7 @@ int CvLuaGame::lGetGreatWorkType(lua_State* L)
 int CvLuaGame::lGetGreatWorkClass(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkClass"))
 	{
 		GreatWorkClass eGreatWork = GC.getGame().GetGameCulture()->GetGreatWorkClass(iIndex);
 		lua_pushinteger(L, eGreatWork);
@@ -3683,7 +3783,7 @@ int CvLuaGame::lGetGreatWorkClass(lua_State* L)
 int CvLuaGame::lGetGreatWorkArtist(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkArtist"))
 	{
 		CvString szTooltip = GC.getGame().GetGameCulture()->GetGreatWorkArtist(iIndex);
 		lua_pushstring(L, szTooltip);
@@ -3695,7 +3795,7 @@ int CvLuaGame::lGetGreatWorkArtist(lua_State* L)
 int CvLuaGame::lGetGreatWorkEra(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkEra"))
 	{
 		CvString szTooltip = GC.getGame().GetGameCulture()->GetGreatWorkEra(iIndex);
 		lua_pushstring(L, szTooltip);
@@ -3707,7 +3807,7 @@ int CvLuaGame::lGetGreatWorkEra(lua_State* L)
 int CvLuaGame::lGetGreatWorkEraAbbreviation(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkEraAbbreviation"))
 	{
 		CvString szTooltip = GC.getGame().GetGameCulture()->GetGreatWorkEraAbbreviation(iIndex);
 		lua_pushstring(L, szTooltip);
@@ -3720,7 +3820,7 @@ int CvLuaGame::lGetGreatWorkEraAbbreviation(lua_State* L)
 int CvLuaGame::lGetGreatWorkEraShort(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkEraShort"))
 	{
 		CvString szTooltip = GC.getGame().GetGameCulture()->GetGreatWorkEraShort(iIndex);
 		lua_pushstring(L, szTooltip);
@@ -3733,7 +3833,7 @@ int CvLuaGame::lGetGreatWorkEraShort(lua_State* L)
 int CvLuaGame::lGetGreatWorkCreator(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkCreator"))
 	{
 		PlayerTypes ePlayer = GC.getGame().GetGameCulture()->GetGreatWorkCreator(iIndex);
 		lua_pushinteger(L, ePlayer);
@@ -3746,7 +3846,7 @@ int CvLuaGame::lGetGreatWorkCreator(lua_State* L)
 int CvLuaGame::lGetGreatWorkController(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkController"))
 	{
 		PlayerTypes ePlayer = GC.getGame().GetGameCulture()->GetGreatWorkController(iIndex);
 		lua_pushinteger(L, ePlayer);
@@ -3759,7 +3859,7 @@ int CvLuaGame::lGetGreatWorkController(lua_State* L)
 int CvLuaGame::lGetGreatWorkCurrentThemingBonus(lua_State* L)
 {
 	const int iIndex = lua_tointeger(L, 1);
-	if (iIndex < GC.getGame().GetGameCulture()->GetNumGreatWorks())
+	if (IsLuaGreatWorkIndex(L, iIndex, "GetGreatWorkCurrentThemingBonus"))
 	{
 		int iBonus = GC.getGame().GetGameCulture()->GetGreatWorkCurrentThemingBonus(iIndex);
 		lua_pushinteger(L, iBonus);

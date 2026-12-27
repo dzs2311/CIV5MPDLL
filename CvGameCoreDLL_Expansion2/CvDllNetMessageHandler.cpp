@@ -9,6 +9,7 @@
 #include "CvDllNetMessageHandler.h"
 #include "CvDllContext.h"
 
+#include "CvBarbarianTribes.h"
 #include "CvDiplomacyAI.h"
 #include "CvTypes.h"
 #include "CvGameCoreUtils.h"
@@ -66,6 +67,7 @@ void CvDllNetMessageHandler::ResponseAutoMission(PlayerTypes ePlayer, int iUnitI
 	if(pkUnit)
 	{
 		pkUnit->AutoMission();
+		CvBarbarianTribes::FinishOrder();
 	}
 }
 //------------------------------------------------------------------------------
@@ -171,6 +173,7 @@ void CvDllNetMessageHandler::ResponseCityDoTask(PlayerTypes ePlayer, int iCityID
 	if(pkCity != NULL)
 	{
 		pkCity->doTask(eTask, iData1, iData2, bOption, bAlt, bShift, bCtrl);
+		CvBarbarianTribes::FinishOrder();
 	}
 }
 //------------------------------------------------------------------------------
@@ -825,6 +828,7 @@ void CvDllNetMessageHandler::ResponsePushMission(PlayerTypes ePlayer, int iUnitI
 	}
 
 	CvUnit::dispatchingNetMessage(false);
+	CvBarbarianTribes::FinishOrder();
 }
 //------------------------------------------------------------------------------
 void CvDllNetMessageHandler::ResponseGreatPersonChoice(PlayerTypes ePlayer, UnitTypes eGreatPersonUnit)
@@ -902,6 +906,8 @@ void CvDllNetMessageHandler::ResponseRenameCity(PlayerTypes ePlayer, int iCityID
 		if (NetworkMessageUtil::ReceiveLargeArgContainer.ParseFromString(str)) {
 			if (InvokeRecorder::getInvokeExist(str)) {
 				NetworkMessageUtil::ReceiveLargeArgContainer.Clear();
+				// The sender ran the function before, but it finishes the order at the same place in the sequence as everybody else
+				CvBarbarianTribes::FinishOrder();
 				return;
 			}
 			auto L = luaL_newstate();
@@ -967,6 +973,7 @@ void CvDllNetMessageHandler::ResponseRenameCity(PlayerTypes ePlayer, int iCityID
 			}
 			lua_close(L);
 			NetworkMessageUtil::ReceiveLargeArgContainer.Clear();
+			CvBarbarianTribes::FinishOrder();
 			return;
 		}
 		NetworkMessageUtil::ReceiveLargeArgContainer.Clear();
@@ -1152,6 +1159,7 @@ void CvDllNetMessageHandler::ResponseSwapUnits(PlayerTypes ePlayer, int iUnitID,
 		}
 	}
 	CvUnit::dispatchingNetMessage(false);
+	CvBarbarianTribes::FinishOrder();
 }
 //------------------------------------------------------------------------------
 void CvDllNetMessageHandler::ResponseUpdateCityCitizens(PlayerTypes ePlayer, int iCityID)

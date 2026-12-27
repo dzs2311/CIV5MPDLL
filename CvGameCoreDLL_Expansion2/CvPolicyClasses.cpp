@@ -4244,6 +4244,12 @@ void CvPlayerPolicies::SetPolicy(PolicyTypes eIndex, bool bNewValue)
 
 			if(m_pPlayer->GetID() == GC.getGame().getActivePlayer())
 				GC.GetEngineUserInterface()->SetPolicyNotificationSeen(false);
+
+#if defined(MOD_SP_CITYSTATE_BASIC)
+			// City-State basic effect: remember when the last new policy was adopted (refresh, never stack).
+			if (MOD_SP_CITYSTATE_BASIC)
+				m_pPlayer->SetLastPolicyAdoptedTurn(GC.getGame().getGameTurn());
+#endif
 		}
 
 		PolicyBranchTypes eThisBranch = (PolicyBranchTypes) pkPolicyInfo->GetPolicyBranchType();
@@ -4720,6 +4726,13 @@ int CvPlayerPolicies::GetNextPolicyCost()
 	// Policy Cost Mod
 	iCost *= (100 + m_pPlayer->getPolicyCostModifier());
 	iCost /= 100;
+
+	// Prayer grace: temporary relief on the next policy.
+	if (MOD_GLOBAL_SUZERAIN)
+	{
+		iCost *= (100 + m_pPlayer->GetPrayerPolicyCostModifier());
+		iCost /= 100;
+	}
 
 	// Game Speed Mod
 	iCost *= GC.getGame().getGameSpeedInfo().getCulturePercent();

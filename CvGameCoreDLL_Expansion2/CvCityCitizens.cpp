@@ -15,6 +15,7 @@
 #include "CvDllInterfaces.h"
 #include "CvInfosSerializationHelper.h"
 #include "cvStopWatch.h"
+#include "CvTurnProfile.h"
 
 // must be included after all other headers
 #include "LintFree.h"
@@ -259,9 +260,13 @@ void CvCityCitizens::DoFoundCity()
 /// Processed every turn
 void CvCityCitizens::DoTurn()
 {
+	CvTurnProfile::Scope _turnProfileCitizens("citizens.turn", GC.getGame().getGameTurn(), GetOwner());
 	AI_PERF_FORMAT("City-AI-perf.csv", ("CvCityCitizens::DoTurn, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), m_pCity->GetPlayer()->getCivilizationShortDescription(), m_pCity->getName().c_str()) );
-	RefreshBlockades();
-	DoVerifyWorkingPlots();
+	{
+		CvTurnProfile::Scope _turnProfileCitizensVerify("citizens.verify", GC.getGame().getGameTurn(), GetOwner());
+		RefreshBlockades();
+		DoVerifyWorkingPlots();
+	}
 
 	CvPlayerAI& thisPlayer = GET_PLAYER(GetOwner());
 
@@ -482,6 +487,7 @@ void CvCityCitizens::DoTurn()
 	CvAssertMsg((GetNumCitizensWorkingPlots() + GetTotalSpecialistCount() + GetNumUnassignedCitizens()) <= GetCity()->getPopulation(), "Gameplay: More workers than population in the city.");
 #endif
 	{
+		CvTurnProfile::Scope _turnProfileCitizensRealloc("city.citizens.realloc", GC.getGame().getGameTurn(), GetOwner());
 		AI_PERF_FORMAT_NESTED("City-AI-perf.csv", ("CvCityCitizens::DoReallocateCitizens, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), m_pCity->GetPlayer()->getCivilizationShortDescription(), m_pCity->getName().c_str()) );
 		if (MOD_SP_CITIZEN_REALLOC_PLANNED)
 		{
@@ -498,6 +504,7 @@ void CvCityCitizens::DoTurn()
 	CvAssertMsg((GetNumCitizensWorkingPlots() + GetTotalSpecialistCount() + GetNumUnassignedCitizens()) <= GetCity()->getPopulation(), "Gameplay: More workers than population in the city.");
 #endif
 	{
+		CvTurnProfile::Scope _turnProfileCitizensSpecialists("city.citizens.specialists", GC.getGame().getGameTurn(), GetOwner());
 		AI_PERF_FORMAT_NESTED("City-AI-perf.csv", ("CvCityCitizens::DoSpecialists, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), m_pCity->GetPlayer()->getCivilizationShortDescription(), m_pCity->getName().c_str()) );
 		DoSpecialists();
 	}
@@ -535,7 +542,9 @@ int CvCityCitizens::GetPlotValue(CvPlot* pPlot, bool bUseAllowGrowthFlag, int iE
 	int iCultureYieldValue = (GC.getAI_CITIZEN_VALUE_CULTURE() * pPlot->getYield(YIELD_CULTURE));
 	int iFaithYieldValue = (GC.getAI_CITIZEN_VALUE_FAITH() * pPlot->getYield(YIELD_FAITH));
 #if defined(MOD_API_UNIFIED_YIELDS_MORE)
+	// AI: Health is a positive yield; Disease is a negative yield.
 	int iHealthYieldValue = (GC.getAI_CITIZEN_VALUE_HEALTH() * pPlot->getYield(YIELD_HEALTH));
+	int iDiseaseYieldValue = -(GC.getAI_CITIZEN_VALUE_HEALTH() * pPlot->getYield(YIELD_DISEASE));
 #endif
 
 	bool bAvoidGrowth = IsAvoidGrowth();
@@ -548,7 +557,10 @@ int CvCityCitizens::GetPlotValue(CvPlot* pPlot, bool bUseAllowGrowthFlag, int iE
 		iProductionYieldValue *= 3;
 #if defined(MOD_API_UNIFIED_YIELDS_MORE)
 	else if (eFocus == CITY_AI_FOCUS_TYPE_HEALTH)
+	{
 		iHealthYieldValue *= 3;
+		iDiseaseYieldValue *= 3;
+	}
 #endif
 	else if(eFocus == CITY_AI_FOCUS_TYPE_GOLD)
 		iGoldYieldValue *= 3;
@@ -619,6 +631,7 @@ int CvCityCitizens::GetPlotValue(CvPlot* pPlot, bool bUseAllowGrowthFlag, int iE
 	iValue += iFaithYieldValue;
 #if defined(MOD_API_UNIFIED_YIELDS_MORE)
 	iValue += iHealthYieldValue;
+	iValue += iDiseaseYieldValue;
 #endif
 	return iValue;
 }
@@ -643,7 +656,22 @@ int CvCityCitizens::GetPlotValueNew(CvPlot* pPlot, bool bUseAllowGrowthFlag, int
 			continue;
 		}
 
-		int iValue = pYieldInfo->GetDefaultValue() * pPlot->getYield(eYield);
+		int iWeight = pYieldInfo->GetDefaultValue();
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+		// Health and Disease must still have a usable weight when DefaultValue is not filled in.
+		if((eYield == YIELD_HEALTH || eYield == YIELD_DISEASE) && iWeight == 0)
+		{
+			iWeight = GC.getAI_CITIZEN_VALUE_HEALTH();
+		}
+#endif
+		int iValue = iWeight * pPlot->getYield(eYield);
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+		// Disease is a negative yield.
+		if(eYield == YIELD_DISEASE && iValue > 0)
+		{
+			iValue = -iValue;
+		}
+#endif
 		if(bAvoidGrowth)
 		{
 			iValue = iValue * (100 + pYieldInfo->GetValueChangeWhenUnhappyMod()) / 100;
@@ -656,6 +684,13 @@ int CvCityCitizens::GetPlotValueNew(CvPlot* pPlot, bool bUseAllowGrowthFlag, int
 		aiYieldValue[YIELD_FOOD] *= 3;
 	else if(eFocus == CITY_AI_FOCUS_TYPE_PRODUCTION)
 		aiYieldValue[YIELD_PRODUCTION] *= 3;
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+	else if(eFocus == CITY_AI_FOCUS_TYPE_HEALTH)
+	{
+		aiYieldValue[YIELD_HEALTH] *= 3;
+		aiYieldValue[YIELD_DISEASE] *= 3;
+	}
+#endif
 	else if(eFocus == CITY_AI_FOCUS_TYPE_GOLD)
 		aiYieldValue[YIELD_GOLD] *= 3;
 	else if(eFocus == CITY_AI_FOCUS_TYPE_SCIENCE)
@@ -1395,6 +1430,11 @@ int CvCityCitizens::GetSpecialistValue(SpecialistTypes eSpecialist, int iExcessF
 	int iTourismYieldValue = (GC.getAI_CITIZEN_VALUE_CULTURE() * pPlayer->specialistYield(eSpecialist, YIELD_TOURISM));
 	int iGoldenAgeYieldValue = (GC.getAI_CITIZEN_VALUE_CULTURE() * pPlayer->specialistYield(eSpecialist, YIELD_GOLDEN_AGE_POINTS));
 	int iGPPYieldValue = pSpecialistInfo->getGreatPeopleRateChange() * 3; // TODO: un-hardcode this
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+	// AI: Health is a positive yield; Disease is a negative yield.
+	int iHealthYieldValue = GC.getAI_CITIZEN_VALUE_HEALTH() * pPlayer->specialistYield(eSpecialist, YIELD_HEALTH);
+	int iDiseaseYieldValue = -(GC.getAI_CITIZEN_VALUE_HEALTH() * pPlayer->specialistYield(eSpecialist, YIELD_DISEASE));
+#endif
 	int iHappinessYieldValue = (m_pCity->GetPlayer()->isHalfSpecialistUnhappiness()) ? 5 : 0; // TODO: un-hardcode this
 	iHappinessYieldValue = m_pCity->GetPlayer()->IsEmpireUnhappy() ? iHappinessYieldValue * 2 : iHappinessYieldValue; // TODO: un-hardcode this
 
@@ -1418,6 +1458,13 @@ int CvCityCitizens::GetSpecialistValue(SpecialistTypes eSpecialist, int iExcessF
 		iFoodYieldValue *= 3;
 	else if(eFocus == CITY_AI_FOCUS_TYPE_PRODUCTION)
 		iProductionYieldValue *= 3;
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+	else if(eFocus == CITY_AI_FOCUS_TYPE_HEALTH)
+	{
+		iHealthYieldValue *= 3;
+		iDiseaseYieldValue *= 3;
+	}
+#endif
 	else if(eFocus == CITY_AI_FOCUS_TYPE_GOLD)
 		iGoldYieldValue *= 3;
 	else if(eFocus == CITY_AI_FOCUS_TYPE_SCIENCE)
@@ -1492,6 +1539,10 @@ int CvCityCitizens::GetSpecialistValue(SpecialistTypes eSpecialist, int iExcessF
 	iValue += iScienceYieldValue;
 	iValue += iCultureYieldValue;
 	iValue += iFaithYieldValue;
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+	iValue += iHealthYieldValue;
+	iValue += iDiseaseYieldValue;
+#endif
 	iValue += iTourismYieldValue;
 	iValue += iGoldenAgeYieldValue;
 	iValue += iGPPYieldValue;
@@ -1534,7 +1585,20 @@ int CvCityCitizens::GetSpecialistValueNew(SpecialistTypes eSpecialist, int iExce
 			iAmount += iFoodConsumptionBonus;
 		}
 
-		int iValue = pYieldInfo->GetDefaultValue() * iAmount;
+		int iWeight = pYieldInfo->GetDefaultValue();
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+		if((eYield == YIELD_HEALTH || eYield == YIELD_DISEASE) && iWeight == 0)
+		{
+			iWeight = GC.getAI_CITIZEN_VALUE_HEALTH();
+		}
+#endif
+		int iValue = iWeight * iAmount;
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+		if(eYield == YIELD_DISEASE && iValue > 0)
+		{
+			iValue = -iValue;
+		}
+#endif
 		if(bAvoidGrowth)
 		{
 			iValue = iValue * (100 + pYieldInfo->GetValueChangeWhenUnhappyMod()) / 100;
@@ -1547,6 +1611,13 @@ int CvCityCitizens::GetSpecialistValueNew(SpecialistTypes eSpecialist, int iExce
 		aiYieldValue[YIELD_FOOD] *= 3;
 	else if(eFocus == CITY_AI_FOCUS_TYPE_PRODUCTION)
 		aiYieldValue[YIELD_PRODUCTION] *= 3;
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+	else if(eFocus == CITY_AI_FOCUS_TYPE_HEALTH)
+	{
+		aiYieldValue[YIELD_HEALTH] *= 3;
+		aiYieldValue[YIELD_DISEASE] *= 3;
+	}
+#endif
 	else if(eFocus == CITY_AI_FOCUS_TYPE_GOLD)
 		aiYieldValue[YIELD_GOLD] *= 3;
 	else if(eFocus == CITY_AI_FOCUS_TYPE_SCIENCE)
@@ -1635,6 +1706,15 @@ bool CvCityCitizens::IsBetterThanDefaultSpecialist(SpecialistTypes eSpecialist)
 
 	if (eYield == NO_YIELD)
 		return true;
+
+#if defined(MOD_API_UNIFIED_YIELDS_MORE)
+	if (eFocus == CITY_AI_FOCUS_TYPE_HEALTH)
+	{
+		int iSpecialistNetHealth = pSpecialistInfo->getYieldChange(YIELD_HEALTH) - pSpecialistInfo->getYieldChange(YIELD_DISEASE);
+		int iDefaultNetHealth = pDefaultSpecialistInfo->getYieldChange(YIELD_HEALTH) - pDefaultSpecialistInfo->getYieldChange(YIELD_DISEASE);
+		return (iSpecialistNetHealth >= iDefaultNetHealth);
+	}
+#endif
 
 	int iSpecialistYield = pSpecialistInfo->getYieldChange(eYield);
 	int iDefaultSpecialistYield = pDefaultSpecialistInfo->getYieldChange(eYield);
@@ -1963,6 +2043,7 @@ CvPlot* CvCityCitizens::GetBestCityPlotWithValue(int& iValue, bool bWantBest, bo
 /// Optimize our Citizen Placement
 void CvCityCitizens::DoReallocateCitizens()
 {
+	CvTurnProfile::Scope _turnProfileAllocClassic("citizens.alloc_classic", GC.getGame().getGameTurn(), GetOwner());
 	// Make sure we don't have more forced working plots than we have citizens working.  If so, clean it up before reallocating
 	DoValidateForcedWorkingPlots();
 
@@ -2026,6 +2107,7 @@ void CvCityCitizens::DoReallocateCitizens()
 /// "unassign everybody, then assign everybody again" pass.
 void CvCityCitizens::DoReallocateCitizensPlanned()
 {
+	CvTurnProfile::Scope _turnProfileAllocPlanned("citizens.alloc_planned", GC.getGame().getGameTurn(), GetOwner());
 	DoValidateForcedWorkingPlots();
 
 	CvCity* pCity = GetCity();
@@ -2399,6 +2481,17 @@ void CvCityCitizens::DoReallocateCitizensPlanned()
 	// Planned reallocation moved citizens and specialists around, so the cached per-turn
 	// yield averages are stale
 	pCity->GetCityStrategyAI()->InvalidateYieldAverages();
+
+	// The plan valued every candidate against the food surplus of the OLD assignment. If it
+	// left the city at a food deficit, the static valuations were wrong for this city: the
+	// classic search revalues the surplus after each assignment. Fall back to it instead of
+	// starving the city until the next turn (or until a city-screen refresh happens).
+	const int iFinalExcessFoodTimes100 = m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
+	if(iFinalExcessFoodTimes100 < 0)
+	{
+		CvTurnProfile::Scope _turnProfileAllocFallback("citizens.alloc_fallback", GC.getGame().getGameTurn(), GetOwner());
+		DoReallocateCitizens();
+	}
 }
 
 

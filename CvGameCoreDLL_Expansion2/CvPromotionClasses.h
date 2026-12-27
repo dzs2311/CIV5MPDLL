@@ -99,6 +99,23 @@ public:
 	int  GetRangedFlankAttackModifierPercent() const;
 	int  GetNearbyEnemyCombatMod() const;
 	int  GetNearbyEnemyCombatRange() const;
+	int GetNearbyCityCombatMod() const;
+	int GetNearbyFriendlyCityCombatMod() const;
+	int GetNearbyEnemyCityCombatMod() const;
+	bool IsNearbyPromotion() const;
+	int GetNearbyRange() const;
+	int GetGiveCombatMod() const;
+	int GetGiveHPIfEnemyKilled() const;
+	int GetGiveExperiencePercent() const;
+	int GetGiveOutsideFriendlyLandsModifier() const;
+	int GetGiveDomain() const;
+	int GetGiveExtraAttacks() const;
+	int GetGiveDefenseMod() const;
+	bool IsGiveInvisibility() const;
+	bool IsGiveOnlyOnStartingTurn() const;
+	int GetNearbyHealEnemyTerritory() const;
+	int GetNearbyHealNeutralTerritory() const;
+	int GetNearbyHealFriendlyTerritory() const;
 	int  GetOpenDefensePercent() const;
 	int  GetRoughDefensePercent() const;
 	int  GetExtraAttacks() const;
@@ -447,6 +464,8 @@ public:
 	bool GetTerrainHalfMove(int i) const;
 	bool GetFeatureHalfMove(int i) const;
 #endif
+	bool IsFeatureIgnoreTerrainCost(int i) const;
+	int GetFeatureFirstAttackDamage(int i) const;
 	bool GetTerrainImpassable(int i) const;
 	int  GetTerrainPassableTech(int i) const;
 	bool GetFeatureImpassable(int i) const;
@@ -556,6 +575,23 @@ public:
 	int GetFortifyTurnsInflictDamageChangeMax() const;
 	const std::vector<CvPromotionBuildingInflictDamage>& GetBuildingInflictDamage() const;
 
+	bool IsUnitEffects() const;
+	int GetNearbyEnemyStrengthPercent() const;
+	int GetNearbyEnemyStrengthRange() const;
+	int GetRangedStrengthFromCombatPercent() const;
+	int GetMoveShotDamagePercent() const;
+	const std::vector<std::pair<int, int> >& GetKillRewards() const;
+	int GetImprovementPillageGoldModifier() const;
+	int GetImprovementPillageHeal() const;
+	int GetCityAttackPillagePlots() const;
+	int GetPillageExtraPlots() const;
+	int GetCityAttackSiegeTurns() const;
+	int GetSiegeCaptureRadius() const;
+	int GetSiegeCaptureDamage() const;
+	int GetGarrisonedFortHeal() const;
+	bool IsNoAutoDisband() const;
+	bool IsKeepBaseCombatOnUpgrade() const;
+
 	int GetInstantYieldPerReligionFollowerConverted(YieldTypes eIndex) const;
 	int GetExploreYield(YieldTypes eIndex) const;
 	int GetEraPercent(YieldTypes eYield) const;
@@ -621,6 +657,23 @@ protected:
 	int m_iRangedFlankAttackModifierPercent;
 	int m_iNearbyEnemyCombatMod;
 	int m_iNearbyEnemyCombatRange;
+	int m_iNearbyCityCombatMod;
+	int m_iNearbyFriendlyCityCombatMod;
+	int m_iNearbyEnemyCityCombatMod;
+	bool m_bIsNearbyPromotion;
+	int m_iNearbyRange;
+	int m_iGiveCombatMod;
+	int m_iGiveHPHealedIfEnemyKilled;
+	int m_iGiveExperiencePercent;
+	int m_iGiveOutsideFriendlyLandsModifier;
+	int m_iGiveDomain;
+	int m_iGiveExtraAttacks;
+	int m_iGiveDefenseMod;
+	bool m_bGiveInvisibility;
+	bool m_bGiveOnlyOnStartingTurn;
+	int m_iNearbyHealEnemyTerritory;
+	int m_iNearbyHealNeutralTerritory;
+	int m_iNearbyHealFriendlyTerritory;
 	int m_iOpenDefensePercent;
 	int m_iRoughDefensePercent;
 	int m_iExtraAttacks;
@@ -967,6 +1020,8 @@ protected:
 	bool* m_pbTerrainHalfMove;
 	bool* m_pbFeatureHalfMove;
 #endif
+	std::vector<bool> m_vbFeatureIgnoreTerrainCost;
+	std::vector<int> m_viFeatureFirstAttackDamage;
 	bool* m_pbTerrainImpassable;
 	bool* m_pbFeatureImpassable;
 	bool* m_pbUnitCombat;
@@ -1044,6 +1099,23 @@ protected:
 	int m_iFortifyTurnsInflictDamageChange = 0;
 	int m_iFortifyTurnsInflictDamageChangeMax = 0;
 	std::vector<CvPromotionBuildingInflictDamage> m_vBuildingInflictDamage;
+
+	bool m_bUnitEffects = false;
+	int m_iNearbyEnemyStrengthPercent = 0;
+	int m_iNearbyEnemyStrengthRange = 0;
+	int m_iRangedStrengthFromCombatPercent = 0;
+	int m_iMoveShotDamagePercent = 0;
+	std::vector<std::pair<int, int> > m_vKillRewards; // defeated unit class, promotion ID
+	int m_iImprovementPillageGoldModifier = 0;
+	int m_iImprovementPillageHeal = 0;
+	int m_iCityAttackPillagePlots = 0;
+	int m_iPillageExtraPlots = 0;
+	int m_iCityAttackSiegeTurns = 0;
+	int m_iSiegeCaptureRadius = 0;
+	int m_iSiegeCaptureDamage = 0;
+	int m_iGarrisonedFortHeal = 0;
+	bool m_bNoAutoDisband = false;
+	bool m_bKeepBaseCombatOnUpgrade = false;
 
 	std::tr1::array<int, NUM_YIELD_TYPES> m_aiInstantYieldPerReligionFollowerConverted;
 	std::tr1::array<int, NUM_YIELD_TYPES> m_aiExploreYield;

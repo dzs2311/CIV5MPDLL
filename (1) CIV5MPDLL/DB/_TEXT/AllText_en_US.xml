@@ -558,7 +558,7 @@
 			<Text>First</Text>
 		</Row>
 		<Row Tag="TXT_KEY_NOTIFICATION_NW_SUBSEQUENT">
-			<Text></Text>
+			<Text>Subsequently</Text>
 		</Row>
 		<Row Tag="TXT_KEY_CITYBANNER_CORRUPTION_SCORE_FROM_RESOURCE">
 			<Text>From resource: {1_score}</Text>
@@ -955,6 +955,8 @@
 				[NEWLINE]Ally Bonus:
 				[NEWLINE][ICON_BULLET]Total [ICON_HAPPINESS_1] Happiness from luxury resources increased by 5%
 				[NEWLINE][ICON_BULLET]Earn 1% treasury interest per turn (max interest = Era x 100 x Game Speed modifier)
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]If you have a trade route to this City-State, gain +1 [ICON_INFLUENCE] Influence with it per turn
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_RELIGIOUS_TT">
@@ -963,6 +965,8 @@
 				[NEWLINE]Ally Bonus:
 				[NEWLINE][ICON_BULLET][ICON_PEACE] Faith purchase costs reduced by 5%
 				[NEWLINE][ICON_BULLET]Religion founded by ally gains +10% base pressure
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]If your majority religion matches this City-State's, gain +1 [ICON_INFLUENCE] Influence with it per turn
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_MILITARISTIC_NO_UU_TT">
@@ -970,6 +974,8 @@
 				A befriended [COLOR_POSITIVE_TEXT]Militaristic[ENDCOLOR] City-State will provide you occasional gifts of advanced military units.
 				[NEWLINE]Ally Bonus:
 				[NEWLINE][ICON_BULLET]Allied land units gain +1 Experience per turn
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]If this City-State is afraid of you, gain +1 [ICON_INFLUENCE] Influence with it per turn
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_CULTURED_TT">
@@ -978,6 +984,8 @@
 				[NEWLINE]Ally Bonus:
 				[NEWLINE][ICON_BULLET][ICON_CULTURE] Culture required for Social Policies reduced by 2%
 				[NEWLINE][ICON_BULLET]Threshold for receiving international immigrants reduced by 2%
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]For 5 turns after you unlock a new policy, gain +1 [ICON_INFLUENCE] Influence with it per turn
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_MILITARISTIC_TT">
@@ -985,6 +993,8 @@
 				A befriended [COLOR_POSITIVE_TEXT]Militaristic[ENDCOLOR] City-State will provide you occasional gifts of advanced military units.[NEWLINE][NEWLINE]They know the secrets of the [COLOR_POSITIVE_TEXT]{@1_UniqueUnitName}[ENDCOLOR].  If you are their Ally and have researched {@2_PrereqTech}, they will provide that unit as their gift.
 				[NEWLINE]Ally Bonus:
 				[NEWLINE][ICON_BULLET]Allied land units gain +1 Experience per turn
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]If this City-State is afraid of you, gain +1 [ICON_INFLUENCE] Influence with it per turn
 			</Text>
 		</Replace>
 		<Replace Tag="TXT_KEY_CITY_STATE_MARITIME_TT">
@@ -993,6 +1003,8 @@
 				[NEWLINE]Ally Bonus:
 				[NEWLINE][ICON_BULLET]Provides [ICON_FOOD] Food to all cities
 				[NEWLINE][ICON_BULLET]Allied sea trade routes gain +1 [ICON_GOLD] Gold (increases with Era)
+				[NEWLINE]
+				[NEWLINE][ICON_BULLET]For 10 turns after you found a new city, gain +1 [ICON_INFLUENCE] Influence with it per turn
 			</Text>
 		</Replace>
 		<Row Tag="TXT_KEY_NOTIFICATION_PERMANENT_ALLY_ESTABLISHED">

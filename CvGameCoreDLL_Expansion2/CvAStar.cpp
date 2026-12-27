@@ -1420,6 +1420,12 @@ int PathValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* poin
 		return TRUE;
 	}
 
+	// MOVEFLAG_STAY_ON_LAND below only counts for water in sight, so on the shore a unit may find its way blocked and turn back
+	if ((finder->GetInfo() & CvUnit::MOVEFLAG_NO_WATER_ON_PATH) && kToNodeCacheData.bIsWater)
+	{
+		return FALSE;
+	}
+
 	CvPlot* pFromPlot = theMap.plotUnchecked(parent->m_iX, parent->m_iY);
 	PREFETCH_FASTAR_CVPLOT(reinterpret_cast<char*>(pFromPlot));
 
@@ -2107,6 +2113,11 @@ int IgnoreUnitsValid(CvAStarNode* parent, CvAStarNode* node, int data, const voi
 	TeamTypes eUnitTeam = pCacheData->getTeam();
 
 	CvPlot* pUnitPlot = theMap.plotUnchecked(pUnit->getX(), pUnit->getY());
+
+	if((finder->GetInfo() & CvUnit::MOVEFLAG_STAY_ON_LAND) && pToPlot->isWater() && !pToPlot->IsAllowsWalkWater())
+	{
+		return FALSE;
+	}
 
 	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
 	if(pCacheData->getDomainType() == DOMAIN_LAND)
@@ -3272,7 +3283,7 @@ CvPlot* CvStepPathFinder::GetXPlotsFromEnd(PlayerTypes ePlayer, PlayerTypes eEne
 
 //	--------------------------------------------------------------------------------
 /// Check for existence of step path between two points
-bool CvIgnoreUnitsPathFinder::DoesPathExist(CvUnit& unit, CvPlot* pStartPlot, CvPlot* pEndPlot)
+bool CvIgnoreUnitsPathFinder::DoesPathExist(CvUnit& unit, CvPlot* pStartPlot, CvPlot* pEndPlot, int iFlags)
 {
 	m_pCurNode = NULL;
 
@@ -3282,7 +3293,7 @@ bool CvIgnoreUnitsPathFinder::DoesPathExist(CvUnit& unit, CvPlot* pStartPlot, Cv
 	}
 
 	SetData(&unit);
-	return GeneratePath(pStartPlot->getX(), pStartPlot->getY(), pEndPlot->getX(), pEndPlot->getY(), 0, true /*bReuse*/);
+	return GeneratePath(pStartPlot->getX(), pStartPlot->getY(), pEndPlot->getX(), pEndPlot->getY(), iFlags, true /*bReuse*/);
 }
 
 //	--------------------------------------------------------------------------------

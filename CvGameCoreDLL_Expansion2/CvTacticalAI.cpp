@@ -6,6 +6,7 @@
 	All rights reserved. 
 	------------------------------------------------------------------------------------------------------- */
 #include "CvGameCoreDLLPCH.h"
+#include "CvBarbarianTribes.h"
 #include "FFastVector.h"
 #include "CvGameCoreUtils.h"
 #include "CvAStar.h"
@@ -372,6 +373,12 @@ void CvTacticalAI::CommandeerUnits()
 #else
 		if(pLoopUnit->TurnProcessed() || pLoopUnit->isDelayedDeath() || pLoopUnit->AI_getUnitAIType() == UNITAI_UNKNOWN ||  pLoopUnit->AI_getUnitAIType() == UNITAI_EXPLORE || !pLoopUnit->canMove() || pLoopUnit->isHuman())
 #endif
+		{
+			continue;
+		}
+
+		// Barbarian tribes get their orders in CvBarbarianTribeAI
+		else if(CvBarbarianTribes::IsCommanded(pLoopUnit.pointer()))
 		{
 			continue;
 		}
@@ -10015,6 +10022,15 @@ bool CvTacticalAI::MoveToUsingSafeEmbark(UnitHandle pUnit, CvPlot* pTargetPlot, 
 	if (pUnit->getDomainType() != DOMAIN_LAND)
 	{
 		pUnit->PushMission(CvTypes::getMISSION_MOVE_TO(), pTargetPlot->getX(), pTargetPlot->getY());
+		return true;
+	}
+
+	// A siege over land does not take a short cut over water
+	const CvArmyAI* pArmy = (pUnit->getArmyID() != FFreeList::INVALID_INDEX) ? m_pPlayer->getArmyAI(pUnit->getArmyID()) : NULL;
+	const CvAIOperation* pOperation = (pArmy != NULL) ? m_pPlayer->getAIOperation(pArmy->GetOperationID()) : NULL;
+	if(pOperation != NULL && pOperation->IsSiegeOnFoot() && !pUnit->isEmbarked() && pUnit->GeneratePath(pTargetPlot, CvUnit::MOVEFLAG_STAY_ON_LAND))
+	{
+		pUnit->PushMission(CvTypes::getMISSION_MOVE_TO(), pTargetPlot->getX(), pTargetPlot->getY(), CvUnit::MOVEFLAG_STAY_ON_LAND);
 		return true;
 	}
 

@@ -26,6 +26,15 @@ INSERT INTO Defines (Name, Value) VALUES ('CS_MERCANTILE_LUXURY_HAPPINESS_MODIFI
 INSERT INTO Defines (Name, Value) VALUES ('CS_MERCANTILE_TREASURY_INTEREST_RATE', 1);
 INSERT INTO Defines (Name, Value) VALUES ('CS_TREASURY_INTEREST_CAP_MULTIPLIER', 100);
 
+-- City-State basic effects: global per-turn influence from 2026-12
+INSERT INTO Defines (Name, Value) VALUES ('CS_MERCANTILE_TRADE_ROUTE_INFLUENCE_PER_TURN', 1);
+INSERT INTO Defines (Name, Value) VALUES ('CS_MARITIME_FOUND_CITY_INFLUENCE_PER_TURN', 1);
+INSERT INTO Defines (Name, Value) VALUES ('CS_MARITIME_FOUND_CITY_INFLUENCE_TURNS', 10);
+INSERT INTO Defines (Name, Value) VALUES ('CS_RELIGIOUS_SAME_RELIGION_INFLUENCE_PER_TURN', 1);
+INSERT INTO Defines (Name, Value) VALUES ('CS_MILITARISTIC_AFRAID_INFLUENCE_PER_TURN', 1);
+INSERT INTO Defines (Name, Value) VALUES ('CS_CULTURED_NEW_POLICY_INFLUENCE_PER_TURN', 1);
+INSERT INTO Defines (Name, Value) VALUES ('CS_CULTURED_NEW_POLICY_INFLUENCE_TURNS', 5);
+
 -- Economic Aid (Super Power V11): base length of one global aid round, scaled by game speed
 INSERT INTO Defines (Name, Value) VALUES ('ECONOMIC_AID_ROUND_LENGTH', 20);
 
@@ -474,9 +483,12 @@ create table CityStateUAEffect_UnitBornYield (
 
 -- MinorCivilizations free building classes (analogous to Civilization_FreeBuildingClasses):
 -- grants the building class to the city-state's first city, also at game start
+-- BuildingType is optional: it selects an explicit building when several city-states
+-- share one building class but still grant different buildings.
 create table MinorCivilization_FreeBuildingClasses (
     MinorCivType text references MinorCivilizations(Type),
-    BuildingClassType text references BuildingClasses(Type)
+    BuildingClassType text references BuildingClasses(Type),
+    BuildingType text references Buildings(Type)
 );
 
 -- MinorCivilizations purchasable building classes (a single global list shared by every

@@ -99,7 +99,7 @@ public:
 	void kill();
 	void PreKill();
 #endif
-	void PostKill(bool bCapital, CvPlot* pPlot, PlayerTypes eOwner);
+	static void PostKill(bool bCapital, CvPlot* pPlot, PlayerTypes eOwner, int iWorkPlotDistance);
 
 	CvPlayer* GetPlayer();
 
@@ -111,7 +111,7 @@ public:
 	bool canBeSelected() const;
 	void updateSelectedCity();
 
-	void updateYield(bool bRecalcPlotYields = true);
+	void updateYield(bool bRecalcPlotYields = true, bool bUpdateNonPlotYields = true);
 
 
 	void UpdateAllNonPlotYields();
@@ -615,6 +615,10 @@ public:
 	void ChangeSecondCapitalsExtraScore(int iChange);
 	int GetFoodKeptFromPollution() const;
 	void ChangeFoodKeptFromPollution(int iChange);
+	int GetCityPlagueThreshold() const;
+	void ChangeCityPlagueThreshold(int iChange);
+	int GetCityPlagueTurn() const;
+	void ChangeCityPlagueTurn(int iChange);
 	bool IsAllowsFoodTradeRoutes();
 	void ChangeNumAllowsFoodTradeRoutes(int iChange);
 	bool IsAllowsProductionTradeRoutes();
@@ -720,6 +724,9 @@ public:
 	int GetResistanceTurns() const;
 	void ChangeResistanceTurns(int iChange);
 	void DoResistanceTurn();
+
+	void ApplySiege(PlayerTypes eAttacker, int iTurns, int iRadius, int iDamage);
+	bool GetSiegeCaptureEffect(PlayerTypes eAttacker, int& iRadius, int& iDamage) const;
 
 	bool IsRazing() const;
 	int GetRazingTurns() const;
@@ -1134,6 +1141,7 @@ public:
 	int GetPower() const;
 
 	int getDamage() const;
+	int GetHealingPerTurn(int iTurnsAhead = 0) const;
 	void setDamage(int iValue, bool noMessage=false);
 	void changeDamage(int iChange);
 
@@ -1545,7 +1553,7 @@ public:
 
 	int GetPlagueType() const;
 	void SetPlagueType(int iValue);
-	bool HasPlague();
+	bool HasPlague() const;
 
 	void ChangeLoyaltyCounter(int iValue);
 	void SetLoyaltyCounter(int iValue);
@@ -1909,6 +1917,8 @@ protected:
 	int m_iPlagueCounter;
 	int m_iPlagueTurns;
 	int m_iPlagueType;
+	int m_iCityPlagueThreshold;
+	int m_iCityPlagueTurn;
 	int m_iLoyaltyCounter;
 	int m_iDisloyaltyCounter;
 	int m_iLoyaltyStateType;
@@ -1978,6 +1988,12 @@ protected:
 	// Non-obsolete buildings per class; not serialized (rebuilt lazily on first use).
 	std::vector<int> m_paiNumActiveBuildingClasses;
 	bool m_bActiveBuildingClassCountsValid;
+
+	// Sparse records by attacking player, independent of occupation resistance.
+	FAutoVariable<std::vector<int>, CvCity> m_aiSieges;
+	int GetSiegeTurns() const;
+	void DoSiegeTurn();
+	void UpdateResistanceBanner();
 };
 
 namespace FSerialization

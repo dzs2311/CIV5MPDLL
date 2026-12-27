@@ -107,6 +107,7 @@
 
 #include "proxy_hags.h"  // proxy/src, header only (ticket 0869: the HAGS line)
 #include "../../shell/common/vp_overlays.h"  // header only, by path (ticket 0877: RTSS and the known overlays)
+#include "../../shell/common/vp_commit.h"  // ticket 5662: the commit charge and limit, the page file (header only, by path)
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1591,8 +1592,11 @@ std::string SystemLines()
 	MEMORYSTATUSEX ms;
 	ms.dwLength = sizeof(ms);
 	if (GlobalMemoryStatusEx(&ms))
+	{
 		s += FmtA("memory: physical %I64u MB, available %I64u MB when this report was made\n", ms.ullTotalPhys >> 20,
 		          ms.ullAvailPhys >> 20);
+		s += VpCommit::Line(ms);  // ticket 5662: the system's commit charge and limit, the page file setting (K80)
+	}
 	HMODULE adv = LoadLibraryW(L"advapi32.dll");
 	typedef LONG(WINAPI * RegOpenFn)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
 	typedef LONG(WINAPI * RegQueryFn)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);

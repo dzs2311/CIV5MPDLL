@@ -14,6 +14,7 @@
 //  PURPOSE: Group of functions to load in the xml files for Civilization 5
 //
 #include "CvGameCoreDLLPCH.h"
+#include "CvBarbarianTribes.h"
 #include <algorithm>
 #include "CvDLLDatabaseUtility.h"
 #include "CvDllContext.h"
@@ -410,6 +411,9 @@ bool CvDllDatabaseUtility::PrefetchGameData()
 	PrefetchCollection(GC.getUnitClassInfo(), "UnitClasses");
 	PrefetchCollection(GC.getPromotionInfo(), "UnitPromotions");
 	PrefetchCollection(GC.getUnitInfo(), "Units");
+	PrefetchCollection(CvBarbarianTribes::GetKingInfos(), "BarbarianKings");
+	CvBarbarianTribes::CacheCityBuildings();
+	CvBarbarianTribes::CacheWorldDistances();
 
 	//Civilizations - must be after buildings and units
 	PrefetchCollection(GC.getCivilizationInfo(), "Civilizations");
