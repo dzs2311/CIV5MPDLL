@@ -1541,14 +1541,38 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 // network. The strips are vertex-for-vertex what the stock river mesh holds: width jitter,
 // dead-end flare and path all come from the original generator, and the stock thin-river
 // decals (still in the EXE decal tap) line up with them exactly.
-inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water::Mesh& stock)
+// Like the old weld's kept strips, each vertex is made opaque (uv1.x >= 0.5, the body value of
+// river_alpha_new) and kept above the ground under it: the stock fade-in zone (uv1.x < 0.5)
+// reads as translucent green terrain in our mesh and the stock z can sit under the terrain.
+inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water::Mesh& stock,
+                                       const c5r::heightfield::HeightGrid& g)
 {
 	if (mesh.vb.empty() || mesh.ib.empty()) return 0;
 	if (stock.vb.empty() || stock.ib.empty() || stock.stride != 32) return 0;
 	if (mesh.stride != 32 || mesh.indexFormat != 42) return 0;
+	const size_t nV = stock.vb.size() / 32;
+	const float* sv = reinterpret_cast<const float*>(stock.vb.data());
+	auto groundZ = [&](float x, float y) -> float {
+		if (g.h.empty() || g.samplesX == 0) return -1e30f;
+		int c = static_cast<int>(std::lround((x + g.ox) / g.sx));
+		const int r = static_cast<int>(std::lround((y + g.oy) / g.sy));
+		if (r < 0 || r >= static_cast<int>(g.samplesY)) return g.waterZ;
+		if (g.wrapX) { const int n = static_cast<int>(g.samplesX); c = ((c % n) + n) % n; }
+		if (c < 0 || c >= static_cast<int>(g.samplesX)) return g.waterZ;
+		return static_cast<float>(g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)]) * (1.0f / 255.0f) * g.sz;
+	};
 	const uint32_t baseVertex = static_cast<uint32_t>(mesh.vb.size() / 32);
-	const size_t addVerts = stock.vb.size() / 32;
-	mesh.vb.insert(mesh.vb.end(), stock.vb.begin(), stock.vb.end());
+	std::vector<float> vbuf(nV * 8);
+	for (size_t i = 0; i < nV; ++i) {
+		float* o = vbuf.data() + i * 8;
+		const float* in = sv + i * 8;
+		std::memcpy(o, in, 32);
+		if (o[5] < 0.5f) o[5] = 0.5f;                       // uv1.x: opaque body value
+		const float gz = groundZ(o[0], o[1]) + 0.12f;
+		if (gz > -1e20f && o[2] < gz) o[2] = gz;            // stay above the terrain
+	}
+	const uint8_t* vp = reinterpret_cast<const uint8_t*>(vbuf.data());
+	mesh.vb.insert(mesh.vb.end(), vp, vp + vbuf.size() * 4);
 	const bool idx16 = stock.indexFormat == 57;
 	const size_t nidx = idx16 ? stock.ib.size() / 2 : stock.ib.size() / 4;
 	mesh.ib.reserve(mesh.ib.size() + nidx * 4);
@@ -1561,7 +1585,7 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		mesh.ib.insert(mesh.ib.end(), p, p + 4);
 	}
 	for (auto& d : mesh.draws) d.indexCount = static_cast<uint32_t>(mesh.ib.size() / 4);
-	return addVerts;
+	return nV;
 }
 
 // Offline development snapshot: writes the real map inputs the local weld and
@@ -1737,7 +1761,10 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			const int tc1 = (std::min)(static_cast<int>(g.samplesX) - 1, static_cast<int>(std::ceil((tcx + R + g.ox) / g.sx)));
 			const int tr0 = (std::max)(0, static_cast<int>(std::floor((tcy - R + g.oy) / g.sy)));
 			const int tr1 = (std::min)(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((tcy + R + g.oy) / g.sy)));
-			// 1. normal ground statistics from the tile's samples far from the river
+			// 1. normal ground statistics from the tile's land samples. The old thin-river valley
+			// (lower floor + flood-plain paint) can cover most of a tile, so its own material/height
+			// must not become the yardstick: normal ground is the highest common plateau of the tile
+			// (the valley floor sits below it), and its material is the mode among samples at that height.
 			uint32_t matHist[256] = {};
 			uint16_t hHist[256] = {};   // high-byte histogram
 			uint32_t farN = 0;
@@ -1760,11 +1787,35 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 				}
 			}
 			if (farN < 80) continue;
-			uint8_t normalMat = 0; uint32_t bestM = 0;
-			for (int k = 0; k < 256; ++k) if (matHist[k] > bestM) { bestM = matHist[k]; normalMat = static_cast<uint8_t>(k); }
+			int maxByte = 255;
+			while (maxByte > 0 && hHist[maxByte] == 0) --maxByte;
 			uint16_t normalByte = 0; uint32_t bestH = 0;
-			for (int k = 0; k < 256; ++k) if (hHist[k] > bestH) { bestH = hHist[k]; normalByte = static_cast<uint16_t>(k); }
+			for (int k = (std::max)(0, maxByte - 1); k <= maxByte; ++k)
+				if (hHist[k] > bestH) { bestH = hHist[k]; normalByte = static_cast<uint16_t>(k); }
 			const uint16_t normalH = static_cast<uint16_t>(normalByte << 8);
+			uint32_t matAtNormal[256] = {};
+			uint32_t matAtNormalN = 0;
+			if (haveMat) {
+				for (int r = tr0; r <= tr1; ++r) {
+					const float py = r * g.sy - g.oy;
+					for (int c = tc0; c <= tc1; ++c) {
+						const float px = c * g.sx - g.ox;
+						const float ddx = (px - tcx) / 34.0f, ddy = (py - tcy) / 34.0f;
+						const float ax = std::fabs(ddx), ay = std::fabs(ddy);
+						if (ax > 0.75f || ay > 0.75f || ax + ay * 0.577f > 0.85f) continue;
+						const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
+						if ((g.h[idx] >> 8) != normalByte) continue;
+						++matAtNormal[g.mat[idx]];
+						++matAtNormalN;
+					}
+				}
+			}
+			uint8_t normalMat = 0; uint32_t bestM = 0;
+			if (matAtNormalN > 0) {
+				for (int k = 0; k < 256; ++k) if (matAtNormal[k] > bestM) { bestM = matAtNormal[k]; normalMat = static_cast<uint8_t>(k); }
+			} else {
+				for (int k = 0; k < 256; ++k) if (matHist[k] > bestM) { bestM = matHist[k]; normalMat = static_cast<uint8_t>(k); }
+			}
 			// 2. restore the old valley away from our own bank slope
 			for (int r = tr0; r <= tr1; ++r) {
 				const float py = r * g.sy - g.oy;

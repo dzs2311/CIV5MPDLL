@@ -91,10 +91,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	// at the thin river's bank size and grows to the full width over the
 	// transition length; at the mouth it tapers to nothing over the last stretch
 	// so it fades into the sea/lake shore instead of ending in a straight sand bar.
-	static const float kSourceTaperLen = 30.0f;
 	static const float kMouthTaperLen = 7.0f;
-	static const float kThinBankOuter = 7.0f;
-	static const float kThinBankInner = 1.6f;
 	auto smooth01 = [](float t) {
 		t = (std::max)(0.0f, (std::min)(1.0f, t));
 		return t * t * (3.0f - 2.0f * t);
@@ -133,11 +130,9 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				float innerR = 0.55f * (side > 0 ? s.leftHalf() : s.rightHalf());
 				float outerR = kBankDecalOuter * s.scale * f;
 				if (isMain) {
-					// Source: match the thin river's bank width, then grow to full.
-					const float ts = smooth01(cum[i] / kSourceTaperLen);
-					outerR = kThinBankOuter + (outerR - kThinBankOuter) * ts;
-					innerR = kThinBankInner + (innerR - kThinBankInner) * ts;
-					// Mouth: taper the strip to zero over the last stretch.
+					// The Great River banks use the coast / lake-shore look along the whole stem
+					// (no thin-river soil transition at the source). Only the mouth tapers to
+					// nothing over the last stretch so it fades into the sea/lake shore.
 					const float tm = smooth01((mouthTaperEnd - cum[i]) / kMouthTaperLen);
 					outerR *= tm;
 					innerR *= tm;
@@ -189,11 +184,9 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				const float f0 = side > 0 ? sections[i].leftFactor : sections[i].rightFactor;
 				const float f1 = side > 0 ? sections[i + 1].leftFactor : sections[i + 1].rightFactor;
 				const float sf = (std::max)(0.05f, 0.5f * (sections[i].scale * f0 + sections[i + 1].scale * f1));
-				const float mid = 0.5f * (cum[i] + cum[i + 1]);
 				uint32_t tex;
 				if (!isMain) tex = texTrans;                       // connector: thin-river look -> lake-shore look
-				else if (mid < kTransitionLen) tex = texTrans;     // main stem's docked source
-				else tex = texLake;
+				else tex = texLake;                                // Great River banks: coast / lake-shore look
 				if (tex != runTex) { flush(); runTex = tex; }
 				const float u0 = uOf(tex, i, cum[i], sf);
 				const float u1 = uOf(tex, i, cum[i + 1], sf);

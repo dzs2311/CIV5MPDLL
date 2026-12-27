@@ -1142,7 +1142,7 @@ void Scene::updateGreatRiver()
 		std::vector<uint32_t> mainStations;
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations, &connectors);
 		if (unifiedRivers) {
-			const size_t thinVerts = greatriver::AppendStockThinRiverMesh(mesh, m_water.stockRiverRaw());
+			const size_t thinVerts = greatriver::AppendStockThinRiverMesh(mesh, m_water.stockRiverRaw(), m_grid);
 			RNote("Great River: unified river network: appended the EXE's own thin-river strips (%zu vertices, %zu triangles total)", thinVerts, mesh.ib.size() / 12);
 		}
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
