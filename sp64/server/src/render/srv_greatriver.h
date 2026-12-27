@@ -75,7 +75,7 @@ static const float kRiverSurfaceBias = 0.02f;   // our ribbon sits just above th
 // is set to the water profile (minus the sin bump) and a 15-world-unit feather blends back to
 // the old ground. Verified offline on the 16:37 v72 snapshot (current_carve_proto_fast.py).
 static const bool kNativeCarveShape = true;
-static const float kNativeCarveFeather = 15.0f;
+static const float kNativeCarveFeather = 7.0f;   // steeper bank for visible relief
 // Stock thin-river uv0 calibration from the tapped mesh vertices: uv0 is an
 // along/across parameterisation, about 0.0111 per world unit along the river
 // and 0.0473 per world unit across.  The LEAN ripple textures use uv0.
@@ -86,7 +86,8 @@ static const float kUv0AcrossPerWorld = 0.0473f;
 static const float kUpstreamTipScale = 0.55f;
 // Keep the mouth at river width for now: flaring at the coast made a
 // trapezoidal water plate where the river met the sea/lake.
-static const float kMouthFlareScale = 1.0f;
+static const float kMouthFlareScale = 1.75f;   // estuary flare at the sea/lake end
+static const float kMouthFlareLen = 34.0f;     // world length over which the flare grows
 static const float kUpstreamPrevScale = 0.88f;
 static const float kUpstreamLeafScale = 0.72f;
 static const float kUpstreamTaperStop = 64.0f;   // taper over a full tile before the join
@@ -1076,7 +1077,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const P2& leaf = centre[order.front()];
 			if (waterEnd) {
 				pts.insert(pts.begin(), e);
-				pscale.insert(pscale.begin(), kMouthFlareScale);
+				pscale.insert(pscale.begin(), 1.0f);
 			} else {
 				// The thin river body is narrow (~8-9 units); 27.6 is the stock
 				// mesh's dead-end flare. Start inside the strip at the body's
@@ -1137,10 +1138,24 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				pscale.push_back(backStock ? kStockJoinScale : 0.06f);
 			} else {
 				pts.push_back(e);
-				pscale.push_back(waterEnd ? kMouthFlareScale : (backStock ? kStockJoinScale : 0.06f));
+				pscale.push_back(waterEnd ? 1.0f : (backStock ? kStockJoinScale : 0.06f));
 			}
 		}
 		if (pts.size() < 2) return;
+		// Estuary flare: at a sea/lake mouth (backWet) widen the last stretch smoothly
+		// from the river width to kMouthFlareScale, so the ribbon opens into the sea.
+		if (extendBack && backWet) {
+			float dist = 0.0f;
+			for (size_t j = pts.size(); j-- > 0;) {
+				if (j + 1 < pts.size()) {
+					const float dx = wrapDelta(pts[j + 1].x - pts[j].x), dy = pts[j + 1].y - pts[j].y;
+					dist += std::sqrt(dx * dx + dy * dy);
+				}
+				const float t = 1.0f - (std::min)(1.0f, dist / kMouthFlareLen);
+				const float sm = t * t * (3.0f - 2.0f * t);
+				pscale[j] *= 1.0f + (kMouthFlareScale - 1.0f) * sm;
+			}
+		}
 		// Smooth in a continuous local frame. Without this, a chain crossing the
 		// wrap seam is interpolated across the entire map instead of across the
 		// seam. Keep the unwrapped coordinates for mesh/UV continuity.

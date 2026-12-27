@@ -45,8 +45,9 @@ static const float kBankTextureHeight = 256.0f;
 // (inner = half the ribbon half-width, outer = kCarveOuterRadius, at scale 1).
 // The strip used to advance one repeat per 64 world units, compressing the
 // bank pattern ~4x along the river and stretching it ~5x across the bank.
+static const float kBankDecalOuter = 11.0f;   // narrower bank strip (was kCarveOuterRadius 18)
 static const float kBankStripWorldWidth =
-    kCarveOuterRadius - 0.5f * kRibbonHalfWidth;
+    kBankDecalOuter - 0.55f * kRibbonHalfWidth;
 static const float kBankUvPerWorld =
     (kVWaterEdge - kVLandEdge) * kBankTextureHeight / (kBankTextureWidth * kBankStripWorldWidth);
 
@@ -91,7 +92,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	// transition length; at the mouth it tapers to nothing over the last stretch
 	// so it fades into the sea/lake shore instead of ending in a straight sand bar.
 	static const float kSourceTaperLen = 30.0f;
-	static const float kMouthTaperLen = 26.0f;
+	static const float kMouthTaperLen = 7.0f;
 	static const float kThinBankOuter = 7.0f;
 	static const float kThinBankInner = 1.6f;
 	auto smooth01 = [](float t) {
@@ -129,8 +130,8 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				// water alpha fades out over the outer ~30% of the ribbon, so a
 				// decal starting at the ribbon edge left a strip of bare land
 				// between the visible water and the bank. 0.5 = under the fade.
-				float innerR = 0.5f * (side > 0 ? s.leftHalf() : s.rightHalf());
-				float outerR = kCarveOuterRadius * s.scale * f;
+				float innerR = 0.55f * (side > 0 ? s.leftHalf() : s.rightHalf());
+				float outerR = kBankDecalOuter * s.scale * f;
 				if (isMain) {
 					// Source: match the thin river's bank width, then grow to full.
 					const float ts = smooth01(cum[i] / kSourceTaperLen);
