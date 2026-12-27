@@ -1130,21 +1130,16 @@ void Scene::updateGreatRiver()
 	m_greatRiverMask = mask;
 	c5r::water::Mesh mesh;
 	std::vector<greatriver::P2> stockDocks;
-	bool welded = false;
+	bool welded = false, replacedStock = false;
 	std::vector<int> mainStarts;
 	std::vector<std::pair<greatriver::P2, greatriver::P2>> connectors;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
-		// Plan A: the terrain is not carved. The ribbon sits just above the local
-		// ground (folded in BuildPaths) and the bank is drawn by decals: lake-shore
-		// look along the Great River, transition look where it meets a thin river.
+		// Build the water profile before the terrain is modified.
 		const bool unifiedRivers = greatriver::UnifiedRiversEnabled();
 		std::vector<uint32_t> mainStations;
 		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations, &connectors);
-		if (unifiedRivers) {
-			const size_t thinVerts = greatriver::AppendStockThinRiverMesh(mesh, m_water.stockRiverRaw(), m_grid);
-			RNote("Great River: unified river network: appended the EXE's own thin-river strips (%zu vertices, %zu triangles total)", thinVerts, mesh.ib.size() / 12);
-		}
+		// Append thin strips only after the old valley has been restored.
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
 		// 1) plan the weld once to learn each main's kept start station (mcut).
 		// In the unified network the thin rivers are generated in the same mesh,
@@ -1159,6 +1154,9 @@ void Scene::updateGreatRiver()
 		}
 		if (greatriver::WriteRiverSnapshot(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, static_cast<uint32_t>(m_fieldLoadSeq)))
 			RNote("Great River: offline snapshot written next to server.exe (river-snapshot-latest.json/.bin)");
+		// Resolve the same shoreline crossing as the water before carving.
+		auto bank = std::make_shared<c5r::decal::DecalSet>();
+		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank, &m_greatRiverMouths);
 		// 2) restore the old thin-river valley + carve the Great River channel, then
 		//    re-apply the terrain field; the weld below reads this FINAL terrain.
 		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr))
@@ -1185,14 +1183,14 @@ void Scene::updateGreatRiver()
 				RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 			}
 		} else if (unifiedRivers) {
-			RNote("Great River: unified river network: thin rivers generated in the same mesh (%zu triangles); stock EXE thin-river mesh replaced", mesh.ib.size() / 12);
+			const size_t thinVerts = greatriver::AppendStockThinRiverMesh(mesh, m_water.stockRiverRaw(), m_grid, stockDocks);
+			replacedStock = thinVerts != 0;
+			RNote("Great River: appended %zu thin vertices after carving, replace stock=%d", thinVerts, (int)replacedStock);
 		} else {
 			RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 		}
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
-		std::shared_ptr<c5r::decal::DecalSet> bank = std::make_shared<c5r::decal::DecalSet>();
-		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank);
-		RNote("Great River: %zu bank decal(s) built (lake-shore look, transition at thin-river joins)", bank->decals.size());
+		RNote("Great River: %zu bank decals, %zu mouth samples", bank->decals.size(), m_greatRiverMouths.size());
 		m_greatRiverBankSet = bank;
 		m_greatRiverDecalsDirty = true;
 		m_greatRiverShoreDirty = false;
@@ -1202,7 +1200,7 @@ void Scene::updateGreatRiver()
 	for (const greatriver::P2& d : stockDocks) docks.push_back(RiverDock{d.x, d.y});
 	m_greatRiverDocks.clear();
 	for (const greatriver::P2& d : stockDocks) m_greatRiverDocks.push_back({d.x, d.y});
-	m_water.setGreatRiverMesh(mesh, docks, welded || greatriver::UnifiedRiversEnabled());
+	m_water.setGreatRiverMesh(mesh, docks, welded || replacedStock);
 }
 
 c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w, uint32_t h,
@@ -2400,7 +2398,7 @@ std::shared_ptr<const c5r::decal::DecalSet> Scene::composeGreatRiverDecals(
 		for (const auto& d : m_greatRiverDocks)
 			docks.push_back({(d.first + m_grid.ox) / m_grid.sx, (d.second + m_grid.oy) / m_grid.sy});
 	}
-	if(greatriver::MergeBankDecals(tap, m_greatRiverBankSet, out, &docks))
+	if(greatriver::MergeBankDecals(tap, m_greatRiverBankSet, out, &docks, &m_greatRiverMouths, &m_grid))
 		return out;
 	RNote("LOUD: Great River bank decals were not merged into the decal set; the terrain decals are unchanged");
 	return tap;

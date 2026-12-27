@@ -10,6 +10,7 @@
 // Inputs: the version-3 section (camera block, tap block, bake-tap block), mapped by the scene itself so that both sinks
 // (v3 and ring) see the same inputs. All calls on the render thread. No DLL access.
 #pragma once
+#include <array>
 #include "srv_render_common.h"
 #include "srv_exe_cache_tap.h"
 #include "srv_residency_source.h"
@@ -964,6 +965,7 @@ private:
 	bool m_greatRiverShoreDirty = false;
 	float m_greatRiverBounds[4] = {1e30f, 1e30f, -1e30f, -1e30f};
 	std::shared_ptr<const c5r::decal::DecalSet> m_greatRiverBankSet;
+	std::vector<std::array<float, 3>> m_greatRiverMouths;
 	std::vector<std::pair<float, float>> m_greatRiverDocks;   // stock thin-river docks (world x, y)
 	bool m_greatRiverDecalsDirty = false;
 	uint32_t m_greatRiverDecalGen = 0;

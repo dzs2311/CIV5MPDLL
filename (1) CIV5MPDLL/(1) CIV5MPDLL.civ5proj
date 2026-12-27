@@ -634,6 +634,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Folder Include="ART\" />
+    <Folder Include="ART\Decals\" />
     <Folder Include="DB" />
     <Folder Include="DB\API" />
     <Folder Include="DB\BUGFIX" />
@@ -680,6 +681,21 @@
     <DeployMod>true</DeployMod>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="ART/Decals/sp_lakeshore_bank_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_bank_transition_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_bank_meadow_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_bank_steppe_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_bank_rock_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
     <Content Include="ART/YieldAtlas_128_GoldenAge.dds">
       <SubType>Lua</SubType>
       <ImportIntoVFS>True</ImportIntoVFS>

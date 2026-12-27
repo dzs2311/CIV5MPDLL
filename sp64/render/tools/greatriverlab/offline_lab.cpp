@@ -1,4 +1,4 @@
-﻿#include <cstdio>
+#include <cstdio>
 #include <cmath>
 #include <vector>
 #include <string>
@@ -63,13 +63,28 @@ using namespace srvrender::greatriver;
 static int W = 128, H = 80;
 static size_t idx(int x, int y) { return (size_t)y * W + x; }
 int main(int argc, char** argv) {
+    bool failed = false;
+    // Outside wall rises sooner, inside shelf stays low. Both join the same waterline.
+    for (int side = -1; side <= 1; ++side) {
+        float prev = 0.0f;
+        for (int i = 0; i <= 140; ++i) {
+            const float z = BankCarveZ(i * 0.1f, 1, 11, 12, 10, float(side));
+            if (!std::isfinite(z) || z < prev || (i == 80 && std::fabs(z - 11) > 0.001f) ||
+                (i == 140 && std::fabs(z - 12) > 0.001f)) failed = true;
+            prev = z;
+        }
+    }
     setvbuf(stdout, NULL, _IONBF, 0);
     SrvFeed::PlotRecord empty;
     std::vector<SrvFeed::PlotRecord> recs((size_t)W * H, empty);
     for (auto& r : recs) { r.known = 0xFF; r.plotType = 2; r.feature = -1; r.riverEdges = 0; }
     srvrender::LiveTerrainFeatureArtTagSeen(7, "ART_DEF_FEATURE_SP_GREAT_RIVER");
     std::vector<std::pair<int,int>> chain = {{38,45},{37,45},{37,46},{36,47},{36,48},{36,49},{36,50},{35,50},{34,50},{33,51},{32,51},{32,52},{31,52},{30,53},{31,54},{31,55}};
-    for (auto& t : chain) recs[idx(t.first, t.second)].feature = 7;
+    for (size_t i = 0; i < chain.size(); ++i) {
+        auto& r = recs[idx(chain[i].first, chain[i].second)];
+        r.feature = 7;
+        r.terrain = int8_t((i / 3) % 5);
+    }
     // mouth water block: outlet water is (32,56)
     for (int y = 55; y <= 58; ++y) for (int x = 30; x <= 35; ++x) { recs[idx(x,y)].plotType = 3; }
     for (auto& t : chain) recs[idx(t.first,t.second)].plotType = 2;
@@ -117,7 +132,13 @@ int main(int argc, char** argv) {
         fprintf(f, "]}%s\n", i+1<paths.size()?",":"");
     }
     fprintf(f, "],\n\"decals\":[\n");
-    c5r::decal::DecalSet ds; BuildBankDecals(recs.data(), recs.size(), W, H, g, ds);
+    std::vector<MouthSample> openings;
+    c5r::decal::DecalSet ds; BuildBankDecals(recs.data(), recs.size(), W, H, g, ds, &openings);
+    std::set<uint32_t> materials;
+    for (const auto& decal : ds.decals) materials.insert(decal.texture[0]);
+    if (openings.empty() || !materials.count(0) || !materials.count(4) ||
+        !materials.count(5) || !materials.count(6)) failed = true;
+    printf("bank materials=%zu mouth samples=%zu\n", materials.size(), openings.size());
     for (size_t di = 0; di < ds.decals.size(); ++di) {
         auto& d = ds.decals[di];
         fprintf(f, "{\"rect\":[%.2f,%.2f,%.2f,%.2f],\"tex\":[%u,%u,%u],\"nvert\":%u,\"verts\":[", d.rect[0],d.rect[1],d.rect[2],d.rect[3], d.texture[0],d.texture[1],d.texture[2], d.vertexCount);
@@ -157,6 +178,32 @@ int main(int argc, char** argv) {
         std::vector<uint16_t> before = g.h;
         const std::vector<GreatHex> cellsW = BuildGreatHexes(recs.data(), W, H, g, false);
         const bool changed = CarveChannel(recs.data(), recs.size(), W, H, g);
+        size_t mouths = 0;
+        for (const auto& path : paths) {
+            if (path.zOverride.size() != path.pts.size()) continue;
+            auto checkMouth = [&](float z) {
+                ++mouths;
+                printf("mouth lift %.3f\n", z - g.waterZ);
+                if (std::fabs(z - g.waterZ - kMouthEndLift) > 0.001f) failed = true;
+            };
+            if (path.frontWater) checkMouth(path.zOverride.front());
+            if (path.backWater) checkMouth(path.zOverride.back());
+            size_t buried = 0;
+            float worst = 0;
+            for (size_t i = 0; i < path.pts.size(); ++i) {
+                float dz = RiverTerrainZ(g, path.pts[i]) - path.zOverride[i];
+                if (dz > 0) {
+                    if (i == 0 || RiverTerrainZ(g, path.pts[i-1]) <= path.zOverride[i-1])
+                        printf("range start %zu xy %.1f %.1f\n", i, path.pts[i].x, path.pts[i].y);
+                    ++buried;
+                }
+                worst = (std::max)(worst, dz);
+            }
+            printf("profile priority=%d buried=%zu/%zu maxDepth=%.3f\n",
+                   path.waterPriority, buried, path.pts.size(), worst);
+            if (buried) failed = true;
+        }
+        if (!mouths) failed = true;
         int minDrawn = 999, maxDrawn = -1; size_t grSamples = 0; size_t changedSamples = 0;
         size_t changedNonGr = 0;
         for (int r = 0; r < (int)g.samplesY; r += 1)
@@ -265,7 +312,7 @@ int main(int argc, char** argv) {
         }
         if (FILE* mf = fopen((pre + "_terrain_meta.txt").c_str(), "w")) { fprintf(mf, "%d %d %d %f %f %f %f %f\n", cw, ch, st, g.sx, g.sy, g.sz, g.ox, g.oy); fclose(mf); }
     }
-    return 0;
+    return failed ? 1 : 0;
 }
 
 

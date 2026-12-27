@@ -16,6 +16,7 @@
 #define NOMINMAX
 #endif
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -51,9 +52,12 @@ static const float kBankStripWorldWidth =
 static const float kBankUvPerWorld =
     (kVWaterEdge - kVLandEdge) * kBankTextureHeight / (kBankTextureWidth * kBankStripWorldWidth);
 
+using MouthSample = std::array<float, 3>; // world x, y, radius
 inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                            const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out)
+                            const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out,
+                            std::vector<MouthSample>* mouths = nullptr)
 {
+	if (mouths) mouths->clear();
 	out = c5r::decal::DecalSet();
 	// 0: the lake-shore bank look (sand/soil texture, same alpha profile as
 	// riverbank_d.dds); 1-2: height/spec slots; 3: the transition bank texture
@@ -62,10 +66,25 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	out.textures.push_back("grey.dds");
 	out.textures.push_back("blank_texture.dds");
 	out.textures.push_back("sp_bank_transition_d.dds");
+	out.textures.push_back("sp_bank_meadow_d.dds");
+	out.textures.push_back("sp_bank_steppe_d.dds");
+	out.textures.push_back("sp_bank_rock_d.dds");
 	const uint32_t texLake = 0, texTrans = 3;
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return;
+	struct Site { P2 p; uint32_t tex; };
+	std::vector<Site> sites;
+	for (size_t i = 0; i < n; ++i) {
+		if (!IsGreatRiver(recs[i])) continue;
+		float p[2];
+		c5r::arc::plotToWorldXY(g, int(i % w), int(i / w), p);
+		const int t = recs[i].terrain;
+		const uint32_t tex = recs[i].plotType <= 1 || t == 3 || t == 4 ? 6u :
+		                     t == 0 ? 4u : t == 1 ? 5u : texLake;
+		sites.push_back({{p[0], p[1]}, tex});
+	}
+	const float period = g.wrapX ? c5r::arc::worldWidth(g) : 0.0f;
 	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, true);
 	if (cells.empty()) return;
 	// World-space hexes, to find where a main stem leaves the Great River plots
@@ -109,10 +128,33 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 		std::vector<float> cum(np, 0.0f);
 		for (size_t i = 1; i < np; ++i) cum[i] = sections[i].along;
 		const float totalAlong = cum.empty() ? 0.0f : cum.back();
+		std::vector<uint32_t> material(np, texLake);
+		for (size_t i = 0; i < np; ++i) {
+			const auto& s = sections[i];
+			const bool mouth = (rp.frontWater && cum[i] < kMouthFlareLen) ||
+			                   (rp.backWater && totalAlong - cum[i] < kMouthFlareLen);
+			if (mouth) {
+				if (mouths) mouths->push_back({s.centre.x, s.centre.y, 0.85f * (std::min)(s.leftHalf(), s.rightHalf())});
+				continue;
+			}
+			float best = 1e30f;
+			for (const Site& site : sites) {
+				float dx = s.centre.x - site.p.x;
+				if (period > 0) dx -= period * std::round(dx / period);
+				const float dy = s.centre.y - site.p.y;
+				const float d = dx*dx + dy*dy;
+				if (d < best) { best = d; material[i] = site.tex; }
+			}
+		}
 		const bool isMain = rp.waterPriority == 0;
 		// Along-coordinate where the main stem leaves the Great River plots.
-		float mouthTaperEnd = totalAlong;
-		if (isMain) {
+		float mouthTaperStart = 0.0f, mouthTaperEnd = totalAlong;
+		if (rp.frontWater) {
+			for (size_t i = 0; i < np; ++i) {
+				if (inGreatWorld(sections[i].centre)) { mouthTaperStart = cum[i]; break; }
+			}
+		}
+		if (rp.backWater) {
 			for (size_t i = np; i-- > 0;) {
 				if (inGreatWorld(sections[i].centre)) { mouthTaperEnd = cum[i]; break; }
 			}
@@ -128,14 +170,13 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				// decal starting at the ribbon edge left a strip of bare land
 				// between the visible water and the bank. 0.5 = under the fade.
 				float innerR = 0.55f * (side > 0 ? s.leftHalf() : s.rightHalf());
-				float outerR = kBankDecalOuter * s.scale * f;
-				if (isMain) {
-					// The Great River banks use the coast / lake-shore look along the whole stem
-					// (no thin-river soil transition at the source). Only the mouth tapers to
-					// nothing over the last stretch so it fades into the sea/lake shore.
-					const float tm = smooth01((mouthTaperEnd - cum[i]) / kMouthTaperLen);
-					outerR *= tm;
-					innerR *= tm;
+				float outerR = (kBankDecalOuter + 2.4f * side * s.bend) * s.scale * f;
+				if (rp.frontWater || rp.backWater) {
+					float tm = 1.0f;
+					if (rp.frontWater) tm *= smooth01((cum[i] - mouthTaperStart) / kMouthTaperLen);
+					if (rp.backWater) tm *= smooth01((mouthTaperEnd - cum[i]) / kMouthTaperLen);
+					// Fade the strip at the shoreline without sweeping sand across the water.
+					outerR = innerR + (outerR - innerR) * tm;
 				}
 				inner[i] = toSample({s.centre.x + nrm.x * innerR, s.centre.y + nrm.y * innerR});
 				outer[i] = toSample({s.centre.x + nrm.x * outerR, s.centre.y + nrm.y * outerR});
@@ -170,6 +211,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				runTex = 0xFFFFFFFFu;
 				runMinX = 1e30f; runMaxX = -1e30f; runMinY = 1e30f; runMaxY = -1e30f;
 			};
+			float bankU = 0.0f;
 			auto uOf = [&](uint32_t tex, size_t seg, float along, float sf) {
 				if (tex == texTrans) {
 					if (isMain) {
@@ -178,7 +220,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 					}
 					return totalAlong > 1e-3f ? (std::min)(1.0f, along / totalAlong) : 0.0f;
 				}
-				return (along - cum[seg]) * kBankUvPerWorld / sf;
+				return bankU + (along - cum[seg]) * kBankUvPerWorld / sf;
 			};
 			for (size_t i = 0; i + 1 < np; ++i) {
 				const float f0 = side > 0 ? sections[i].leftFactor : sections[i].rightFactor;
@@ -186,10 +228,11 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				const float sf = (std::max)(0.05f, 0.5f * (sections[i].scale * f0 + sections[i + 1].scale * f1));
 				uint32_t tex;
 				if (!isMain) tex = texTrans;                       // connector: thin-river look -> lake-shore look
-				else tex = texLake;                                // Great River banks: coast / lake-shore look
+				else tex = material[i];
 				if (tex != runTex) { flush(); runTex = tex; }
 				const float u0 = uOf(tex, i, cum[i], sf);
 				const float u1 = uOf(tex, i, cum[i + 1], sf);
+				bankU = u1;
 				const BankRawVertex a{inner[i].x, inner[i].y, u0, kVWaterEdge};
 				const BankRawVertex b{outer[i].x, outer[i].y, u0, kVLandEdge};
 				const BankRawVertex c{outer[i + 1].x, outer[i + 1].y, u1, kVLandEdge};
@@ -244,7 +287,9 @@ inline bool TileSpan(float lo, float hi, uint32_t count, uint32_t& a, uint32_t& 
 inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& tap,
                             const std::shared_ptr<const c5r::decal::DecalSet>& bank,
                             std::shared_ptr<const c5r::decal::DecalSet>& out,
-                            const std::vector<P2>* stockDocks = nullptr)
+                            const std::vector<P2>* stockDocks = nullptr,
+                            const std::vector<MouthSample>* mouths = nullptr,
+                            const c5r::heightfield::HeightGrid* grid = nullptr)
 {
 	out = tap;
 	if (!tap || !bank || bank->decals.empty()) return true;
@@ -369,6 +414,34 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 		}
 	}
 	m->vertices.insert(m->vertices.end(), bank->vertices.begin(), bank->vertices.end());
+	// Keep the tap's spatial index intact. Collapse only shore triangles
+	// centred inside a river outlet, leaving the rest of the beach in place.
+	if (mouths && !mouths->empty() && grid) {
+		const float period = grid->wrapX ? c5r::arc::worldWidth(*grid) : 0.0f;
+		for (const auto& d : tap->decals) {
+			if (d.texture[0] >= tap->textures.size() || d.vertexCount % 3 ||
+			    uint64_t(d.firstVertex) + d.vertexCount > tap->vertices.size()) continue;
+			const auto name = LowerCopy(tap->textures[d.texture[0]]);
+			if (name.find("coast") == std::string::npos && name.find("shore") == std::string::npos &&
+			    name.find("beach") == std::string::npos) continue;
+			for (uint32_t j = 0; j < d.vertexCount; j += 3) {
+				auto* v = m->vertices.data() + d.firstVertex + j;
+				float u = 0, t = 0;
+				for (int k = 0; k < 3; ++k) {
+					u += c5r::bake::halfToFloat(v[k].px);
+					t += c5r::bake::halfToFloat(v[k].py);
+				}
+				const float x = (d.rect[0] + (d.rect[2]-d.rect[0])*u/3) * grid->sx - grid->ox;
+				const float y = (d.rect[1] + (d.rect[3]-d.rect[1])*t/3) * grid->sy - grid->oy;
+				for (const auto& mth : *mouths) {
+					float dx = x - mth[0];
+					if (period > 0) dx -= period * std::round(dx/period);
+					const float dy = y - mth[1];
+					if (dx*dx + dy*dy < mth[2]*mth[2]) { v[1] = v[2] = v[0]; break; }
+				}
+			}
+		}
+	}
 	// The stock river mesh ends at a dead end at the Great River dock and the EXE
 	// also draws a riverbank ENDCAP decal there (a brown triangle). The Great
 	// River's own bank decals take over at the dock, so make the stock endcaps
