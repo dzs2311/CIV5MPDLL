@@ -179,3 +179,45 @@ corner/edge 处保留并接入（需要放宽 `chosen` 清除与 `sourceBanks` �
   细河、链内细河边、河口接收水域大小；
 - `r4_topology_sim.py`：抽取当前 `SP_PlaceGreatRivers()` 并跑 SuperPower
   规则模拟器（输出 `BuildTemp/R4-runs/20261228-topology-sim/`）。
+
+## 6. 2026-12-28 23:24 规则收紧：只保证上游细河、下游宽阔水域
+
+按用户要求，当前阶段只保证“**上游必须是细河、下游汇入宽阔水域**”，
+暂不改多支流、长度上限等其他规则。
+
+改动（SuperPower 仓库 `feat/great-river` 提交 `6dd8b67`）：
+
+1. **下游河口要求更宽水域**：`kMinMouthWater = 20`，`outlets` 从
+   `waterBodySize(toward) >= 8` 改为 `>= 20`；10 格左右的小湖/池塘
+   不再作为大河河口，避免“大河汇入小湖后下游仍是细河”的观感。
+2. **上游源边必须是真正的细河，不是城邦/城市**：`stockSourceAt` 要求
+   `up.owner/up.other` 都不是城市、且都无主（`GetOwner() == -1`）。
+   生成时尚未放置城邦，这条是防御性检查；若生成器在城市之后被调用，
+   不会再把城邦所在边当作上游源。
+3. **上游端点与源边两格不参与城邦选址**：`SP_GreatRiverUpstreamPlots`
+   记录每条链的上游端点 `c.chain[#c.chain]` 和 `source.owner/source.other`；
+   `AssignStartingPlots:CanPlaceCityStateAt` 遇到这些地块返回 false。
+   城邦仍可在大河下游/河口附近选址，但不能占住上游细河源。
+
+验证（当前生成器函数，458 行）：
+
+- 原模拟器：`VALIDATION PASS 9 0 0 9`（海洋与 27 格大湖两条链生成，
+  无源细河与 1 格池塘系统被拒；上游 `(14,9)/(14,37)`，下游
+  `(8,9)/(8,37)`）。
+- 扩展小湖用例（新增 9 格湖 + 一条流入该湖的 stock 系统）：
+  `VALIDATION PASS 9 0 0 9 0`，9 格小湖系统没有生成（阈值 20 生效）。
+- 城邦源边用例（把海洋系统上游源边及附近地块标为 city/owner）：
+  `VALIDATION PASS 0 0 0 9 0`，只剩 27 格大湖链；上游为城邦/有主时
+  该链不再生成。
+- 模拟器仍断言 `degree<=2`、单链单河口、上游端点有存活 stock 细河；
+  多支流和长度规则未改。
+
+部署：
+
+- 更新后的 `AssignStartingPlots.lua` 已复制到
+  `E:\Documents\My Games\Sid Meier's Civilization 5\MODS\(2) Super Power - Pillars of Sovereignty (v 11)\Gameplay\Lua\Maps\AssignStartingPlots.lua`
+  （哈希 `658D02511026D50C150353DDE583749B2C6F66F1C3524C9C24A40C40D5E782AB`）；
+- 旧文件备份：`AssignStartingPlots.lua.bak_r4_20261228_232530`
+  （`A74FDD1D…`，20:37:40）。
+- 该规则只影响**新生成的地图**；已存在的存档/IGE 编辑图不会自动重算，
+  旧的坏链仍可能存在。
