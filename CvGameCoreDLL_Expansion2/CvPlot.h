@@ -523,6 +523,8 @@ public:
 
 	bool IsAllowsWalkWater() const;
 	bool isBigRiver() const;
+	// Movement only. Great River plots retain their land biome and area.
+	bool isEmbarkationWater() const { return (isWater() || isBigRiver()) && !IsAllowsWalkWater(); }
 	bool hasGreatRiverFerry() const;
 	bool hasGreatRiverBridge() const;
 

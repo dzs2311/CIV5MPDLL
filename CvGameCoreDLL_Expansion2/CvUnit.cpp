@@ -2136,7 +2136,7 @@ void CvUnit::convert(CvUnit* pUnit, bool bIsUpgrade)
 				bJump = false;
 				// CUSTOMLOG("  ... apparently I can be here");
 			}
-			else if (pPlot->isWater() && (IsHasEmbarkAbility() || IsEmbarkDeepWater()))
+			else if (pPlot->isEmbarkationWater() && (IsHasEmbarkAbility() || IsEmbarkDeepWater()))
 			{
 				// Set embarked and try again
 				setEmbarked(true);
@@ -3829,6 +3829,11 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 
 	TeamTypes eTeam = getTeam();
 
+	// A pretend embark flag from pathfinding cannot grant the technology.
+	if (getDomainType()==DOMAIN_LAND && enterPlot.isBigRiver() && !bAllowsWalkWater &&
+		!canMoveAllTerrain() && !IsHoveringUnit() && (!GET_TEAM(eTeam).canEmbark() || !CanEverEmbark()))
+		return false;
+
 	if(canEnterTerritory(enterPlot.getTeam(), false /*bIgnoreRightOfPassage*/, enterPlot.getPlotCity() != NULL, bMoveFlags & MOVEFLAG_DECLARE_WAR, enterPlot.getOwner()))
 	{
 		if(enterPlot.getFeatureType() != NO_FEATURE && enterPlot.getRouteType() == NO_ROUTE)  // assume that all units can use roads and rails
@@ -4732,15 +4737,14 @@ void CvUnit::move(CvPlot& targetPlot, bool bShow)
 
 	if (bChangeEmbarkedState)
 #else
-	if (pOldPlot && CanEverEmbark() && (targetPlot.isWater() != pOldPlot->isWater() || targetPlot.IsAllowsWalkWater() && pOldPlot->isWater() ||
-		targetPlot.isWater() && pOldPlot->IsAllowsWalkWater()))
+	if (pOldPlot && CanEverEmbark() && targetPlot.isEmbarkationWater() != pOldPlot->isEmbarkationWater())
 #endif
 	{
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 		bool bFromWater = !pOldPlot->isTerraFirma(this) && !pOldPlot->IsAllowsWalkWater();
 		if(bFromWater)  // moving from water to something this unit thinks is solid
 #else
-		if(pOldPlot->isWater() && !pOldPlot->IsAllowsWalkWater())  // moving from water to the land
+		if(pOldPlot->isEmbarkationWater())  // moving from water to the land
 #endif
 		{
 			if(isEmbarked())
@@ -6223,7 +6227,7 @@ bool CvUnit::canDisembark(const CvPlot* pPlot) const
 		return false;
 	}
 
-	if(!pPlot->isWater())
+	if(!pPlot->isEmbarkationWater())
 	{
 		return false;
 	}
@@ -6294,7 +6298,7 @@ bool CvUnit::canEmbarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot, b
 		return false;
 	}
 
-	if (targetPlot.IsAllowsWalkWater())
+	if (targetPlot.IsAllowsWalkWater() || (targetPlot.isBigRiver() && !GET_TEAM(getTeam()).canEmbark()))
 	{
 		return false;
 	}
@@ -6362,7 +6366,7 @@ bool CvUnit::canDisembarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot
 		return false;
 	}
 
-	if(!originPlot.isWater() && !originPlot.isBigRiver())
+	if(!originPlot.isEmbarkationWater())
 	{
 		return false;
 	}
@@ -6409,7 +6413,7 @@ bool CvUnit::canDisembarkOnto(const CvPlot& targetPlot, bool bIsDestination /* =
 		return false;
 	}
 
-	if(!plot()->isWater() && !plot()->isBigRiver())
+	if(!plot()->isEmbarkationWater())
 	{
 		return false;
 	}

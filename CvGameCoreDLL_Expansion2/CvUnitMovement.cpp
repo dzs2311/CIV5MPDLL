@@ -143,7 +143,7 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 		// Great Wall increases movement cost by 1
 		if(pPlotTeam->isBorderObstacle() || pPlotPlayer->isBorderObstacle())
 		{
-			if(!pToPlot->isWater() && pUnit->getDomainType() == DOMAIN_LAND)
+			if(!pToPlot->isEmbarkationWater() && pUnit->getDomainType() == DOMAIN_LAND)
 			{
 				// Don't apply penalty to OUR team or players we've given open borders to
 				if(eUnitTeam != eTeam && !pPlotPlayer->IsAllowsOpenBordersToPlayer(pUnit->getOwner()))
@@ -159,7 +159,7 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 
 		if (pOwner != NULL && GET_TEAM(pOwner->getTeam()).isAtWar(kPlayer.getTeam()))
 		{
-			if (pToPlot->isWater())
+			if (pToPlot->isEmbarkationWater())
 			{
 				int iTempCost = pToPlot->getWorkingCity()->getWaterTileMovementReduce();
 				iTempCost += GET_PLAYER(pOwner->getOwner()).GetWaterTileMovementReduceGlobal();
@@ -286,14 +286,14 @@ bool CvUnitMovement::ConsumesAllMoves(const CvUnit* pUnit, const CvPlot* pFromPl
 #endif
 	if(bToWater != bFromWater && bCanEmbark)
 #else
-	if(pToPlot->isWater() != pFromPlot->isWater() && pUnit->CanEverEmbark())
+	if(pToPlot->isEmbarkationWater() != pFromPlot->isEmbarkationWater() && pUnit->CanEverEmbark())
 #endif
 	{
 		// Is the unit from a civ that can disembark for just 1 MP?
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 		if(!bToWater && bFromWater && pUnit->isEmbarked() && GET_PLAYER(pUnit->getOwner()).GetPlayerTraits()->IsEmbarkedToLandFlatCost())
 #else
-		if(!pToPlot->isWater() && pFromPlot->isWater() && pUnit->isEmbarked() && GET_PLAYER(pUnit->getOwner()).GetPlayerTraits()->IsEmbarkedToLandFlatCost())
+		if(!pToPlot->isEmbarkationWater() && pFromPlot->isEmbarkationWater() && pUnit->isEmbarked() && GET_PLAYER(pUnit->getOwner()).GetPlayerTraits()->IsEmbarkedToLandFlatCost())
 #endif
 		{
 			return false;	// Then no, it does not.
@@ -326,7 +326,7 @@ bool CvUnitMovement::CostsOnlyOne(const CvUnit* pUnit, const CvPlot* pFromPlot, 
 	}
 
 	// Is the unit from a civ that can disembark for just 1 MP?
-	if(!pToPlot->isWater() && !pToPlot->isBigRiver() && (pFromPlot->isWater() || pFromPlot->isBigRiver()) && pUnit->isEmbarked() && GET_PLAYER(pUnit->getOwner()).GetPlayerTraits()->IsEmbarkedToLandFlatCost())
+	if(!pToPlot->isEmbarkationWater() && pFromPlot->isEmbarkationWater() && pUnit->isEmbarked() && GET_PLAYER(pUnit->getOwner()).GetPlayerTraits()->IsEmbarkedToLandFlatCost())
 	{
 		return true;
 	}

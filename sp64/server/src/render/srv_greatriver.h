@@ -2959,7 +2959,7 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 						// height: remove it only when the material also occurs in
 						// this tile's old valley.  Legitimate higher-ground
 						// material variation is left alone.
-						if (!haveMat || !inside || wet || g.mat[idx]==normalMat ||
+						if ((hv >> 8) != normalByte || !haveMat || !inside || wet || g.mat[idx]==normalMat ||
 						    matAtValley[g.mat[idx]] < 8) continue;
 						bool mouth=false;
 						if (distToRiver(px, py, mouth) > kTroughFillBand + 12.0f) continue;
@@ -3000,6 +3000,81 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 				}
 			}
 		}
+	}
+	// Native river paint straddles the original edge. Restore the other
+	// bank from its own dry interior, never from the Great River biome.
+	// Slot 37 is the legacy valley paint in the SP terrain palette.
+	if (haveMat) {
+		constexpr uint8_t valley = 37;
+		static const int dq[] = {1,1,0,-1,-1,0}, dr[] = {0,-1,-1,0,1,1};
+		size_t cleaned = 0;
+		for (int y=0; y<int(h); ++y) for (int x=0; x<int(w); ++x) {
+			const auto& tile=recs[size_t(y)*w+x];
+			if (IsGreatRiver(tile) || tile.plotType==3 || tile.plotType==0) continue;
+			unsigned replaced=0, live=0;
+			for (int d=0; d<6; ++d) {
+				const int ny=y+dr[d];
+				if (ny<0 || ny>=int(h)) continue;
+				int nx=x-(y>>1)+dq[d]+(ny>>1);
+				if (g.wrapX) nx=(nx+int(w))%int(w);
+				if (nx<0 || nx>=int(w)) continue;
+				const auto& other=recs[size_t(ny)*w+nx];
+				const auto& owner=d<3 ? tile : other;
+				if (IsGreatRiver(other)) replaced|=1u<<d;
+				else if (other.plotType==3 || !(owner.known & SrvFeed::kPlotKnownRiverEdges) ||
+				         (owner.riverEdges & (1u<<(d%3)))) live|=1u<<d;
+			}
+			if (!replaced) continue;
+			float center[2];
+			c5r::arc::plotToWorldXY(g,x,y,center);
+			int hist[256]={};
+			std::vector<size_t> stains;
+			std::unordered_map<size_t,bool> remaining;
+			const int cx=int(std::lround((center[0]+g.ox)/g.sx));
+			const int cy=int(std::lround((center[1]+g.oy)/g.sy));
+			const int rx=int(std::ceil(32/g.sx)), ry=int(std::ceil(37/g.sy));
+			for (int r=(std::max)(0,cy-ry); r<=cy+ry && r<int(g.samplesY); ++r)
+			for (int c=(std::max)(0,cx-rx); c<=cx+rx && c<int(g.samplesX); ++c) {
+				const float dx=c*g.sx-g.ox-center[0], dy=r*g.sy-g.oy-center[1];
+				const float a=dx*.5f-dy*.8660254f, b=-dx*.5f-dy*.8660254f;
+				const float side[]={dx,a,b,-dx,-a,-b};
+				const float extent=(std::max)(std::fabs(dx),(std::max)(std::fabs(a),std::fabs(b)));
+				if (extent>32.f) continue;
+				const size_t idx=size_t(r)*g.samplesX+c;
+				if (g.h[idx]*g.sz/255.f<=g.waterZ+.3f) continue;
+				if (g.mat[idx]!=valley) {
+					if (extent<18.f) ++hist[g.mat[idx]];
+					continue;
+				}
+				bool nearOld=false, protect=false;
+				for (int d=0; d<6; ++d) {
+					if ((replaced & (1u<<d)) && side[d]>6.f) nearOld=true;
+					if ((live & (1u<<d)) && side[d]>18.f) protect=true;
+				}
+				if (protect) continue;
+				if (nearOld) stains.push_back(idx);
+				else remaining.emplace(idx,true);
+			}
+			const int mat=int(std::max_element(hist,hist+256)-hist);
+			if (hist[mat]<16) continue;
+			// A wide endcap can extend through the neighbour's centre.
+			// Follow only connected paint, stopping at protected banks.
+			for (size_t k=0; k<stains.size() && !remaining.empty(); ++k) {
+				const size_t i=stains[k];
+				const size_t around[]={i-1,i+1,i-g.samplesX,i+g.samplesX};
+				for (size_t j : around)
+					if (remaining.erase(j)) stains.push_back(j);
+			}
+			for (size_t idx : stains) {
+				remember(idx);
+				g.mat[idx]=uint8_t(mat);
+				++cleaned;
+				changed=true;
+				// Leave elevations to the two profile passes. An abrupt
+				// fill at a material boundary creates an artificial ridge.
+			}
+		}
+		if (cleaned) RNote("Great River: restored %zu adjacent valley samples",cleaned);
 	}
 	// List A establishes the profile once per covered sample. List B uses
 	// that completed surface, including at overlaps between different paths.

@@ -1012,7 +1012,7 @@ int PathDestValid(int iToX, int iToY, const void* pointer, CvAStar* finder)
 		return FALSE;
 	}
 
-	if ((finder->GetInfo() & CvUnit::MOVEFLAG_STAY_ON_LAND) && ((pToPlot->isWater() || pToPlot->isBigRiver()) && !pToPlot->IsAllowsWalkWater()))
+	if ((finder->GetInfo() & CvUnit::MOVEFLAG_STAY_ON_LAND) && pToPlot->isEmbarkationWater())
 	{
 		return FALSE;
 	}
@@ -1122,7 +1122,7 @@ int PathCost(CvAStarNode* parent, CvAStarNode* node, int data, const void* point
 
 	CvAssertMsg(eUnitDomain != DOMAIN_AIR, "pUnit->getDomainType() is not expected to be equal with DOMAIN_AIR");
 
-	bool bToPlotIsWater = pToPlot->isWater() && !pToPlot->IsAllowsWalkWater();
+	bool bToPlotIsWater = pToPlot->isEmbarkationWater();
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 	bToPlotIsWater = !pToPlot->isTerraFirma(pUnit) && !pToPlot->IsAllowsWalkWater();
 #endif
@@ -1139,7 +1139,7 @@ int PathCost(CvAStarNode* parent, CvAStarNode* node, int data, const void* point
 			// The movement would consume all moves, get the moves we will forfeit based on the source plot, rather than
 			// the destination plot.  This fixes issues where a land unit that has more movement points on water than on land
 			// would have a very high cost to move onto water if their first move of the turn was at the edge of the water.
-			iMax = pCacheData->baseMoves(((pFromPlot->isWater() || pFromPlot->isBigRiver()) && !pFromPlot->IsAllowsWalkWater())?DOMAIN_SEA:DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
+			iMax = pCacheData->baseMoves(pFromPlot->isEmbarkationWater()?DOMAIN_SEA:DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
 		}
 		else
 			iMax = pCacheData->baseMoves(bToPlotIsWater?DOMAIN_SEA:DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
@@ -1171,7 +1171,7 @@ int PathCost(CvAStarNode* parent, CvAStarNode* node, int data, const void* point
 		bool bFromTerraFirma = pFromPlot->isTerraFirma(pUnit);
 		if(eUnitDomain == DOMAIN_LAND && bFromTerraFirma && bToPlotIsWater && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
 #else
-		if(eUnitDomain == DOMAIN_LAND && !pFromPlot->isWater() && bToPlotIsWater && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+		if(eUnitDomain == DOMAIN_LAND && !pFromPlot->isEmbarkationWater() && bToPlotIsWater && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
 #endif
 		{
 			iCost += PATH_INCORRECT_EMBARKING_WEIGHT;
@@ -1392,7 +1392,7 @@ int PathValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* poin
 #ifdef MOD_TRAITS_CAN_FOUND_MOUNTAIN_CITY
 		kToNodeCacheData.bIsCity = pToPlot->isCity();
 #endif
-		kToNodeCacheData.bIsWater = ((pToPlot->isWater() || pToPlot->isBigRiver()) && !pToPlot->IsAllowsWalkWater());
+		kToNodeCacheData.bIsWater = pToPlot->isEmbarkationWater();
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 		kToNodeCacheData.bIsTerraFirma = pToPlot->isTerraFirma(pUnit) && !pToPlot->IsAllowsWalkWater();
 #endif
@@ -1771,7 +1771,7 @@ int PathAdd(CvAStarNode* parent, CvAStarNode* node, int data, const void* pointe
 		if(iStartMoves == 0)
 		{
 			iTurns++;
-			iStartMoves = pCacheData->baseMoves(((pToPlot->isWater() || pToPlot->isBigRiver()) && !pToPlot->IsAllowsWalkWater()) ? DOMAIN_SEA : DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
+			iStartMoves = pCacheData->baseMoves(pToPlot->isEmbarkationWater() ? DOMAIN_SEA : DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
 		}
 
 		// We can't use maxMoves, because that checks where the unit is currently, and we're plotting a path so we have to see
@@ -1867,7 +1867,7 @@ int IgnoreUnitsDestValid(int iToX, int iToY, const void* pointer, CvAStar* finde
 		return FALSE;
 	}
 
-	if ((finder->GetInfo() & CvUnit::MOVEFLAG_STAY_ON_LAND) && ((pToPlot->isWater() || pToPlot->isBigRiver()) && !pToPlot->IsAllowsWalkWater()))
+	if ((finder->GetInfo() & CvUnit::MOVEFLAG_STAY_ON_LAND) && pToPlot->isEmbarkationWater())
 	{
 		return FALSE;
 	}
@@ -1938,7 +1938,7 @@ int IgnoreUnitsCost(CvAStarNode* parent, CvAStarNode* node, int data, const void
 	}
 	else
 	{
-		iMax = pCacheData->baseMoves(((pToPlot->isWater() || pToPlot->isBigRiver()) && !pToPlot->IsAllowsWalkWater()) ? DOMAIN_SEA : DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
+		iMax = pCacheData->baseMoves(pToPlot->isEmbarkationWater() ? DOMAIN_SEA : DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
 	}
 
 	// Get the cost of moving to the new plot, passing in our max moves or the moves we have left, in case the movementCost 
@@ -1967,7 +1967,7 @@ int IgnoreUnitsCost(CvAStarNode* parent, CvAStarNode* node, int data, const void
 		bool bToWater = !pToPlot->isTerraFirma(pUnit);
 		if(bFromTerraFirma && bToWater && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
 #else
-		if(!pFromPlot->isWater() && pToPlot->isWater() && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+		if(!pFromPlot->isEmbarkationWater() && pToPlot->isEmbarkationWater() && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
 #endif
 		{
 			iCost += PATH_INCORRECT_EMBARKING_WEIGHT;
@@ -2036,7 +2036,7 @@ int IgnoreUnitsCost(CvAStarNode* parent, CvAStarNode* node, int data, const void
 	// we favor staying on land or getting back to land as quickly as possible because it is dangerous to
 	// be on the water.  Don't add this penalty if the unit is human controlled however, we will assume they want
 	// the best path, rather than the safest.
-	if(pCacheData->getDomainType() == DOMAIN_LAND && ((pToPlot->isWater() || pToPlot->isBigRiver()) && !pToPlot->IsAllowsWalkWater()) && (!pCacheData->isHuman() || pUnit->IsAutomated()))
+	if(pCacheData->getDomainType() == DOMAIN_LAND && pToPlot->isEmbarkationWater() && (!pCacheData->isHuman() || pUnit->IsAutomated()))
 	{
 		iCost += PATH_THROUGH_WATER;
 	}
@@ -2114,7 +2114,7 @@ int IgnoreUnitsValid(CvAStarNode* parent, CvAStarNode* node, int data, const voi
 
 	CvPlot* pUnitPlot = theMap.plotUnchecked(pUnit->getX(), pUnit->getY());
 
-	if((finder->GetInfo() & CvUnit::MOVEFLAG_STAY_ON_LAND) && pToPlot->isWater() && !pToPlot->IsAllowsWalkWater())
+	if((finder->GetInfo() & CvUnit::MOVEFLAG_STAY_ON_LAND) && pToPlot->isEmbarkationWater())
 	{
 		return FALSE;
 	}
@@ -2127,7 +2127,7 @@ int IgnoreUnitsValid(CvAStarNode* parent, CvAStarNode* node, int data, const voi
 		bool bToWater = !pToPlot->isTerraFirma(pUnit);
 		if(bFromTerraFirma && bToWater && pToPlot->isRevealed(eUnitTeam) && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
 #else
-		if(!pFromPlot->isWater() && pToPlot->isWater() && pToPlot->isRevealed(eUnitTeam) && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+		if(!pFromPlot->isEmbarkationWater() && pToPlot->isEmbarkationWater() && pToPlot->isRevealed(eUnitTeam) && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
 #endif
 		{
 			return FALSE;
@@ -2214,7 +2214,7 @@ int IgnoreUnitsPathAdd(CvAStarNode* parent, CvAStarNode* node, int data, const v
 		if(iStartMoves == 0)
 		{
 			iTurns++;
-			iStartMoves = pCacheData->baseMoves(((pToPlot->isWater() || pToPlot->isBigRiver()) && !pToPlot->IsAllowsWalkWater()) ? DOMAIN_SEA : DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
+			iStartMoves = pCacheData->baseMoves(pToPlot->isEmbarkationWater() ? DOMAIN_SEA : DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
 		}
 
 		// We can't use maxMoves, because that checks where the unit is currently, and we're plotting a path so we have to see
@@ -4281,7 +4281,7 @@ int TradeRouteLandPathCost(CvAStarNode* parent, CvAStarNode* node, int data, con
 		}
 	}
 
-	if (pToPlot->isWater() && !pToPlot->IsAllowsWalkWater())
+	if (pToPlot->isEmbarkationWater())
 	{
 		iCost += 1000;
 	}

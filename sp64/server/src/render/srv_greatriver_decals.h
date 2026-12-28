@@ -461,25 +461,10 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 			}
 		}
 	}
-	// The stock river mesh ends at a dead end at the Great River dock and the EXE
-	// also draws a riverbank ENDCAP decal there (a brown triangle). The Great
-	// River's own bank decals take over at the dock, so make the stock endcaps
-	// near the docks invisible by pointing all their texture slots at a
-	// transparent decal texture (the stock blank spec). The stock strips along
-	// the thin river stay.
+	// A blank specular texture is not a transparent diffuse map. Discard
+	// matched endcap triangles exactly as for shore triangles above, keeping
+	// decal indices stable for the native walk.
 	if (stockDocks && !stockDocks->empty()) {
-		uint32_t clearTex = c5r::decal::kNoTexture;
-		for (size_t k = 0; k < m->textures.size(); ++k) {
-			const std::string nm = LowerCopy(m->textures[k]);
-			if (nm.find("blank_texture_spec_decal") != std::string::npos || nm.find("invisible") != std::string::npos) {
-				clearTex = static_cast<uint32_t>(k);
-				break;
-			}
-		}
-		if (clearTex == c5r::decal::kNoTexture) {
-			clearTex = static_cast<uint32_t>(m->textures.size());
-			m->textures.push_back("blank_texture_spec_decal.dds");
-		}
 		// Only the stock ENDCAP decal (the brown triangle at the dead end of the
 		// thin river) is hidden near a dock. The stock riverbank strips along the
 		// thin river stay: the transition bank decals of the connector start with
@@ -497,7 +482,11 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 				if (dx * dx + dy * dy <= endcapReach2) { hit = true; break; }
 			}
 			if (!hit) continue;
-			for (int t = 0; t < 3; ++t) d.texture[t] = clearTex;
+			if (d.vertexCount%3 || uint64_t(d.firstVertex)+d.vertexCount>m->vertices.size()) continue;
+			for (uint32_t j=0; j<d.vertexCount; j+=3) {
+				auto* v=m->vertices.data()+d.firstVertex+j;
+				v[1]=v[2]=v[0];
+			}
 		}
 	}
 	c5r::decal::buildIndex(*m);

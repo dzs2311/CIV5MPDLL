@@ -152,9 +152,20 @@ int main(int argc, char** argv) {
         }
         if (!found) return 9;
     }
-    std::vector<size_t> stainIdx;
+    std::vector<size_t> stainIdx, adjacentStains;
+    size_t protectedStain=0;
     if (scenario == "trough") {
         g.mat.assign(g.h.size(),18);
+        float center[2];
+        c5r::arc::plotToWorldXY(g,39,45,center);
+        const int col=int(std::lround((center[0]+g.ox)/g.sx));
+        const int row=int(std::lround((center[1]+g.oy)/g.sy));
+        for (int x=col-24; x<=col+4; ++x) {
+            adjacentStains.push_back(g.index(x,row));
+            g.mat[adjacentStains.back()]=37;
+        }
+        protectedStain=g.index(col+18,row);
+        g.mat[protectedStain]=37;
         // Model an old valley which will be filled after the water mesh is built.
         size_t samples = 0;
         for (const auto& path : paths) if (path.waterPriority == 2)
@@ -284,6 +295,9 @@ int main(int argc, char** argv) {
             }
             printf("restored normal-height stain samples=%zu/%zu\n",stainClean,stainIdx.size());
             if (stainClean != stainIdx.size()) return 16;
+            for (size_t i : adjacentStains) if (g.mat[i]!=18 || g.h[i]!=before[i]) return 17;
+            if (g.mat[protectedStain]!=37) return 18;
+            printf("adjacent stain cleaned=%zu, isolated paint preserved\n",adjacentStains.size());
         }
         size_t mouths = 0;
         for (const auto& path : paths) {
