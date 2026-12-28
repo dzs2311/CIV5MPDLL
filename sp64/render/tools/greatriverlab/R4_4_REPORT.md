@@ -535,3 +535,5 @@ R4.4e lab 回放。诊断工具：`r4_junction_probe.py`。
   `897CBE0563AA16E5190D25DB5107E6CA7B9F8A43602CF5A063EBB348EE2FBE10`。
 
 此处的图仍是离线 alpha/地形验证，不替代用户同机位实机截图。
+- 游戏关闭时已部署该构建；旧版备份 `server.exe.bak_bank_20261229_013603`
+  （`666569C0…`）。提交 `e4bb2f8e`，未推送。
