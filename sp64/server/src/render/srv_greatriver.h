@@ -70,7 +70,7 @@ static const float kCoastCarveFade = 0.65f;     // height above the receiving wa
 // surface (the teal patches over the Great River channel): the floor and the
 // river surface must clear the water plane by more than a wave. At the mouth
 // the lift tapers back to a small value so the river still meets the sea.
-static const float kWaterLift = 0.82f;          // river surface minimum above the water plane (inland)
+static const float kWaterLift = 1.15f;          // river surface minimum above the water plane (inland)
 static const float kCarveFloorLift = 0.66f;     // carved terrain minimum above the water plane (high-byte safe)
 static const float kMouthEndLift = 0.16f;       // the lift at the sea end of a mouth
 static const float kMouthLiftTaper = 56.0f;     // world units over which the lift falls to kMouthEndLift
@@ -829,8 +829,6 @@ inline bool RoundInlet(RiverPath& arm,const std::vector<BankSection>& trunk,cons
 		tmp.pts[i]=move(pair[0],delta(pair[1],pair[0]),0.5f);
 		tmp.scale[i]=len(delta(pair[0],pair[1]))/(2*kRibbonHalfWidth);
 		tmp.zOverride[i]=arm.zOverride.front()+(trunk[root].surfaceZ-arm.zOverride.front())*BankSmooth(t);
-		const float lift=RiverTerrainZ(g,tmp.pts[i])+0.08f-tmp.zOverride[i];
-		if (lift>0) tmp.zOverride[i]+=lift*(1-BankSmooth((t-0.45f)/0.45f));
 	}
 	arm=std::move(tmp);
 	return true;
@@ -1289,6 +1287,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			// The connector slopes from the stock thin river's level at the vertex
 			// down to the main's surface at the merge (a short ramp, no step).
 			const float zS = sI < main.zOverride.size() ? main.zOverride[sI] : RiverSurfaceZ(g, main.pts[sI]);
+			// The stock thin river's level at the dock is the connector's upstream
+			// end. Ramp monotonically down to the main stem instead of following the
+			// terrain under the connector: the terrain-following profile bulged above
+			// both ends (a water tongue) and left a dry wedge between the channels.
+			// The carve below lowers the ground under the connector to this profile.
+			const float zStart = (std::max)(RiverTerrainZ(g, start), g.waterZ + 0.06f) + 0.08f;
 			// ~1.6 world units per station on the connector (stock density).
 			const int steps = 44;
 			for (int s = 0; s <= steps; ++s) {
@@ -1300,12 +1304,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				const float ease = t * t * (3.0f - 2.0f * t);
 				const float neckScale = kStockJoinScale * (0.60f + 0.40f * BankSmooth(t / 0.35f));
 				br.scale.push_back(neckScale + (s0 - neckScale) * ease);
-				// Follow the terrain under the connector (as the main ribbon does)
-				// so the land never pokes through it, then blend smoothly into the
-				// main ribbon's surface over the last stretch of the merge.
-				float zT = (std::max)(RiverTerrainZ(g, br.pts.back()), g.waterZ + 0.06f) + 0.08f;
-				const float mergeT = BankSmooth((t - 0.55f) / 0.45f);
-				br.zOverride.push_back(zT + (zS - zT) * mergeT);
+				br.zOverride.push_back(zStart + (zS - zStart) * BankSmooth(t));
 				const float d = std::hypot(S.x - br.pts.back().x, S.y - br.pts.back().y);
 				br.uvAlong.push_back(kStockJoinU + (rootU - kStockJoinU) * junction::endBlend(d, 8.0f));
 			}
