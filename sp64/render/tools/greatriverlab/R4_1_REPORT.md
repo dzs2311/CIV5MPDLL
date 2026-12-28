@@ -190,6 +190,28 @@ A 48.1 ms、B 99.8 ms（较 R4.1 的 39.9/75.2 ms 增加，来自完整六边形
 含该修复的 `server.exe` 增量构建成功，SHA-256：
 `5aa1fbc856a9f03cf71eadfc675083fc2425a9b16beeea595fb636dade0da346`。
 
+## 7. 实机材质取证快照（供 V1/V3/V4 后续定位）
+
+当前 A/B 快照只有高度，没有材质图，无法判断截图中的绿色斑块是旧谷材质、
+地表正常变化还是贴花。现在补齐：
+
+- 预塑形：`river-snapshot-latest.mat`（每 2 个样本一个 uint8，布局同
+  `river-snapshot-latest.bin`）；
+- 塑形后（运行时 `WriteFinalRiverSurface`）：
+  `river-snapshot-latest.post.bin` 和 `river-snapshot-latest.post.mat`；
+- `replay_stock.py` / `stock_replay.h` 支持可选 `.mat` 输入；旧 A/B 没有
+  `.mat` 时行为不变；
+- lab 在存在材质图时写出全分辨率 `river-terrain-final.mat`（每 2 个样本）。
+
+最终回归（含上述输出）运行于 `BuildTemp/R4-runs/20261228-R4.1e/`：两局
+核心指标仍为 `8/8`、`9/9`、`45`、`36`、`18.73`、`19.31`，12 个场景全部
+退出码 0，trough 场景的 `restored normal-height stain samples=2/2` 通过。
+最终 `server.exe` SHA-256：
+`684e85122e5c4136966810b4e836435a68db18e1e2746302a20bdb3e9e0c4b34`。
+
+这组文件用于让用户下一次实机复现 V1/V3/V4 时同时带回材质证据；没有这些
+实机数据前，不对非 Great River 格的残渣做全局清理，也不改原版细河岸线。
+
 边界：此修复只处理 Great River 格内的旧谷材质；如果 V1/V3 的截图实际位于
 非大河格（当前 A/B 快照指向该可能性），仍需要对应存档快照并进入 R4.4 的
 邻格保护/旧贴花专项，不能用全局清理代替。

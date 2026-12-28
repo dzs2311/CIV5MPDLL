@@ -2598,6 +2598,35 @@ inline bool WriteFinalRiverMesh(uint32_t tag, const c5r::water::Mesh& finalMesh)
 	return true;
 }
 
+// Development surface snapshots next to the exe: post-carve heights and
+// materials at the same every-2nd-sample layout as river-snapshot-latest.bin.
+// Used to attribute green residue / bank material differences without guessing.
+inline bool WriteFinalRiverSurface(const c5r::heightfield::HeightGrid& g)
+{
+	if (g.h.empty() || !g.samplesX || !g.samplesY) return false;
+	wchar_t exePath[MAX_PATH] = {};
+	const DWORD en = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+	if (en == 0 || en >= MAX_PATH) return false;
+	std::wstring dir(exePath, en);
+	const size_t slash = dir.find_last_of(L"\\/");
+	if (slash == std::wstring::npos) return false;
+	dir.resize(slash);
+	const bool haveMat = g.mat.size() == g.h.size();
+	FILE* hf = nullptr;
+	FILE* mf = nullptr;
+	if (_wfopen_s(&hf, (dir + L"\\river-snapshot-latest.post.bin").c_str(), L"wb") != 0 || !hf) return false;
+	if (haveMat && (_wfopen_s(&mf, (dir + L"\\river-snapshot-latest.post.mat").c_str(), L"wb") != 0 || !mf)) { fclose(hf); return false; }
+	for (uint32_t r = 0; r < g.samplesY; r += 2)
+		for (uint32_t c = 0; c < g.samplesX; c += 2) {
+			const size_t idx = g.index(c, r);
+			fwrite(&g.h[idx], 2, 1, hf);
+			if (mf) fwrite(&g.mat[idx], 1, 1, mf);
+		}
+	if (mf) fclose(mf);
+	fclose(hf);
+	return true;
+}
+
 inline bool WriteRiverSnapshot(const RiverPlan& plan, const SrvFeed::PlotRecord* recs, size_t n,
                                uint32_t w, uint32_t h, const c5r::heightfield::HeightGrid& g,
                                uint32_t tag, const c5r::water::Mesh* finalMesh = nullptr, uint32_t meshTag = 0)
@@ -2625,13 +2654,24 @@ inline bool WriteRiverSnapshot(const RiverPlan& plan, const SrvFeed::PlotRecord*
 			}
 		fclose(f);
 	}
+	if (g.mat.size() == g.h.size()) {
+		FILE* mf = nullptr;
+		if (_wfopen_s(&mf, (dir + L"\\river-snapshot-latest.mat").c_str(), L"wb") == 0 && mf) {
+			for (uint32_t r = 0; r < g.samplesY; r += 2)
+				for (uint32_t c = 0; c < g.samplesX; c += 2) {
+					const uint8_t v = g.mat[g.index(c, r)];
+					fwrite(&v, 1, 1, mf);
+				}
+			fclose(mf);
+		}
+	}
 	const auto& paths = plan.paths;
 	FILE* f = nullptr;
 	if (_wfopen_s(&f, jpath.c_str(), L"wb") != 0 || !f) return false;
 	fprintf(f, "{\n\"tag\":%u,\"stride\":%u,\"mapW\":%u,\"mapH\":%u,\"samplesX\":%u,\"samplesY\":%u,",
 	        tag, st, w, h, g.samplesX, g.samplesY);
 	fprintf(f, "\"meshTag\":%u,",meshTag);
-	fprintf(f, "\"worldWidth\":%.9g,\"meshStage\":\"final\",\"terrainStage\":\"preCarve\",\"planStage\":\"frozenPreCarve\",",c5r::arc::worldWidth(g));
+	fprintf(f, "\"worldWidth\":%.9g,\"meshStage\":\"final\",\"terrainStage\":\"preCarve\",\"materialStage\":\"preCarve\",\"planStage\":\"frozenPreCarve\",",c5r::arc::worldWidth(g));
 	fprintf(f, "\"sx\":%.6f,\"sy\":%.6f,\"sz\":%.6f,\"ox\":%.6f,\"oy\":%.6f,\"waterZ\":%.6f,\"wrapX\":%d,\"terrainBytes\":%zu,\n\"paths\":[\n",
 	        g.sx, g.sy, g.sz, g.ox, g.oy, g.waterZ, (int)g.wrapX, g.h.size() * 2);
 	for (size_t pi = 0; pi < paths.size(); ++pi) {

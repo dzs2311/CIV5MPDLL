@@ -50,7 +50,7 @@ static int replayStock(const char* file) {
     if(!dualDockTest()) return 20;
     std::ifstream input(file,std::ios::binary);
     auto read=[&](void* p,size_t n){input.read(static_cast<char*>(p),n);};
-    uint32_t header[7]; float meta[6];
+    uint32_t header[8]; float meta[6];
     read(header,sizeof(header)); read(meta,sizeof(meta));
     if(!input) return 21;
     W=header[0]; H=header[1];
@@ -71,6 +71,14 @@ static int replayStock(const char* file) {
         uint16_t h=0;read(&h,2);
         for(uint32_t j=y;j<y+2 && j<g.samplesY;++j)
             for(uint32_t i=x;i<x+2 && i<g.samplesX;++i) g.h[g.index(i,j)]=h;
+    }
+    if(header[7]) {
+        g.mat.resize(g.h.size());
+        for(uint32_t y=0;y<g.samplesY;y+=2) for(uint32_t x=0;x<g.samplesX;x+=2) {
+            uint8_t m=0;read(&m,1);
+            for(uint32_t j=y;j<y+2 && j<g.samplesY;++j)
+                for(uint32_t i=x;i<x+2 && i<g.samplesX;++i) g.mat[g.index(i,j)]=m;
+        }
     }
     c5r::water::Mesh stock,mesh,weld;
     stock.stride=32;stock.indexFormat=42;
@@ -206,6 +214,16 @@ static int replayStock(const char* file) {
                 fwrite(&v, 2, 1, tf);
             }
         fclose(tf);
+    }
+    if (ground.mat.size() == ground.h.size()) {
+        if (FILE* mf = fopen("river-terrain-final.mat", "wb")) {
+            for (uint32_t r = 0; r < ground.samplesY; r += 2)
+                for (uint32_t c = 0; c < ground.samplesX; c += 2) {
+                    const uint8_t m = ground.mat[ground.index(c, r)];
+                    fwrite(&m, 1, 1, mf);
+                }
+            fclose(mf);
+        }
     }
     {
         c5r::decal::DecalSet ds;

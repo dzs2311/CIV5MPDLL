@@ -49,15 +49,22 @@ for line in stock.read_text().splitlines():
         meta[key] = int(values[0])
 assert meta["load"] == data["tag"] and meta["stride"] == 32
 assert len(vb) == meta["vb"]*32 and len(ib) == meta["ib"]*4
+mat_path = source.with_suffix(".mat")
+mat = mat_path.read_bytes() if mat_path.exists() else b""
+if mat:
+    expected_mat = (data["samplesX"] // 2) * (data["samplesY"] // 2)
+    if len(mat) != expected_mat:
+        raise ValueError("material snapshot size mismatch: %d != %d" % (len(mat), expected_mat))
 with tempfile.TemporaryDirectory() as directory:
     case = Path(directory)/"stock.bin"
     with case.open("wb") as out:
-        out.write(struct.pack("<7I6f", w,h,data["samplesX"],data["samplesY"],data["wrapX"],
-                              len(vb),len(ib),*(data[k] for k in ("sx","sy","sz","ox","oy","waterZ"))))
+        out.write(struct.pack("<8I6f", w,h,data["samplesX"],data["samplesY"],data["wrapX"],
+                              len(vb),len(ib),len(mat),*(data[k] for k in ("sx","sy","sz","ox","oy","waterZ"))))
         for plot in plots:
             out.write(struct.pack("<5i", *plot))
         assert data["stride"] == 2
         out.write(source.with_suffix(".bin").read_bytes())
+        out.write(mat)
         out.write(vb)
         out.write(ib)
     for mode in modes:

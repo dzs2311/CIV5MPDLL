@@ -1191,6 +1191,7 @@ void Scene::updateGreatRiver()
 			m_greatRiverFieldSeq = m_fieldLoadSeq;
 			m_greatRiverShoreDirty = false;
 		}
+		if (snapshot) greatriver::WriteFinalRiverSurface(m_grid);
 		// 3) weld against the final terrain: kept stock vertices are kept above the
 		//    restored ground (otherwise the raised ground buries the stock river)
 		if (welded) {

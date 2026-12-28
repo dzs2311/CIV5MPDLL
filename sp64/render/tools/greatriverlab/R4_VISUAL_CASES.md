@@ -68,3 +68,16 @@ R4.1c 已修复 `CarveChannel` 旧谷恢复的两个可确认缺口：
 影响这些区域；如果它们是非大河格（当前 A/B 快照数据更倾向于此），仍需
 对应存档快照来确认根因。V2 的几何统一与 V4 的河岸美术仍分别需要实机
 截图和 R4.5。
+
+## 下一次实机复现的抓取项
+
+为了定位 V1/V3/V4 的绿色/材质问题，后续实机快照现在会同时写出：
+
+- `river-snapshot-latest.json/.bin`（预塑形高度与 plan 截面）；
+- `river-snapshot-latest.mat`（预塑形材质，每 2 个样本）；
+- `river-snapshot-latest.post.bin`、`.post.mat`（塑形后高度/材质）；
+- 最终 `river-snapshot-latest.mesh`（meshTag 与 JSON 配对）。
+
+把对应存档复现时 server.exe 目录下的这些文件（以及对应
+`stock-river-3.txt`，若可取得）一并提供，即可判断绿色斑块属于旧谷材质、
+正常地表材质还是贴花，不需要用全局改色猜测。
