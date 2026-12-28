@@ -92,6 +92,13 @@ int main(int argc, char** argv) {
         if(!RoundInlet(inlet,trunk,grid) || inlet.forkBanks.size()!=45) return 38;
         const auto& rim=inlet.forkBanks.back();
         if(std::fabs(rim[0].x-8.f)>.001f || std::fabs(rim[1].x-8.f)>.001f || rim[0].y>=rim[1].y) return 39;
+        const std::vector<RiverPath> paths{RiverPath{},inlet};
+        const auto bank=JunctionBankWeights(paths[0],trunk,paths);
+        const auto water=JunctionBankWeights(paths[0],trunk,paths,false);
+        const auto active=[](const auto& weights) {
+            return std::any_of(weights.begin(),weights.end(),[](const auto& w){return w[0]>0.f || w[1]>0.f;});
+        };
+        if(!active(bank) || active(water)) return 43;
     }
     bool failed = false;
     // Compare production packed heights with the independent EXE reference.

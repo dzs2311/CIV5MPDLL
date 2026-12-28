@@ -349,7 +349,8 @@ inline float CoastCarveWeight(uint16_t height, const c5r::heightfield::HeightGri
 // moves uv1.y towards the opaque centre of the stock river atlas. The other
 // bank and all sections beyond the short junction zone are untouched.
 inline std::vector<std::array<float, 2>> JunctionBankWeights(
-    const RiverPath& main, const std::vector<BankSection>& sections, const std::vector<RiverPath>& paths)
+    const RiverPath& main, const std::vector<BankSection>& sections, const std::vector<RiverPath>& paths,
+    bool includeFitted=true)
 {
 	std::vector<std::array<float, 2>> weights(sections.size(), {0.0f, 0.0f});
 	if (sections.empty()) return weights;
@@ -357,6 +358,7 @@ inline std::vector<std::array<float, 2>> JunctionBankWeights(
 		// only the short thin-river connectors (priority 2) blend the main bank;
 		// the unified thin-river chains (priority 3) are separate ribbons
 		if (&branch == &main || (branch.waterPriority != 2 && !branch.joinsStem) || branch.pts.size() < 2) continue;
+		if (!includeFitted && branch.waterPriority==2 && !branch.forkBanks.empty()) continue;
 		// The branch runs from the thin river vertex to its attach point on the
 		// main bank; the attach point is the last point.
 		const P2& root = branch.pts.back();
@@ -836,6 +838,9 @@ inline bool RoundInlet(RiverPath& arm,const std::vector<BankSection>& trunk,cons
 		arm=std::move(tmp);
 		return true;
 	};
+	// A longer tangent spreads the corner over several stations instead of
+	// finishing nearly the whole turn in the final few sub-sample edges.
+	if (tryOpening(nominalLip,0.41f,1.25f,25.f)) return true;
 	if (tryOpening(nominalLip,0.41f,0.88f,25.f)) return true;
 	for (float lipScale : {0.8f,0.6f,0.45f})
 		for (float approach : {0.32f,0.22f,0.12f})
@@ -2078,7 +2083,11 @@ inline void BuildMeshFromPlan(RiverPlan& plan, c5r::water::Mesh& out,
 		}
 		if (rp.waterPriority == 0) {
 			const uint32_t start = uint32_t(out.vb.size() / 32);
-			AppendRibbon(out, coverage, rp, sections, &plan.junctionBanks[pi], nullptr, false);
+			// A fitted inlet gets opaque UVs only on the rim vertices actually
+			// made internal by the stitch. The old broad fade suppression also
+			// reached the exterior banks, exposing a painted-hard water edge.
+			const auto waterBanks=JunctionBankWeights(rp,sections,plan.paths,false);
+			AppendRibbon(out, coverage, rp, sections, &waterBanks, nullptr, false);
 			plan.stems.push_back({start, uint32_t(out.vb.size() / 32), rp.joinsStem});
 		} else {
 			AppendRibbon(out, coverage, rp, sections, nullptr, nullptr, false);
