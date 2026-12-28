@@ -75,6 +75,24 @@ int main(int argc, char** argv) {
         if (NearStockDock(1,100,docks,&grid)) return 32;
     }
     if (argc==3 && !strcmp(argv[1],"--stock")) return replayStock(argv[2]);
+    {
+        // A bank 19 units from the dock was below the old 25-unit cutoff.
+        // The compact fitting path must still finish on the sloping trunk rim.
+        c5r::heightfield::HeightGrid grid{};
+        std::vector<BankSection> trunk;
+        for(int j=0;j<=40;++j)
+            trunk.push_back({{0.f,float(j-20)*2.f},{-1.f,0.f},float(j)*2.f,1.f,11.f+j*.02f,1.f,1.f,0.f});
+        RiverPath inlet;
+        inlet.waterPriority=2;
+        for(int j=0;j<=44;++j) {
+            inlet.pts.push_back({27.f*(1.f-j/44.f),0.f});
+            inlet.scale.push_back(.45f);
+            inlet.zOverride.push_back(11.5f);
+        }
+        if(!RoundInlet(inlet,trunk,grid) || inlet.forkBanks.size()!=45) return 38;
+        const auto& rim=inlet.forkBanks.back();
+        if(std::fabs(rim[0].x-8.f)>.001f || std::fabs(rim[1].x-8.f)>.001f || rim[0].y>=rim[1].y) return 39;
+    }
     bool failed = false;
     // Compare production packed heights with the independent EXE reference.
     for (float old : {0.12f,0.2f,0.4f}) for (float target : {0.15f,0.25f})
@@ -466,4 +484,3 @@ int main(int argc, char** argv) {
     }
     return failed ? 1 : 0;
 }
-

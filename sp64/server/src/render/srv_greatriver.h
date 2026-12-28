@@ -797,41 +797,50 @@ inline bool RoundInlet(RiverPath& arm,const std::vector<BankSection>& trunk,cons
 	// Bias toward downstream without letting the connector run along the channel.
 	while (root+1<trunk.size() && len(delta(bank(root),arm.pts.back()))>12 &&
 	       len(delta(bank(root+1),arm.pts.back()))<len(delta(bank(root),arm.pts.back()))) ++root;
-	size_t lo=root,hi=root;
 	// Keep the opening proportional to the feeding channel. The
 	// connector widens on approach but cannot fan out across a full bend.
-	const float lip=(std::max)(6.f,(std::min)(8.f,2.5f*kRibbonHalfWidth*arm.scale.front()));
-	while (lo && trunk[root].along-trunk[lo].along<lip) --lo;
-	while (hi+1<trunk.size() && trunk[hi].along-trunk[root].along<lip) ++hi;
-	if (!lo || hi+1>=trunk.size() || hi-lo>40) return false;
-	size_t ends[2]={side>0?hi:lo,side>0?lo:hi};
-	const float reach=len(delta(bank(root),start));
-	if (reach<25 || reach>85) return false;
-	RiverPath tmp=arm;
-	tmp.forkBanks.resize(tmp.pts.size());
-	for (size_t i=0;i<tmp.pts.size();++i) {
-		const float t=float(i)/(tmp.pts.size()-1),u=1-t;
-		auto& pair=tmp.forkBanks[i];
-		for (int j=0;j<2;++j) {
-			const size_t k=ends[j];
-			P2 a=move(start,{-dir.y,dir.x},(j?-1:1)*kRibbonHalfWidth*arm.scale.front());
-			P2 b=move(a,dir,reach*0.41f);
-			P2 d=bank(k), tangent=delta(bank(k==lo?k+1:k-1),d);
-			if (len(tangent)<0.001f) return false;
-			P2 c=move(d,tangent,0.88f*lip/len(tangent));
-			pair[j]=move(move(move(move({},a,u*u*u),b,3*t*u*u),c,3*t*t*u),d,t*t*t);
+	const float nominalLip=(std::max)(6.f,(std::min)(8.f,2.5f*kRibbonHalfWidth*arm.scale.front()));
+	// Near a tight bend or a mouth, retry with a smaller opening and shorter
+	// control handles before keeping the overlapping centreline fallback.
+	auto tryOpening=[&](float lip,float approach,float turn,float minReach) {
+		size_t lo=root,hi=root;
+		while (lo && trunk[root].along-trunk[lo].along<lip) --lo;
+		while (hi+1<trunk.size() && trunk[hi].along-trunk[root].along<lip) ++hi;
+		if (!lo || hi+1>=trunk.size() || hi-lo>40) return false;
+		size_t ends[2]={side>0?hi:lo,side>0?lo:hi};
+		const float reach=len(delta(bank(root),start));
+		if (reach<minReach || reach>85) return false;
+		RiverPath tmp=arm;
+		tmp.forkBanks.resize(tmp.pts.size());
+		for (size_t i=0;i<tmp.pts.size();++i) {
+			const float t=float(i)/(tmp.pts.size()-1),u=1-t;
+			auto& pair=tmp.forkBanks[i];
+			for (int j=0;j<2;++j) {
+				const size_t k=ends[j];
+				P2 a=move(start,{-dir.y,dir.x},(j?-1:1)*kRibbonHalfWidth*arm.scale.front());
+				P2 b=move(a,dir,reach*approach);
+				P2 d=bank(k), tangent=delta(bank(k==lo?k+1:k-1),d);
+				if (len(tangent)<0.001f) return false;
+				P2 c=move(d,tangent,turn*lip/len(tangent));
+				pair[j]=move(move(move(move({},a,u*u*u),b,3*t*u*u),c,3*t*t*u),d,t*t*t);
+			}
+			if (i) {
+				const auto& prev=tmp.forkBanks[i-1];
+				if (cross(delta(prev[1],prev[0]),delta(pair[1],prev[0]))<=0 ||
+				    cross(delta(pair[1],prev[0]),delta(pair[0],prev[0]))<=0) return false;
+			}
+			tmp.pts[i]=move(pair[0],delta(pair[1],pair[0]),0.5f);
+			tmp.scale[i]=len(delta(pair[0],pair[1]))/(2*kRibbonHalfWidth);
+			tmp.zOverride[i]=arm.zOverride.front()+(trunk[root].surfaceZ-arm.zOverride.front())*BankSmooth(t);
 		}
-		if (i) {
-			const auto& prev=tmp.forkBanks[i-1];
-			if (cross(delta(prev[1],prev[0]),delta(pair[1],prev[0]))<=0 ||
-			    cross(delta(pair[1],prev[0]),delta(pair[0],prev[0]))<=0) return false;
-		}
-		tmp.pts[i]=move(pair[0],delta(pair[1],pair[0]),0.5f);
-		tmp.scale[i]=len(delta(pair[0],pair[1]))/(2*kRibbonHalfWidth);
-		tmp.zOverride[i]=arm.zOverride.front()+(trunk[root].surfaceZ-arm.zOverride.front())*BankSmooth(t);
-	}
-	arm=std::move(tmp);
-	return true;
+		arm=std::move(tmp);
+		return true;
+	};
+	if (tryOpening(nominalLip,0.41f,0.88f,25.f)) return true;
+	for (float lipScale : {0.8f,0.6f,0.45f})
+		for (float approach : {0.32f,0.22f,0.12f})
+			if (tryOpening(nominalLip*lipScale,approach,0.45f,12.f)) return true;
+	return false;
 }
 
 // One or more smoothed centre paths in world sample coordinates.
@@ -2388,6 +2397,10 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 			if (std::fabs(gv[8*i+c]-gv[8*j+c])>0.001f) return false;
 		return true;
 	};
+	auto sameXY=[&](size_t i,size_t j) {
+		return std::fabs(gv[8*i]-gv[8*j])<=0.001f &&
+		       std::fabs(gv[8*i+1]-gv[8*j+1])<=0.001f;
+	};
 	for (size_t r=1;r<starts.size();++r) {
 		const size_t end=starts[r];
 		if (!joined.count(starts[r-1]) || end-starts[r-1]<12) continue;
@@ -2418,11 +2431,13 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		const size_t end=starts[r], begin=starts[r-1];
 		if (end-begin<72 || !joined.count(begin)) continue;
 		for (size_t q=6;q+6<begin;q+=6) {
-			const bool left=samePoint(end-4,q);
-			if (!left && !samePoint(end-1,q+1)) continue;
+			// On a sloping trunk, the patch uses the actual bank vertices
+			// (including their Z), not the discarded inlet tip.
+			const bool left=sameXY(end-4,q);
+			if (!left && !sameXY(end-1,q+1)) continue;
 			const size_t side=left?0:1;
 			size_t hi=q+12;
-			while (hi<begin && hi<=q+240 && !samePoint(left?end-1:end-4,hi+side)) hi+=6;
+			while (hi<begin && hi<=q+240 && !sameXY(left?end-1:end-4,hi+side)) hi+=6;
 			if (hi>=begin || hi>q+240) continue;
 			const auto boundary=std::upper_bound(starts.begin(),starts.end(),q);
 			if (boundary==starts.end() || *boundary<=hi+6 || *(boundary-1)==q) continue;
