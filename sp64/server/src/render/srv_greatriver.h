@@ -2010,11 +2010,18 @@ inline size_t ClipWideJoins(c5r::water::Mesh& mesh,const std::vector<StemRange>&
 // the bank decals and the offline snapshot.  Terrain heights and water levels
 // are solved once from the pre-carve field; later stages never call BuildPaths
 // again and never re-estimate the surface from the carved bed.
+struct RiverInletPatch {
+	size_t trunk=0, first=0, last=0, side=0, inlet=0, cut=0;
+	std::vector<std::array<std::array<float,3>,3>> triangles;
+};
+
 struct RiverPlan {
 	std::vector<RiverPath> paths;
 	std::vector<P2> docks;
 	std::vector<std::vector<BankSection>> sections;
 	std::vector<std::vector<std::array<float, 2>>> junctionBanks;
+	std::vector<std::vector<std::array<float, 2>>> openingBanks;
+	std::vector<RiverInletPatch> inletPatches;
 	std::vector<std::pair<P2, P2>> connectors;
 	std::vector<uint32_t> mainStations;
 	std::vector<StemRange> stems;
@@ -2094,7 +2101,8 @@ inline void BuildMeshFromPlan(RiverPlan& plan, c5r::water::Mesh& out,
 // AppendStockThinRiverMesh and ClipWideJoins, before the terrain carve). Only
 // centre, normal, scale and the symmetric bank factors are updated; along,
 // surfaceZ, bend and all path flags keep their pre-carve values.
-inline void SyncPlanSectionsFromMesh(RiverPlan& plan, const c5r::water::Mesh& mesh)
+inline void SyncPlanSectionsFromMesh(RiverPlan& plan, const c5r::water::Mesh& mesh,
+                                     const std::vector<RiverInletPatch>* patches=nullptr)
 {
 	if (mesh.stride != 32 || plan.ribbonStartByPath.size() != plan.paths.size()) return;
 	const float* vb = reinterpret_cast<const float*>(mesh.vb.data());
@@ -2123,6 +2131,32 @@ inline void SyncPlanSectionsFromMesh(RiverPlan& plan, const c5r::water::Mesh& me
 			sec[k].rightFactor = 1.0f;
 			if (k < plan.paths[pi].pts.size()) plan.paths[pi].pts[k] = sec[k].centre;
 			if (k < plan.paths[pi].scale.size()) plan.paths[pi].scale[k] = sec[k].scale;
+		}
+	}
+	plan.inletPatches.clear();
+	plan.openingBanks.clear();
+	if (!patches || patches->empty()) return;
+	plan.openingBanks.resize(plan.sections.size());
+	for (const auto& patch : *patches) {
+		if (patch.trunk>=plan.sections.size() || patch.inlet>=plan.sections.size()) continue;
+		const auto& trunk=plan.sections[patch.trunk];
+		const auto& inlet=plan.sections[patch.inlet];
+		if (patch.first>=patch.last || patch.last>=trunk.size() || patch.cut>=inlet.size() || patch.side>1) continue;
+		plan.inletPatches.push_back(patch);
+		auto& bank=plan.openingBanks[patch.trunk];
+		bank.resize(trunk.size());
+		for (size_t j=0;j<trunk.size();++j) {
+			const float s=trunk[j].along;
+			const float dist=(std::max)({0.f,trunk[patch.first].along-s,s-trunk[patch.last].along});
+			bank[j][patch.side]=(std::max)(bank[j][patch.side],1.f-BankSmooth(dist/8.f));
+			// The whole internal rim, including its endpoints, is no longer a bank.
+			if (j>=patch.first && j<=patch.last) plan.junctionBanks[patch.trunk][j][patch.side]=1.f;
+		}
+		auto& shoulder=plan.openingBanks[patch.inlet];
+		shoulder.resize(inlet.size());
+		for (size_t j=0;j<=patch.cut;++j) {
+			const float blend=1.f-BankSmooth((inlet[patch.cut].along-inlet[j].along)/12.f);
+			for (auto& w:shoulder[j]) w=(std::max)(w,blend);
 		}
 	}
 }
@@ -2157,6 +2191,7 @@ struct StockLift {
 	uint32_t base=0;
 	size_t vertices=0;
 	std::vector<float> influence;
+	std::vector<RiverInletPatch> inletPatches;
 };
 inline float RiverGroundZ(const c5r::heightfield::HeightGrid& g, float x, float y)
 {
@@ -2502,6 +2537,21 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 					std::memcpy(mesh.ib.data()+4*j,ids,sizeof(ids));
 				}
 				for (size_t j=1;j+1<rim.size();++j) gv[8*rim[j]+6]=0.5f;
+				if (lift && ribbonStarts) {
+					const auto trunkStart=*(boundary-1);
+					const auto trunkPath=std::find(ribbonStarts->begin(),ribbonStarts->end(),trunkStart);
+					const auto inletPath=std::find(ribbonStarts->begin(),ribbonStarts->end(),begin);
+					if (trunkPath!=ribbonStarts->end() && inletPath!=ribbonStarts->end()) {
+						RiverInletPatch opening{size_t(trunkPath-ribbonStarts->begin()),(q-trunkStart)/6,
+						                        (hi-trunkStart)/6,side,size_t(inletPath-ribbonStarts->begin()),(cut-begin)/6,{}};
+						for (size_t k=0;k<patch.size();k+=3) {
+							std::array<std::array<float,3>,3> tri;
+							for (size_t c=0;c<3;++c) std::copy_n(gv+8*patch[k+c],3,tri[c].begin());
+							opening.triangles.push_back(tri);
+						}
+						lift->inletPatches.push_back(std::move(opening));
+					}
+				}
 				cuts.push_back({cut,end});
 				++counts.patches;
 				fans.insert(fans.end(),patch.begin(),patch.end());
@@ -2780,7 +2830,11 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	const auto& paths = plan.paths;
 	if (paths.empty() || plan.sections.size() != paths.size()) return false;
 
-	struct Seg { BankSection a, b; bool mouth; };
+	struct Seg {
+		BankSection a, b;
+		bool mouth;
+		std::array<float,2> outerA{15.f,15.f}, outerB{15.f,15.f};
+	};
 	std::set<size_t> receivers;
 	for (const auto& path : paths) {
 		if (path.frontWater) receivers.insert(path.frontReceiver);
@@ -2813,12 +2867,24 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 			if (!start && !rp.frontWater) cap(sections.front(),-1);
 			if (!rp.backWater && !rp.joinsStem) cap(sections.back(),1);
 		}
-		for (size_t i = static_cast<size_t>(start); i + 1 < sections.size(); ++i) {
+		size_t end=sections.size();
+		for (const auto& opening:plan.inletPatches)
+			if (opening.inlet==pi) end=(std::min)(end,opening.cut+1);
+		auto outer=[&](size_t i) {
+			std::array<float,2> width{15.f,15.f};
+			if (pi<plan.openingBanks.size() && i<plan.openingBanks[pi].size()) {
+				const auto& suppression=plan.openingBanks[pi][i];
+				for (size_t side=0;side<2;++side)
+					width[side]*=1.f-(rp.waterPriority==2?.70f:1.f)*suppression[side];
+			}
+			return width;
+		};
+		for (size_t i = static_cast<size_t>(start); i + 1 < end; ++i) {
 			const P2& a = sections[i].centre;
 			const P2& b = sections[i + 1].centre;
 			const bool mouth = (rp.frontWater && std::hypot(a.x - sections.front().centre.x, a.y - sections.front().centre.y) < kMouthFlareLen) ||
 			                   (rp.backWater && std::hypot(b.x - sections.back().centre.x, b.y - sections.back().centre.y) < kMouthFlareLen);
-			segs.push_back({sections[i], sections[i + 1], mouth});
+			segs.push_back({sections[i], sections[i + 1], mouth,outer(i),outer(i+1)});
 		}
 	}
 	if (segs.empty()) return false;
@@ -3115,16 +3181,15 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	std::unordered_map<size_t,Sample> touched;
 	const float units=255.0f/g.sz;
 	auto packed=[](float v) {return uint16_t((std::max)(0.f,(std::min)(65535.f,v)));};
-	auto vertex=[&](const BankSection& s,int side,bool outer=false) {
+	auto vertex=[&](const BankSection& s,int side,bool outer=false,float reach=0.f) {
 		float offset=side>0?s.leftHalf():side<0?-s.rightHalf():0;
-		if (outer) offset+=side*15.f;
+		if (outer) offset+=side*reach;
 		return Vertex{(s.centre.x+offset*s.normal.x+g.ox)/g.sx,
 		              (s.centre.y+offset*s.normal.y+g.oy)/g.sy,
 		              s.surfaceZ*units,float(side),outer?0.f:1.f};
 	};
 	for (int pass=0;pass<2;++pass) {
-		for (const Seg& seg:segs) {
-			auto triangle=[&](Vertex a,Vertex b,Vertex c,bool dilate) {
+			auto triangle=[&](Vertex a,Vertex b,Vertex c,bool dilate,bool mouth) {
 				const float bx=b.x-a.x,by=b.y-a.y,cx=c.x-a.x,cy=c.y-a.y;
 				const float det=bx*cy-by*cx;
 				if (std::fabs(det)<1e-6f) return;
@@ -3175,9 +3240,9 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					const float px=col*g.sx-g.ox,py=y*g.sy-g.oy;
 					const GreatHex* owner=ContainingGreatTile(cells,px,py);
 					const bool in=owner!=nullptr;
-					const bool receiver=seg.mouth && InGreatTile(wetCells,px,py);
+					const bool receiver=mouth && InGreatTile(wetCells,px,py);
 					uint16_t& h=g.h[idx];
-					if ((!in && (h>>8)*g.sz<=g.waterZ) || (seg.mouth && (h>>8)*g.sz<=g.waterZ)) continue;
+					if ((!in || mouth) && (h>>8)*g.sz<=g.waterZ) continue;
 					const float z=t*a.z+u*b.z+v*c.z;
 					float w=(std::min)(1.f,(std::max)(0.f,t*a.weight+u*b.weight+v*c.weight));
 					if (!in && !receiver) {
@@ -3215,16 +3280,25 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					sample.target=(std::min)(sample.target,packed(LowerBed(h,z,w,1-std::fabs(across),safe)));
 				}
 			};
+		// Carve the actual stitched opening, not the discarded tail of the
+		// fitted inlet. It is channel interior and has no external bank slope.
+		auto patchVertex=[&](const std::array<float,3>& p) {
+			return Vertex{(p[0]+g.ox)/g.sx,(p[1]+g.oy)/g.sy,p[2]*units,0.f,1.f};
+		};
+		for (const auto& opening:plan.inletPatches)
+			for (const auto& t:opening.triangles)
+				triangle(patchVertex(t[0]),patchVertex(t[1]),patchVertex(t[2]),true,true);
+		for (const Seg& seg:segs) {
 			auto strip=[&](Vertex p,Vertex q,Vertex r,Vertex s,bool dilate) {
-				triangle(p,q,s,dilate); triangle(p,s,r,dilate);
+				triangle(p,q,s,dilate,seg.mouth); triangle(p,s,r,dilate,seg.mouth);
 			};
 			const auto& a=seg.a; const auto& b=seg.b;
 			const auto l=vertex(a,1),L=vertex(b,1),r=vertex(a,-1),R=vertex(b,-1);
 			// Keep identical core triangles and edge ownership in both passes.
-			if (pass) strip(vertex(a,1,true),vertex(b,1,true),l,L,false);
+			if (pass) strip(vertex(a,1,true,seg.outerA[0]),vertex(b,1,true,seg.outerB[0]),l,L,false);
 			strip(l,L,vertex(a,0),vertex(b,0),true);
 			strip(vertex(a,0),vertex(b,0),r,R,true);
-			if (pass) strip(r,R,vertex(a,-1,true),vertex(b,-1,true),false);
+			if (pass) strip(r,R,vertex(a,-1,true,seg.outerA[1]),vertex(b,-1,true,seg.outerB[1]),false);
 		}
 		if (!pass && stages) {
 			stages->passAH = g.h;

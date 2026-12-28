@@ -1175,7 +1175,7 @@ void Scene::updateGreatRiver()
 			RNote("Great River: planar stock seam frozen before terrain (verts=%zu ib=%zu, stockVerts=%zu, replaceStock=%d)",
 			      mesh.vb.size()/32, mesh.ib.size()/4, stockLift.vertices, (int)replacedStock);
 		}
-		greatriver::SyncPlanSectionsFromMesh(plan, mesh);
+		greatriver::SyncPlanSectionsFromMesh(plan, mesh, &stockLift.inletPatches);
 		const bool snapshot=greatriver::WriteRiverSnapshot(plan,p,n,m_fow.tableWidth(),m_fow.tableHeight(),m_grid,snapshotTag,nullptr,meshTag);
 		// Resolve the same shoreline crossing as the water before carving.
 		auto bank = std::make_shared<c5r::decal::DecalSet>();

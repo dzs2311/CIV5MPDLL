@@ -111,7 +111,16 @@ static int replayStock(const char* file) {
         // the runtime does. Height correction follows after applying ground.
         if(!AppendStockThinRiverMesh(mesh,stock,g,docks,&stats,&ribbons,&lift,false)) return 23;
         ClipWideJoins(mesh,stems);
-        SyncPlanSectionsFromMesh(plan,mesh);
+        SyncPlanSectionsFromMesh(plan,mesh,&lift.inletPatches);
+        if (plan.inletPatches.size()!=stats.patches) return 40;
+        for (const auto& opening:plan.inletPatches) {
+            if (opening.triangles.empty()) return 41;
+            for (size_t j=opening.first;j<=opening.last;++j)
+                if (plan.junctionBanks[opening.trunk][j][opening.side]!=1.f ||
+                    plan.openingBanks[opening.trunk][j][opening.side]!=1.f) return 42;
+            printf("frozen inlet opening trunk=%zu stations=%zu..%zu side=%zu inlet=%zu cut=%zu triangles=%zu\n",
+                   opening.trunk,opening.first,opening.last,opening.side,opening.inlet,opening.cut,opening.triangles.size());
+        }
         planar=mesh;
     }
     if(!unified) SyncPlanSectionsFromMesh(plan,mesh);
