@@ -221,3 +221,36 @@ corner/edge 处保留并接入（需要放宽 `chosen` 清除与 `sourceBanks` �
   （`A74FDD1D…`，20:37:40）。
 - 该规则只影响**新生成的地图**；已存在的存档/IGE 编辑图不会自动重算，
   旧的坏链仍可能存在。
+
+## 7. 2026-12-28 23:31 更正：回退第 6 节的过严改动
+
+用户指出两点后，第 6 节的 `6dd8b67` 已全部回退（SuperPower 提交
+`59ba0bc`，`git revert 6dd8b67`）：
+
+1. **河口阈值 20 太大**：正常 `MapGenerator.lua` 顺序中 `AddLakes()` 在
+   `SP_PlaceGreatRivers()` 之后，决定河口时实际只有海洋/大水域；
+   原阈值 `waterBodySize >= 8` 已能排除 1 格池塘和极小水坑。20 会误伤
+   10～19 格的中等湖泊（例如 C 图的 10 格、29 格小湖），所以恢复为 8。
+2. **“城邦不能占上游”是错误方向**：城市/城邦在汇流处、河口都很正常，
+   规则只应约束河道几何——上游必须接一条细河，下游必须汇入水域。
+   已删除 `SP_GreatRiverUpstreamPlots`、`CanPlaceCityStateAt` 中的上游
+   禁选检查，以及 `stockSourceAt` 中的城市/归属检查；城邦可以正常占住
+   上游/汇流处。
+
+当前生成器（回到 `b123c75` 规则）本身已保证：
+
+- 沿 stock 有向水流从河口向上游追踪（`fd11bf4`）；
+- 链必须有上游 stock 细河源边（`stockSourceAt`），且源边两 bank 留在
+  链外（`b123c75`）；
+- 河口必须是下游 stock 顶点且水域 ≥8 格（`outlets`）；
+- 每图最多 8 条、单干、minChain=6（本次不改）。
+
+验证：回退后重新跑模拟器 `VALIDATION PASS 9 0 0 9`（上游
+`(14,9)/(14,37)`，下游 `(8,9)/(8,37)`；无源细河与 1 格池塘被拒）。
+之前看到的“上游是城邦且没有细河、下游是细河”应来自更早版本
+（`fd11bf4` 有向追踪之前）或 IGE 手工编辑的地图；若还有该存档，
+可以直接用 `r4_topology_audit.py` 核对它的链端点和源边。
+
+部署：已把 `AssignStartingPlots.lua` 恢复为 `b123c75` 版本并复制回
+`MODS\(2) Super Power ...`，哈希 `A74FDD1D8E327051182373D5DAD3E633F8686501962F6F4B1FB0A5321DBD4B11`；
+`6dd8b67` 版本备份为 `AssignStartingPlots.lua.bak_r4_20261228_233132`。
