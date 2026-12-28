@@ -299,6 +299,22 @@ inline bool TileSpan(float lo, float hi, uint32_t count, uint32_t& a, uint32_t& 
 	return true;
 }
 
+// Decal bounds and docks are in height-field samples. Use the same
+// wrapped world metric as the water mesh, including the shorter Y step.
+inline bool NearStockDock(float x,float y,const std::vector<P2>& docks,
+                          const c5r::heightfield::HeightGrid* grid)
+{
+	const float sx=grid ? grid->sx : 1.f, sy=grid ? grid->sy : 1.f;
+	const float period=grid && grid->wrapX ? c5r::arc::worldWidth(*grid) : 0.f;
+	for (const auto& dock : docks) {
+		float dx=(x-dock.x)*sx;
+		if (period>0) dx-=period*std::round(dx/period);
+		const float dy=(y-dock.y)*sy;
+		if (dx*dx+dy*dy<=30.f*30.f) return true;
+	}
+	return false;
+}
+
 // Merges the bank decals into the set the residency already uses (the tap's set,
 // after the server's own farm/forest/road additions).  The existing decals and
 // the walk order are preserved; the new decals are appended as the newest ones
@@ -308,11 +324,21 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
                             std::shared_ptr<const c5r::decal::DecalSet>& out,
                             const std::vector<P2>* stockDocks = nullptr,
                             const std::vector<MouthSample>* mouths = nullptr,
-                            const c5r::heightfield::HeightGrid* grid = nullptr)
+                            const c5r::heightfield::HeightGrid* grid = nullptr,
+                            std::vector<c5r::decal::DecalRect>* affected = nullptr)
 {
 	out = tap;
-	if (!tap || !bank || bank->decals.empty()) return true;
-	if (!bank->vertices.size() || bank->textures.empty()) return false;
+	std::vector<c5r::decal::DecalRect> rects;
+	auto mark=[&](const c5r::decal::Decal& d) {
+		if (!affected) return;
+		c5r::decal::DecalRect r;
+		memcpy(r.v,d.rect,sizeof r.v);
+		rects.push_back(r);
+	};
+	if (affected) affected->clear();
+	if (!tap || !bank) return true;
+	if (bank->decals.empty() && (!stockDocks || stockDocks->empty()) && (!mouths || mouths->empty())) return true;
+	if (!bank->decals.empty() && (bank->vertices.empty() || bank->textures.empty())) return false;
 	const float* world = tap->worldRect;
 	if (!(world[2] > world[0] && world[3] > world[1])) return false;
 
@@ -345,6 +371,7 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 		for (int t = 0; t < 3; ++t)
 			if (sd.texture[t] != c5r::decal::kNoTexture && sd.texture[t] >= texMap.size())
 				return false;
+		mark(sd);
 		const float* r = sd.rect;
 		if (!(r[0] < r[2] && r[1] < r[3]) || r[0] < world[0] || r[1] < world[1] ||
 		    r[2] > world[2] || r[3] > world[3])
@@ -443,6 +470,7 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 			const auto name = LowerCopy(tap->textures[d.texture[0]]);
 			if (name.find("coast") == std::string::npos && name.find("shore") == std::string::npos &&
 			    name.find("beach") == std::string::npos) continue;
+			bool clipped=false;
 			for (uint32_t j = 0; j < d.vertexCount; j += 3) {
 				auto* v = m->vertices.data() + d.firstVertex + j;
 				float u = 0, t = 0;
@@ -456,9 +484,10 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 					float dx = x - mth[0];
 					if (period > 0) dx -= period * std::round(dx/period);
 					const float dy = y - mth[1];
-					if (dx*dx + dy*dy < mth[2]*mth[2]) { v[1] = v[2] = v[0]; break; }
+					if (dx*dx + dy*dy < mth[2]*mth[2]) { v[1] = v[2] = v[0]; clipped=true; break; }
 				}
 			}
+			if (clipped) mark(d);
 		}
 	}
 	// A blank specular texture is not a transparent diffuse map. Discard
@@ -469,20 +498,15 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 		// thin river) is hidden near a dock. The stock riverbank strips along the
 		// thin river stay: the transition bank decals of the connector start with
 		// the same riverbank look and blend into the lake-shore look.
-		const float endcapReach = 30.0f, endcapReach2 = endcapReach * endcapReach;
 		for (uint32_t i = 0; i < nk; ++i) {
 			c5r::decal::Decal& d = m->decals[i];
 			if (d.texture[0] == c5r::decal::kNoTexture || d.texture[0] >= m->textures.size()) continue;
 			const std::string nm = LowerCopy(m->textures[d.texture[0]]);
 			if (nm.find("endcap") == std::string::npos || nm.find("riverbank") == std::string::npos) continue;
 			const float cx = (d.rect[0] + d.rect[2]) * 0.5f, cy = (d.rect[1] + d.rect[3]) * 0.5f;
-			bool hit = false;
-			for (const P2& dock : *stockDocks) {
-				const float dx = cx - dock.x, dy = cy - dock.y;
-				if (dx * dx + dy * dy <= endcapReach2) { hit = true; break; }
-			}
-			if (!hit) continue;
-			if (d.vertexCount%3 || uint64_t(d.firstVertex)+d.vertexCount>m->vertices.size()) continue;
+			if (!NearStockDock(cx,cy,*stockDocks,grid)) continue;
+			if (!d.vertexCount || d.vertexCount%3 || uint64_t(d.firstVertex)+d.vertexCount>tap->vertices.size()) continue;
+			mark(d);
 			for (uint32_t j=0; j<d.vertexCount; j+=3) {
 				auto* v=m->vertices.data()+d.firstVertex+j;
 				v[1]=v[2]=v[0];
@@ -491,6 +515,7 @@ inline bool MergeBankDecals(const std::shared_ptr<const c5r::decal::DecalSet>& t
 	}
 	c5r::decal::buildIndex(*m);
 	if (walk && !c5r::decal::hasWalk(*m)) return false;
+	if (affected) affected->swap(rects);
 	out = m;
 	return true;
 }

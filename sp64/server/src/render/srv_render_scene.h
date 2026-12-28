@@ -969,6 +969,8 @@ private:
 	std::shared_ptr<const c5r::decal::DecalSet> m_greatRiverBankSet;
 	std::vector<std::array<float, 3>> m_greatRiverMouths;
 	std::vector<std::pair<float, float>> m_greatRiverDocks;   // stock thin-river docks (world x, y)
+	// Final composed bounds include suppressed stock caps and clipped beaches.
+	std::vector<c5r::decal::DecalRect> m_riverComposedRects, m_riverBakedRects;
 	bool m_greatRiverDecalsDirty = false;
 	uint32_t m_greatRiverDecalGen = 0;
 	void (*m_fieldSink)(void*, uint32_t, const uint8_t*, size_t) = nullptr;   // epic 0301, issue 3904

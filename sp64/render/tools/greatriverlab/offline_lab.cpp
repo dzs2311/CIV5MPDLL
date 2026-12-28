@@ -66,6 +66,14 @@ static size_t idx(int x, int y) { return (size_t)y * W + x; }
 #include "render/srv_greatriver_weld.h"
 #include "stock_replay.h"
 int main(int argc, char** argv) {
+    {
+        c5r::heightfield::HeightGrid grid{};
+        grid.sx=1.f; grid.sy=.866f; grid.samplesX=8192; grid.wrapX=true;
+        const std::vector<P2> docks={{8190.f,100.f}};
+        if (!NearStockDock(1,134,docks,&grid) || NearStockDock(1,135,docks,&grid)) return 31;
+        grid.wrapX=false;
+        if (NearStockDock(1,100,docks,&grid)) return 32;
+    }
     if (argc==3 && !strcmp(argv[1],"--stock")) return replayStock(argv[2]);
     bool failed = false;
     // Compare production packed heights with the independent EXE reference.
@@ -143,6 +151,24 @@ int main(int argc, char** argv) {
     }
     std::vector<RiverPath> paths; std::vector<P2> docks;
     BuildPaths(recs.data(), recs.size(), W, H, g, paths, &docks);
+    if (scenario=="source") {
+        // Mirror the exterior upstream edge across the source's east edge.
+        // The dock must move to the other end in each case, even though the
+        // preceding Great River plot and the preserved edge never move.
+        float source[2];
+        c5r::arc::plotToWorldXY(g,38,45,source);
+        for (int sign : {-1,1}) {
+            auto test=recs;
+            test[idx(38,45)].riverEdges=1;
+            if (sign<0) test[idx(39,45)].riverEdges=4;
+            else test[idx(39,46)].riverEdges=2;
+            std::vector<RiverPath> arms;
+            std::vector<P2> ends;
+            BuildPaths(test.data(),test.size(),W,H,g,arms,&ends);
+            if (ends.size()!=1 || arms.size()!=1 || !(sign*(ends[0].y-source[1]) < -10.f)) return 33;
+            printf("source upstream=%d dock offset=%.2f\n",sign,ends[0].y-source[1]);
+        }
+    }
     if (scenario == "lake" && (paths.empty() || !paths.front().frontWater || !paths.front().backWater)) return 4;
     if (scenario=="isthmus" || scenario=="singlelake" || scenario=="twolakes") {
         bool found=false;

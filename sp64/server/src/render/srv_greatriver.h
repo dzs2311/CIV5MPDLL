@@ -1024,7 +1024,9 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		if (A != skip && edgeRiver(tile, v)) return true;
 		if (B != skip && edgeRiver(tile, (v + 1) % 6)) return true;
 		const int dAB = directionBetween(A, B);
-		if (A != skip && B != skip && dAB >= 0 && edgeRiver(A, dAB)) return true;
+		// Only (tile,skip) is excluded. The opposite edge (A,B)
+		// necessarily shares one bank with it and can carry the upstream.
+		if (dAB >= 0 && edgeRiver(A, dAB)) return true;
 		return false;
 	};
 	// downDir: the downstream direction of the thin river at the dock (towards

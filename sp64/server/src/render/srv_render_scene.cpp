@@ -2414,7 +2414,8 @@ void Scene::farmDecalPoll()
 std::shared_ptr<const c5r::decal::DecalSet> Scene::composeGreatRiverDecals(
 	const std::shared_ptr<const c5r::decal::DecalSet>& tap)
 {
-	if(!m_greatRiverBankSet || m_greatRiverBankSet->decals.empty())
+	m_riverComposedRects.clear();
+	if(!m_greatRiverBankSet)
 		return tap;
 	std::shared_ptr<const c5r::decal::DecalSet> out;
 	std::vector<greatriver::P2> docks;
@@ -2425,7 +2426,7 @@ std::shared_ptr<const c5r::decal::DecalSet> Scene::composeGreatRiverDecals(
 		for (const auto& d : m_greatRiverDocks)
 			docks.push_back({(d.first + m_grid.ox) / m_grid.sx, (d.second + m_grid.oy) / m_grid.sy});
 	}
-	if(greatriver::MergeBankDecals(tap, m_greatRiverBankSet, out, &docks, &m_greatRiverMouths, &m_grid))
+	if(greatriver::MergeBankDecals(tap, m_greatRiverBankSet, out, &docks, &m_greatRiverMouths, &m_grid, &m_riverComposedRects))
 		return out;
 	RNote("LOUD: Great River bank decals were not merged into the decal set; the terrain decals are unchanged");
 	return tap;
@@ -2451,12 +2452,20 @@ void Scene::greatRiverDecalPoll()
 		c.generation = 0xC0000000u + (++m_greatRiverDecalGen);
 		c.previousGeneration = c.generation - 1;
 		memcpy(c.worldRect, cur->worldRect, sizeof c.worldRect);
-		for(const c5r::decal::Decal& d : m_greatRiverBankSet->decals)
-		{
-			c5r::decal::DecalRect r;
-			memcpy(r.v, d.rect, sizeof r.v);
-			c.rects.push_back(r);
-		}
+		// Re-bake old footprints too when the channel moves or disappears.
+		// The previous and current banks usually overlap after a terrain edit.
+		c.rects=m_riverComposedRects;
+		for (const auto& old : m_riverBakedRects)
+			if (old.v[0]>=c.worldRect[0] && old.v[1]>=c.worldRect[1] &&
+			    old.v[2]<=c.worldRect[2] && old.v[3]<=c.worldRect[3])
+				c.rects.push_back(old);
+		auto compare=[](const c5r::decal::DecalRect& a,const c5r::decal::DecalRect& b) {
+			return memcmp(a.v,b.v,sizeof a.v);
+		};
+		std::sort(c.rects.begin(),c.rects.end(),[&](const auto& a,const auto& b){return compare(a,b)<0;});
+		c.rects.erase(std::unique(c.rects.begin(),c.rects.end(),
+			[&](const auto& a,const auto& b){return compare(a,b)==0;}),c.rects.end());
+		m_riverBakedRects=m_riverComposedRects;
 		if(!c.rects.empty())
 			m_res->decalChanges(std::vector<DecalChange>(1, c), QpcToMs(Qpc()));
 		RNote("Great River: %zu bank decal(s), %zu terrain rect(s) queued", m_greatRiverBankSet->decals.size(),
