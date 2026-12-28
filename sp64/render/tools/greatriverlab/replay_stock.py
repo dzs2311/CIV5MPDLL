@@ -1,13 +1,34 @@
-"""python replay_stock.py offline_lab.exe river-snapshot-latest.json stock-river-3.txt"""
+"""Replay a captured stock river mesh through the offline lab.
+
+Usage:
+    python replay_stock.py offline_lab.exe river-snapshot-latest.json stock-river-3.txt
+    python replay_stock.py ... --out-dir BuildTemp/R4-runs/<run>/runs/A --modes 0,1
+
+Without --out-dir the historical behaviour is kept: both modes run in the
+current directory and the unified mode (1) leaves the final snapshot files.
+With --out-dir each mode runs in its own directory with stdout/stderr saved
+to replay-mode<N>.log, so the two snapshots can be compared afterwards.
+"""
+import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 
-exe, source, stock = map(Path, sys.argv[1:])
+parser = argparse.ArgumentParser()
+parser.add_argument("exe")
+parser.add_argument("source")
+parser.add_argument("stock")
+parser.add_argument("--out-dir")
+parser.add_argument("--modes", default="0,1")
+args = parser.parse_args()
+
+exe, source, stock = map(Path, (args.exe, args.source, args.stock))
+modes = [m.strip() for m in args.modes.split(",") if m.strip()]
+out_dir = Path(args.out_dir) if args.out_dir else None
 data = json.loads(source.read_text())
 w, h = data["mapW"], data["mapH"]
 # Older captures omit dry non-river plots and the material table.
@@ -39,5 +60,25 @@ with tempfile.TemporaryDirectory() as directory:
         out.write(source.with_suffix(".bin").read_bytes())
         out.write(vb)
         out.write(ib)
-    for mode in ("0", "1"):
-        subprocess.run([exe.resolve(), "--stock", case], env=dict(os.environ,SP_UNIFIED_RIVERS=mode),check=True)
+    for mode in modes:
+        env = dict(os.environ, SP_UNIFIED_RIVERS=mode)
+        if out_dir is None:
+            subprocess.run([exe.resolve(), "--stock", case], env=env, check=True)
+            continue
+        mode_dir = out_dir / ("mode" + mode)
+        mode_dir.mkdir(parents=True, exist_ok=True)
+        # WriteRiverSnapshot uses GetModuleFileNameW(NULL): run a copy of the
+        # lab inside each mode directory so the two modes cannot overwrite
+        # each other's river-snapshot-latest.* files.
+        mode_exe = mode_dir / exe.name
+        if mode_exe.resolve() != exe.resolve():
+            shutil.copy2(exe.resolve(), mode_exe)
+        log = mode_dir / ("replay-mode" + mode + ".log")
+        with log.open("w", encoding="utf-8") as f:
+            f.write("command: %s --stock %s\n" % (mode_exe, case))
+            f.write("SP_UNIFIED_RIVERS=%s\n" % mode)
+            f.flush()
+            done = subprocess.run([mode_exe, "--stock", case], cwd=mode_dir,
+                                  env=env, stdout=f, stderr=subprocess.STDOUT)
+        if done.returncode:
+            raise SystemExit("replay mode %s failed with exit code %d" % (mode, done.returncode))
