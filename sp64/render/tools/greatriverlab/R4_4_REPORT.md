@@ -502,3 +502,6 @@ R4.4e lab 回放。诊断工具：`r4_junction_probe.py`。
   stock 源边与拟合支流的透明度规则不同，不把两者混写成统一的固定槽位
   断言。最终验收另用上述真实 alpha 图检查。回归脚本及生产构建分别在
   `junction-edge-alpha-regression-*`、`junction-edge-alpha-server/`。
+- 最终回归 `junction-edge-alpha-regression-07`：A/B 两局 mode 0/1 和 12 个
+  场景全部通过。游戏关闭时部署 `junction-edge-alpha-server`，哈希
+  `666569C0…`；旧版备份 `server.exe.bak_alpha_20261229_010743`（`BBD3144D…`）。
