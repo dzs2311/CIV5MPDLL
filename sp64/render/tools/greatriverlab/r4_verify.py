@@ -146,6 +146,7 @@ def main() -> int:
         poke_gen = 0
         poke_mixed = 0
         min_clearance = 1e9
+        pokes = []
         # Sample triangle interiors, not only bank-edge vertices: every ribbon
         # vertex sits on the alpha-faded bank edge where a slightly higher
         # ground is expected. A poke is meaningful when the centre of a water
@@ -168,9 +169,19 @@ def main() -> int:
                     poke_mixed += 1
                 else:
                     poke_gen += 1
+                pokes.append({
+                    "triangle": k // 3,
+                    "centroid": [round(mx, 2), round(my, 2)],
+                    "water_z": round(mz, 3),
+                    "ground_z": round(gz, 3),
+                    "clearance": round(clearance, 3),
+                    "stock_vertices": nstock,
+                    "verts": [[round(v[0], 2), round(v[1], 2), round(v[2], 3)] for v in (a, b, c)],
+                })
         report["ground"] = {"generated_centroid_pokes": poke_gen,
                             "mixed_seam_centroid_pokes": poke_mixed,
-                            "min_clearance": round(min_clearance, 4)}
+                            "min_clearance": round(min_clearance, 4),
+                            "pokes": sorted(pokes, key=lambda p: p["clearance"])[:40]}
     # decal check: triangles whose centroid is inside final water and/or very
     # close to any centreline (would be an internal transverse strip).
     dpath = run / "river-decals.json"

@@ -56,6 +56,10 @@ static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
 static const float kRibbonWidth = 16.0f;
 static const float kRibbonHalfWidth = 8.0f;
 static const float kCarveOuterRadius = 32.0f;
+// Conservative carve coverage: a water triangle can be thinner than one height
+// sample (tight bends, seam slivers). Accept samples within this many world
+// units of the strip triangle so the ground under the visible water is carved.
+static const float kCarveDilate = 1.0f;
 static const float kRiverSurfaceDrop = 0.90f;
 static const float kCoastCarveFade = 0.65f;     // height above the receiving water plane
 // The global sea/lake water plane is drawn after the terrain at g.waterZ. Any
@@ -3106,20 +3110,50 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	};
 	for (int pass=0;pass<2;++pass) {
 		for (const Seg& seg:segs) {
-			auto triangle=[&](Vertex a,Vertex b,Vertex c) {
+			auto triangle=[&](Vertex a,Vertex b,Vertex c,bool dilate) {
 				const float bx=b.x-a.x,by=b.y-a.y,cx=c.x-a.x,cy=c.y-a.y;
 				const float det=bx*cy-by*cx;
 				if (std::fabs(det)<1e-6f) return;
-				int x0=int(std::ceil((std::min)({a.x,b.x,c.x})));
-				int x1=int(std::floor((std::max)({a.x,b.x,c.x})));
-				int y0=(std::max)(0,int(std::ceil((std::min)({a.y,b.y,c.y}))));
-				int y1=(std::min)(int(g.samplesY)-1,int(std::floor((std::max)({a.y,b.y,c.y}))));
+				const int xm=dilate?int(std::ceil(kCarveDilate/g.sx)):0;
+				const int ym=dilate?int(std::ceil(kCarveDilate/g.sy)):0;
+				int x0=int(std::ceil((std::min)({a.x,b.x,c.x})))-xm;
+				int x1=int(std::floor((std::max)({a.x,b.x,c.x})))+xm;
+				int y0=(std::max)(0,int(std::ceil((std::min)({a.y,b.y,c.y})))-ym);
+				int y1=(std::min)(int(g.samplesY)-1,int(std::floor((std::max)({a.y,b.y,c.y})))+ym);
 				if (x1-x0>int(g.samplesX)/2) return;
+				const float dil2=kCarveDilate*kCarveDilate;
+				const float awx=a.x*g.sx, awy=a.y*g.sy;
+				const float bxw=b.x*g.sx-awx, byw=b.y*g.sy-awy;
+				const float cxw=c.x*g.sx-awx, cyw=c.y*g.sy-awy;
+				const float minwx=(std::min)(0.f,(std::min)(bxw,cxw)), maxwx=(std::max)(0.f,(std::max)(bxw,cxw));
+				const float minwy=(std::min)(0.f,(std::min)(byw,cyw)), maxwy=(std::max)(0.f,(std::max)(byw,cyw));
 				for (int y=y0;y<=y1;++y) for (int x=x0;x<=x1;++x) {
-					const float u=((x-a.x)*cy-(y-a.y)*cx)/det;
-					const float v=(bx*(y-a.y)-by*(x-a.x))/det;
-					const float t=1-u-v;
-					if ((std::min)({u,v,t})< -1e-5f) continue;
+					float u=((x-a.x)*cy-(y-a.y)*cx)/det;
+					float v=(bx*(y-a.y)-by*(x-a.x))/det;
+					float t=1-u-v;
+					if ((std::min)({u,v,t})< -1e-5f) {
+						if (!dilate) continue;
+						// Closest point on the triangle in the world metric.
+						const float pwx=x*g.sx-awx, pwy=y*g.sy-awy;
+						if (pwx<minwx-kCarveDilate || pwx>maxwx+kCarveDilate ||
+						    pwy<minwy-kCarveDilate || pwy>maxwy+kCarveDilate) continue;
+						float best=1e30f, bt=0.f, bu=0.f, bv=0.f;
+						auto seg=[&](float qx,float qy,float rx,float ry,
+						             float t0,float u0,float v0,float t1,float u1,float v1) {
+							const float ex=rx-qx, ey=ry-qy;
+							const float ee=ex*ex+ey*ey;
+							float s=ee>1e-12f?((pwx-qx)*ex+(pwy-qy)*ey)/ee:0.f;
+							s=(std::min)(1.f,(std::max)(0.f,s));
+							const float dx=pwx-(qx+s*ex), dy=pwy-(qy+s*ey);
+							const float d2=dx*dx+dy*dy;
+							if (d2<best) { best=d2; bt=t0+(t1-t0)*s; bu=u0+(u1-u0)*s; bv=v0+(v1-v0)*s; }
+						};
+						seg(0,0,bxw,byw, 1,0,0, 0,1,0);       // A-B
+						seg(bxw,byw,cxw,cyw, 0,1,0, 0,0,1);   // B-C
+						seg(cxw,cyw,0,0, 0,0,1, 1,0,0);       // C-A
+						if (best>dil2) continue;
+						t=bt; u=bu; v=bv;
+					}
 					int col=x;
 					if (g.wrapX) {int period=int(g.samplesX); col=(x%period+period)%period;}
 					if (col<0 || col>=int(g.samplesX)) continue;
@@ -3133,7 +3167,10 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					const float z=t*a.z+u*b.z+v*c.z;
 					float w=(std::min)(1.f,(std::max)(0.f,t*a.weight+u*b.weight+v*c.weight));
 					if (!in && !receiver) {
-						if (!pass || w>=0.99999f || !inOrNearGreatTile(px,py,kCarveOuterRadius)) continue;
+						// Pass 1 may also carve the core strip where the water
+						// surface crosses a hex rim into a neighbouring tile:
+						// CoastCarveWeight keeps dry/coastal ground protected.
+						if (!pass || !inOrNearGreatTile(px,py,kCarveOuterRadius)) continue;
 						w*=CoastCarveWeight(h,g);
 					}
 					if (w<=0) continue;
@@ -3164,16 +3201,16 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					sample.target=(std::min)(sample.target,packed(LowerBed(h,z,w,1-std::fabs(across),safe)));
 				}
 			};
-			auto strip=[&](Vertex p,Vertex q,Vertex r,Vertex s) {
-				triangle(p,q,s); triangle(p,s,r);
+			auto strip=[&](Vertex p,Vertex q,Vertex r,Vertex s,bool dilate) {
+				triangle(p,q,s,dilate); triangle(p,s,r,dilate);
 			};
 			const auto& a=seg.a; const auto& b=seg.b;
 			const auto l=vertex(a,1),L=vertex(b,1),r=vertex(a,-1),R=vertex(b,-1);
 			// Keep identical core triangles and edge ownership in both passes.
-			if (pass) strip(vertex(a,1,true),vertex(b,1,true),l,L);
-			strip(l,L,vertex(a,0),vertex(b,0));
-			strip(vertex(a,0),vertex(b,0),r,R);
-			if (pass) strip(r,R,vertex(a,-1,true),vertex(b,-1,true));
+			if (pass) strip(vertex(a,1,true),vertex(b,1,true),l,L,false);
+			strip(l,L,vertex(a,0),vertex(b,0),true);
+			strip(vertex(a,0),vertex(b,0),r,R,true);
+			if (pass) strip(r,R,vertex(a,-1,true),vertex(b,-1,true),false);
 		}
 		if (!pass && stages) {
 			stages->passAH = g.h;
