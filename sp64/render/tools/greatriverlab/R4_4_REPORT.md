@@ -505,3 +505,33 @@ R4.4e lab 回放。诊断工具：`r4_junction_probe.py`。
 - 最终回归 `junction-edge-alpha-regression-07`：A/B 两局 mode 0/1 和 12 个
   场景全部通过。游戏关闭时部署 `junction-edge-alpha-server`，哈希
   `666569C0…`；旧版备份 `server.exe.bak_alpha_20261229_010743`（`BBD3144D…`）。
+
+## 16. 水下地形台阶：恢复连续河床剖面（修正第 12–15 节）
+
+用户指出修正版合成图的间断仍然明显。进一步只检查最终索引引用的顶点，
+排除了“废弃顶点的 UV 不一致”：实际共用的岸点 UV 和 Z 一致。单独渲染地形后，
+发现问题在第 12 节引入的额外汇流补片雕刻和外坡抑制：它在开口两端把连续
+坡面切成岸高与河底两段，半透明水面把这道水下台阶显示成硬边。第 14–15 节
+只调透明度，无法消除它。
+
+最终处理：
+
+- `CarveChannel` 不再按补片单独雕刻，也不截断连接段或压掉开口外坡；主河和
+  连接段继续使用原来的完整断面和 15 世界单位外坡。汇流补片只用于水面拼接。
+- 保留第 9 节的水面共边、补片记录及第 15 节的连续透明度权重；不再引入
+  单独的 `inletUV` 试验字段。
+- 贴花/岸带开口记录保留端点过渡；`RiverInletPatch.weights` 已移除。
+
+证据（同一 23:42 快照、离线回放 `junction-original-bank-01`）：
+
+- `terrain_height_original_bank.png`：恢复后与原始连续地形相同，没有第 12–15
+  节的水下台阶；`terrain_slope_original_bank.png` 可对照坡度。
+- `compare_composite.png`：修正后的透明度合成不再出现第 14 节的梯形。
+- 两处 probe 未测到地面穿出；`(87,51)` 水深中位数 0.887、最小净空 0.0798，
+  `(91,33)` 最小净空 0.0694。
+- `junction-original-bank-regression`：A/B 两局 mode 0/1、12 个场景全部通过；
+  指标仍为 `8/8`、`9/9` docks，共享岸边 `45/36`，最大面积 `18.73/19.31`。
+- 生产构建：`BuildTemp/R4-runs/junction-original-bank-server/`，SHA-256
+  `897CBE0563AA16E5190D25DB5107E6CA7B9F8A43602CF5A063EBB348EE2FBE10`。
+
+此处的图仍是离线 alpha/地形验证，不替代用户同机位实机截图。

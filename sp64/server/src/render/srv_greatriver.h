@@ -2157,10 +2157,17 @@ inline void SyncPlanSectionsFromMesh(RiverPlan& plan, const c5r::water::Mesh& me
 		bank.resize(trunk.size());
 		for (size_t j=0;j<trunk.size();++j) {
 			const float s=trunk[j].along;
-			const float dist=(std::max)({0.f,trunk[patch.first].along-s,s-trunk[patch.last].along});
-			bank[j][patch.side]=(std::max)(bank[j][patch.side],1.f-BankSmooth(dist/8.f));
-			// The whole internal rim, including its endpoints, is no longer a bank.
-			if (j>=patch.first && j<=patch.last) plan.junctionBanks[patch.trunk][j][patch.side]=1.f;
+			if (j>=patch.first && j<=patch.last) {
+				const float edge=float((std::min)(j-patch.first,patch.last-j));
+				bank[j][patch.side]=(std::max)(bank[j][patch.side],BankSmooth(edge/6.f));
+				// The inner rim is water, not an old bank. Keep the two outer
+				// endpoints' original bank and ease the slope into the opening.
+				if (j>patch.first && j<patch.last)
+					plan.junctionBanks[patch.trunk][j][patch.side]=1.f;
+			} else {
+				const float dist=(std::max)({0.f,trunk[patch.first].along-s,s-trunk[patch.last].along});
+				bank[j][patch.side]=(std::max)(bank[j][patch.side],1.f-BankSmooth(dist/8.f));
+			}
 		}
 		auto& shoulder=plan.openingBanks[patch.inlet];
 		shoulder.resize(inlet.size());
@@ -2877,17 +2884,13 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 			if (!start && !rp.frontWater) cap(sections.front(),-1);
 			if (!rp.backWater && !rp.joinsStem) cap(sections.back(),1);
 		}
-		size_t end=sections.size();
-		for (const auto& opening:plan.inletPatches)
-			if (opening.inlet==pi) end=(std::min)(end,opening.cut+1);
+		const size_t end=sections.size();
 		auto outer=[&](size_t i) {
-			std::array<float,2> width{15.f,15.f};
-			if (pi<plan.openingBanks.size() && i<plan.openingBanks[pi].size()) {
-				const auto& suppression=plan.openingBanks[pi][i];
-				for (size_t side=0;side<2;++side)
-					width[side]*=1.f-(rp.waterPriority==2?.70f:1.f)*suppression[side];
-			}
-			return width;
+			// Keep the original continuous bank profile. A separate inlet patch
+			// and a suppressed outer slope create a vertical underwater step at
+			// the opening ends; the shared ribbons already carve the channel.
+			(void)i;
+			return std::array<float,2>{15.f,15.f};
 		};
 		for (size_t i = static_cast<size_t>(start); i + 1 < end; ++i) {
 			const P2& a = sections[i].centre;
@@ -3290,14 +3293,6 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					sample.target=(std::min)(sample.target,packed(LowerBed(h,z,w,1-std::fabs(across),safe)));
 				}
 			};
-		// Carve the actual stitched opening, not the discarded tail of the
-		// fitted inlet. It is channel interior and has no external bank slope.
-		auto patchVertex=[&](const std::array<float,3>& p) {
-			return Vertex{(p[0]+g.ox)/g.sx,(p[1]+g.oy)/g.sy,p[2]*units,0.f,1.f};
-		};
-		for (const auto& opening:plan.inletPatches)
-			for (const auto& t:opening.triangles)
-				triangle(patchVertex(t[0]),patchVertex(t[1]),patchVertex(t[2]),true,true);
 		for (const Seg& seg:segs) {
 			auto strip=[&](Vertex p,Vertex q,Vertex r,Vertex s,bool dilate) {
 				triangle(p,q,s,dilate,seg.mouth); triangle(p,s,r,dilate,seg.mouth);
