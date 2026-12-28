@@ -1,3 +1,4 @@
+#include "native_river_ref.h"
 #include <cstdio>
 #include <cmath>
 #include <vector>
@@ -62,17 +63,19 @@ namespace srvrender { void RNote(const char* fmt, ...) {} }
 using namespace srvrender::greatriver;
 static int W = 128, H = 80;
 static size_t idx(int x, int y) { return (size_t)y * W + x; }
+#include "render/srv_greatriver_weld.h"
+#include "stock_replay.h"
 int main(int argc, char** argv) {
+    if (argc==3 && !strcmp(argv[1],"--stock")) return replayStock(argv[2]);
     bool failed = false;
-    // Outside wall rises sooner, inside shelf stays low. Both join the same waterline.
-    for (int side = -1; side <= 1; ++side) {
-        float prev = 0.0f;
-        for (int i = 0; i <= 140; ++i) {
-            const float z = BankCarveZ(i * 0.1f, 1, 11, 12, 10, float(side));
-            if (!std::isfinite(z) || z < prev || (i == 80 && std::fabs(z - 11) > 0.001f) ||
-                (i == 140 && std::fabs(z - 12) > 0.001f)) failed = true;
-            prev = z;
-        }
+    // Compare production packed heights with the independent EXE reference.
+    for (float old : {0.12f,0.2f,0.4f}) for (float target : {0.15f,0.25f})
+    for (float w : {0.f,0.25f,0.5f,1.f}) for (float centre : {0.f,0.1f,1.f}) {
+        float first=ProfileHeight(old*65535,target*65535,w)/65535;
+        float second=LowerBed(old*65535,target*65535,w,centre,0)/65535;
+        if (std::fabs(first-nativeriver::CarvePass1(old,target,w))>1e-6f ||
+            std::fabs(second-nativeriver::CarvePass2(old,target,w,centre))>1e-6f ||
+            second>old+1e-6f) return 7;
     }
     setvbuf(stdout, NULL, _IONBF, 0);
     SrvFeed::PlotRecord empty;
@@ -91,11 +94,32 @@ int main(int argc, char** argv) {
     // scenario: which thin rivers meet the chain (arg 3)
     std::string scenario = argc > 3 ? argv[3] : "all";
     const bool scSource = scenario == "all" || scenario == "source" || scenario == "two";
-    const bool scMid1 = scenario == "all" || scenario == "mid1" || scenario == "two";
+    const bool scMid1 = scenario == "trough" || scenario == "all" || scenario == "mid1" || scenario == "two";
     const bool scMid2 = scenario == "mid2" || scenario == "two";
+    if (scenario == "lake") recs[idx(39,45)].plotType = 3; // single lake opposite the ocean outlet
     if (scSource) recs[idx(38,45)].riverEdges |= 4;   // preserved thin river at the source dock (NE edge bit 4)
     if (scMid1) recs[idx(35,48)].riverEdges |= 2;     // mid-chain tributary on the west side
     if (scMid2) recs[idx(36,46)].riverEdges |= 2;     // second mid-chain tributary
+    // Keep the original coastal control chain in network tests.
+    std::vector<std::pair<int,int>> extra;
+    if (scenario=="isthmus" || scenario=="singlelake" || scenario=="twolakes") {
+        extra={{65,40}};
+        recs[idx(66,40)].plotType=3;
+        if (scenario=="isthmus") recs[idx(64,40)].plotType=3;
+        if (scenario=="twolakes") {
+            extra.push_back({66,40});
+            recs[idx(66,40)].plotType=2;
+            recs[idx(64,40)].plotType=recs[idx(67,40)].plotType=3;
+        }
+        for (auto xy:extra) recs[idx(xy.first,xy.second)].feature=7;
+    }
+    if (scenario == "network") {
+        extra = {{48,45}, {61,30},{62,30}, {70,30},{71,30},{72,30},{71,31},
+                 {82,30},{83,30},{84,30}, {36,44},{35,44},{37,44}};
+        recs[idx(85,30)].plotType = 3;
+        recs[idx(38,45)].riverEdges |= 4;
+        for (auto xy : extra) recs[idx(xy.first,xy.second)].feature = 7;
+    }
     c5r::heightfield::HeightGrid g;
     g.mapW = W; g.mapH = H + 4; g.samplesX = W * 64; g.samplesY = (H + 4) * 64;
     g.wrapX = true;
@@ -106,19 +130,55 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 16; ++i) g.hexToWorld[i] = m[i];
     // height: land 12.0, ocean 9.0
     g.h.assign((size_t)g.samplesX * g.samplesY, (uint16_t)(12.0f / 0.2f * 255.0f));
-    for (int y = 0; y < (int)g.samplesY; ++y)
-        for (int x = 0; x < (int)g.samplesX; ++x) {
-            int gx = x / 64, gy = y / 64;
-            // grid plots: map row = gy - 2? (wrap: rows 2..H+2). Use storage conversion: plot (gx-? , gy-2): for wrap x, q = gx - (gy>>1) ...
-            int rr = gy - 2;
-            if (rr < 0 || rr >= H) continue;
-            int qq = gx - (gy >> 1);
-            int px = qq + (rr >> 1);
-            if (px < 0 || px >= W) continue;
-            if (recs[idx(px, rr)].plotType == 3) g.h[g.index(x, y)] = (uint16_t)(9.0f / 0.2f * 255.0f);
-        }
+    // Use actual hex footprints. Square 64x64 storage blocks displace
+    // odd-row shores and can leave the lake centre on dry land.
+    std::set<size_t> waterTiles;
+    for (size_t i=0;i<recs.size();++i) if (recs[i].plotType==3) waterTiles.insert(i);
+    auto wet=BuildGreatHexes(recs.data(),W,H,g,true,&waterTiles);
+    for (const auto& tile:wet) {
+        std::vector<GreatHex> one{tile};
+        for (int y=(std::max)(0,int(tile.miny));y<=tile.maxy && y<int(g.samplesY);++y)
+        for (int x=(std::max)(0,int(tile.minx));x<=tile.maxx && x<int(g.samplesX);++x)
+            if (InGreatTile(one,float(x),float(y))) g.h[g.index(x,y)]=uint16_t(9.f*255/g.sz);
+    }
     std::vector<RiverPath> paths; std::vector<P2> docks;
     BuildPaths(recs.data(), recs.size(), W, H, g, paths, &docks);
+    if (scenario == "lake" && (paths.empty() || !paths.front().frontWater || !paths.front().backWater)) return 4;
+    if (scenario=="isthmus" || scenario=="singlelake" || scenario=="twolakes") {
+        bool found=false;
+        for (const auto& p:paths) if (p.pts.front().x> -100 && p.pts.front().x<300) {
+            found=true;
+            if (!p.backWater || p.frontWater!=(scenario!="singlelake") || p.frontReceiver==p.backReceiver) return 8;
+        }
+        if (!found) return 9;
+    }
+    if (scenario == "trough") {
+        g.mat.assign(g.h.size(),18);
+        // Model an old valley which will be filled after the water mesh is built.
+        size_t samples = 0;
+        for (const auto& path : paths) if (path.waterPriority == 2)
+            for (const auto& q : path.pts) {
+                int c = int(std::lround((q.x+g.ox)/g.sx)), r = int(std::lround((q.y+g.oy)/g.sy));
+                for (int y=r-2; y<=r+2; ++y) for (int x=c-2; x<=c+2; ++x) {
+                    g.h[g.index(x,y)] = uint16_t(11.0f*255/g.sz);
+                    g.mat[g.index(x,y)] = 29;
+                    ++samples;
+                }
+            }
+        if (!samples) return 6;
+        BuildPaths(recs.data(), recs.size(), W, H, g, paths, &docks);
+    }
+    auto expected = chain;
+    expected.insert(expected.end(), extra.begin(), extra.end());
+    for (auto xy : expected) {
+        float p[2];
+        c5r::arc::plotToWorldXY(g, xy.first, xy.second, p);
+        float nearest = 1e9f;
+        for (const auto& path : paths) if (path.waterPriority == 0)
+            for (const auto& q : path.pts)
+                nearest = (std::min)(nearest, std::hypot(q.x-p[0], q.y-p[1]));
+        if (nearest > 37.0f) { printf("uncovered %d,%d distance %.2f\n", xy.first, xy.second, nearest); failed = true; }
+    }
     FILE* f = fopen(argv[1], "wb");
     fprintf(f, "{\n\"docks\":[");
     for (size_t i = 0; i < docks.size(); ++i) fprintf(f, "%s[%.2f,%.2f]", i?",":"", docks[i].x, docks[i].y);
@@ -137,7 +197,7 @@ int main(int argc, char** argv) {
     std::set<uint32_t> materials;
     for (const auto& decal : ds.decals) materials.insert(decal.texture[0]);
     if (openings.empty() || !materials.count(0) || !materials.count(4) ||
-        !materials.count(5) || !materials.count(6)) failed = true;
+        !materials.count(5) || !materials.count(3)) failed = true;
     printf("bank materials=%zu mouth samples=%zu\n", materials.size(), openings.size());
     for (size_t di = 0; di < ds.decals.size(); ++di) {
         auto& d = ds.decals[di];
@@ -164,7 +224,16 @@ int main(int argc, char** argv) {
     // ---- mesh probe ----
     {
         c5r::water::Mesh mesh; std::vector<P2> docks2;
-        BuildMesh(recs.data(), recs.size(), W, H, g, mesh, &docks2);
+        std::vector<StemRange> stems;
+        BuildMesh(recs.data(), recs.size(), W, H, g, mesh, &docks2,nullptr,nullptr,&stems);
+        const size_t clipped=ClipWideJoins(mesh,stems);
+        if (scenario=="network" && !clipped) return 11;
+        for (size_t i=0;i<mesh.ib.size();i+=4) {
+            uint32_t id;
+            memcpy(&id,mesh.ib.data()+i,4);
+            if (id>=mesh.vb.size()/32) return 12;
+        }
+        if (scenario == "network" && !WriteRiverSnapshot(recs.data(), recs.size(), W, H, g, 1, &mesh)) return 5;
         printf("mesh vb=%zu ib=%zu draws=%zu docks=%zu\n", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), docks2.size());
         if (argc > 2) {
             std::string pre = argv[2];
@@ -178,6 +247,15 @@ int main(int argc, char** argv) {
         std::vector<uint16_t> before = g.h;
         const std::vector<GreatHex> cellsW = BuildGreatHexes(recs.data(), W, H, g, false);
         const bool changed = CarveChannel(recs.data(), recs.size(), W, H, g);
+        if (scenario=="trough") {
+            size_t clean=0;
+            for (size_t i=0;i<g.h.size();++i) {
+                if (before[i]==uint16_t(11.f*255/g.sz) && g.mat[i]==18) ++clean;
+                if (before[i]==uint16_t(9.f*255/g.sz) && g.mat[i]!=18) return 13;
+            }
+            printf("restored material samples=%zu\n",clean);
+            if (!clean) return 14;
+        }
         size_t mouths = 0;
         for (const auto& path : paths) {
             if (path.zOverride.size() != path.pts.size()) continue;
@@ -186,6 +264,10 @@ int main(int argc, char** argv) {
                 printf("mouth lift %.3f\n", z - g.waterZ);
                 if (std::fabs(z - g.waterZ - kMouthEndLift) > 0.001f) failed = true;
             };
+            if ((path.frontWater && RiverTerrainZ(g,path.pts.front())>=g.waterZ) ||
+                (path.backWater && RiverTerrainZ(g,path.pts.back())>=g.waterZ)) {
+                printf("dry mouth\n"); failed=true;
+            }
             if (path.frontWater) checkMouth(path.zOverride.front());
             if (path.backWater) checkMouth(path.zOverride.back());
             size_t buried = 0;
@@ -210,6 +292,7 @@ int main(int argc, char** argv) {
             for (int c = 0; c < (int)g.samplesX; c += 1) {
                 uint16_t a = before[g.index(c, r)], b = g.h[g.index(c, r)];
                 if (a == b) continue;
+                if (a==uint16_t(9.f*255/g.sz)) { printf("wet bed changed %d,%d\n",c,r);return 10; }
                 ++changedSamples;
                 // which plot? sample (c,r): grid plot (c/64, r/64); wrap map: plot = (gx, gy-2)? x: hexagonal grid tile; use hex containment via tile centre index: cx=floor(c/64), cy=floor(r/64)
                 const float wx = c * g.sx - g.ox, wy = r * g.sy - g.oy;

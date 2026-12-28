@@ -1116,15 +1116,16 @@ void Scene::updateGreatRiver()
 	const uint32_t mask = greatriver::GreatRiverMaskHash(p, n);
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
 	const bool maskChanged = mask != m_greatRiverMask;
-	if (!newLoad && !maskChanged)
-	{
-		// Dirty only: either the live terrain job raised it after our own
-		// applyField, or an external edit touched the bounds. Never carve or
-		// rebuild the mesh here: re-carving + applyField was an endless loop and
-		// rebuilding from the already carved terrain sank the surface into the bed.
-		m_greatRiverShoreDirty = false;
-		return;
+	if (!newLoad && !maskChanged && !m_greatRiverShoreDirty) return;
+	// Live windows already dropped their stale originals. Undo only
+	// surviving cuts so the water profile never samples its own bed.
+	if (m_res) m_res->prepJoin();
+	const bool restored = !newLoad && !m_riverOriginal.empty();
+	if (restored) for (const auto& sample : m_riverOriginal) {
+		m_grid.h[sample.first]=uint16_t(sample.second);
+		if (sample.first<m_grid.mat.size()) m_grid.mat[sample.first]=uint8_t(sample.second>>16);
 	}
+	m_riverOriginal.clear();
 	m_greatRiverKey = key;
 	m_greatRiverFieldSeq = m_fieldLoadSeq;
 	m_greatRiverMask = mask;
@@ -1138,7 +1139,9 @@ void Scene::updateGreatRiver()
 		// Build the water profile before the terrain is modified.
 		const bool unifiedRivers = greatriver::UnifiedRiversEnabled();
 		std::vector<uint32_t> mainStations;
-		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations, &connectors);
+		std::vector<greatriver::StemRange> stems;
+		std::vector<size_t> ribbonStarts;
+		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations, &connectors, &stems, &ribbonStarts);
 		// Append thin strips only after the old valley has been restored.
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
 		// 1) plan the weld once to learn each main's kept start station (mcut).
@@ -1152,14 +1155,17 @@ void Scene::updateGreatRiver()
 			for (const auto& c : connectors) conns.push_back(greatriver::RiverConnector{c.first.x, c.first.y, c.second.x, c.second.y});
 			welded = greatriver::BuildWeldedRiverMesh(mesh, mainStations, m_water.stockRiverRaw(), weldedMesh, &weldWhy, &weldStarts, &conns, &m_grid);
 		}
-		if (greatriver::WriteRiverSnapshot(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, static_cast<uint32_t>(m_fieldLoadSeq)))
-			RNote("Great River: offline snapshot written next to server.exe (river-snapshot-latest.json/.bin)");
+		// Capture inputs before carving, but publish the actual draw buffers
+		// only after welding and wide-join clipping have finished.
+		const auto snapshotTag=static_cast<uint32_t>(m_fieldLoadSeq);
+		const auto meshTag=static_cast<uint32_t>(Qpc()) | 1u;
+		const bool snapshot=greatriver::WriteRiverSnapshot(p,n,m_fow.tableWidth(),m_fow.tableHeight(),m_grid,snapshotTag,nullptr,meshTag);
 		// Resolve the same shoreline crossing as the water before carving.
 		auto bank = std::make_shared<c5r::decal::DecalSet>();
 		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank, &m_greatRiverMouths);
 		// 2) restore the old thin-river valley + carve the Great River channel, then
 		//    re-apply the terrain field; the weld below reads this FINAL terrain.
-		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr))
+		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal) || restored)
 		{
 			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
 			if (m_fieldTilePlots) applyField(m_fieldTilePlots);
@@ -1183,12 +1189,15 @@ void Scene::updateGreatRiver()
 				RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 			}
 		} else if (unifiedRivers) {
-			const size_t thinVerts = greatriver::AppendStockThinRiverMesh(mesh, m_water.stockRiverRaw(), m_grid, stockDocks);
+			const size_t thinVerts = greatriver::AppendStockThinRiverMesh(mesh, m_water.stockRiverRaw(), m_grid, stockDocks,nullptr,&ribbonStarts);
 			replacedStock = thinVerts != 0;
+			greatriver::ClipWideJoins(mesh,stems);
 			RNote("Great River: appended %zu thin vertices after carving, replace stock=%d", thinVerts, (int)replacedStock);
 		} else {
 			RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 		}
+		if (snapshot && !greatriver::WriteFinalRiverMesh(meshTag,mesh))
+			RNote("Great River: final mesh snapshot failed");
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
 		RNote("Great River: %zu bank decals, %zu mouth samples", bank->decals.size(), m_greatRiverMouths.size());
 		m_greatRiverBankSet = bank;

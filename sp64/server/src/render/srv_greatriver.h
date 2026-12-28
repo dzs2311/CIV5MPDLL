@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <unordered_map>
 #include <string>
 #include <set>
 #include <utility>
@@ -37,6 +38,7 @@ struct RiverPath {
 	std::vector<float> scale;   // per-point width factor (1 = full Great River width)
 	bool bankDecal = true;      // false for narrow tributary connectors
 	bool frontWater = false, backWater = false;
+	bool joinsStem = false;
 	size_t frontReceiver = size_t(-1), backReceiver = size_t(-1);
 	// uv1.x per point: the stock water diffuse/alpha textures are sampled with a
 	// CLAMP sampler and their alpha fades at both ends of U, so uv1.x must stay
@@ -47,17 +49,13 @@ struct RiverPath {
 	// it: the tapped terrain under a thin river is its carved trough, so the
 	// terrain-derived height there would sink the Great River surface.
 	std::vector<float> zOverride;
+	std::vector<std::array<P2,2>> forkBanks;
 };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
-// Restored to the look preferred in game: 16-unit water ribbon, no terrain carve.
-// (A2's 22-unit ribbon + carved banks made the river bed and banks too wide and
-// dark; the local weld and mouth work continues offline before touching this.)
 static const float kRibbonWidth = 16.0f;
 static const float kRibbonHalfWidth = 8.0f;
-static const float kCarveBedHalfWidth = 5.5f;
-static const float kCarveOuterRadius = 14.0f;
-static const float kCarveDepth = 1.00f;         // visible channel depth under the water surface
+static const float kCarveOuterRadius = 32.0f;
 static const float kRiverSurfaceDrop = 0.90f;
 static const float kCoastCarveFade = 0.65f;     // height above the receiving water plane
 // The global sea/lake water plane is drawn after the terrain at g.waterZ. Any
@@ -278,7 +276,8 @@ inline std::vector<BankSection> BuildBankSections(const RiverPath& rp, const c5r
 		const float length = std::sqrt(dx * dx + dy * dy);
 		const P2 normal = length > 1e-6f ? P2{-dy / length, dx / length} : P2{0.0f, 1.0f};
 		const float scale = i < rp.scale.size() ? rp.scale[i] : 1.0f;
-		const float endDist = (std::min)(cum[i], cum.back() - cum[i]);
+		const size_t root=rp.forkBanks.empty()?0:rp.forkBanks.size()-1;
+		const float endDist = (std::min)(cum[i]-cum[root], cum.back() - cum[i]);
 		const float s = cum[i];
 		const float shift = rp.waterPriority == 0 ?
 		    scale * BankSmooth((endDist - 5.0f) / 23.0f) *
@@ -307,27 +306,28 @@ inline std::vector<BankSection> BuildBankSections(const RiverPath& rp, const c5r
 		}
 		sections.push_back({{p.x + normal.x * shift, p.y + normal.y * shift}, normal,
 		                    s, scale, surfaceZ, fL, fR, bend});
+		if (i<rp.forkBanks.size()) {
+			auto& section=sections.back();
+			const auto& lr=rp.forkBanks[i];
+			const float width=2*section.ribbonHalf();
+			section.normal={(lr[0].x-lr[1].x)/width,(lr[0].y-lr[1].y)/width};
+		}
 	}
 	return sections;
 }
 
-inline float BankCarveZ(float distance, float scale, float surfaceZ, float origZ, float floorZ, float inside = 0.0f)
+// Stock carvers operate on packed 16-bit heights. The caller may impose
+// a higher inland floor to keep the global sea plane below the bed.
+inline float ProfileHeight(float old,float target,float w)
 {
-	const float bedHalf = kCarveBedHalfWidth * scale;
-	const float ribbonHalf = kRibbonHalfWidth * scale;
-	const float outer = kCarveOuterRadius * scale;
-	float bedZ = surfaceZ - kCarveDepth * (0.4f + 0.6f * scale);
-	// The stock carve has a hard floor just under the water height; without it
-	// the sea plane floods the channel (the teal patches in game).
-	if (bedZ < floorZ) bedZ = floorZ;
-	const float maxBed = surfaceZ - kCarveUnderSurface;
-	if (bedZ > maxBed) bedZ = maxBed;
-	if (distance <= bedHalf) return bedZ;
-	if (distance <= ribbonHalf)
-		return bedZ + (surfaceZ - bedZ) * BankSmooth((distance - bedHalf) / (ribbonHalf - bedHalf));
-	// Low shelf on the inside, steep rise on the outside. Both endpoints stay fixed.
-	const float u = (std::min)(1.0f, (distance - ribbonHalf) / (outer - ribbonHalf));
-	return surfaceZ + (origZ - surfaceZ) * BankSmooth(u - 0.85f * inside * u * (1.0f - u));
+	return old+(target-old)*(std::min)(1.f,(std::max)(0.f,w));
+}
+inline float LowerBed(float old,float target,float weight,float centre,float safe)
+{
+	const float w2=(std::max)(0.f,(std::min)(1.f,3*centre));
+	const float bump=std::sin(w2*1.57075f)*(65535.f/60.f);
+	const float floor=(std::max)(65535.f*0.17533989f,safe);
+	return (std::min)(old,(std::max)(floor,ProfileHeight(old,target-bump,weight)));
 }
 
 inline float CoastCarveWeight(uint16_t height, const c5r::heightfield::HeightGrid& g)
@@ -352,7 +352,7 @@ inline std::vector<std::array<float, 2>> JunctionBankWeights(
 	for (const RiverPath& branch : paths) {
 		// only the short thin-river connectors (priority 2) blend the main bank;
 		// the unified thin-river chains (priority 3) are separate ribbons
-		if (&branch == &main || branch.waterPriority != 2 || branch.pts.size() < 2) continue;
+		if (&branch == &main || (branch.waterPriority != 2 && !branch.joinsStem) || branch.pts.size() < 2) continue;
 		// The branch runs from the thin river vertex to its attach point on the
 		// main bank; the attach point is the last point.
 		const P2& root = branch.pts.back();
@@ -363,12 +363,17 @@ inline std::vector<std::array<float, 2>> JunctionBankWeights(
 			const float d2 = dx * dx + dy * dy;
 			if (d2 < best) { best = d2; nearest = i; }
 		}
+		if (best>(branch.joinsStem?4*4:24*24)) continue;
 		const size_t prev = branch.pts.size() - 2;
-		const float dx = branch.pts[prev].x - root.x, dy = branch.pts[prev].y - root.y;
+		const P2 approach=branch.joinsStem?branch.pts[prev>10?prev-10:0]:
+		    branch.forkBanks.empty()?branch.pts[prev]:branch.pts[prev/2];
+		const float dx = approach.x - root.x, dy = approach.y - root.y;
 		const int side = dx * sections[nearest].normal.x + dy * sections[nearest].normal.y >= 0.0f ? 0 : 1;
 		for (size_t i = 0; i < sections.size(); ++i) {
 			const float distance = std::fabs(sections[i].along - sections[nearest].along);
-			const float weight = 1.0f - BankSmooth(distance / 8.0f);
+			const float weight = branch.joinsStem?1.0f-BankSmooth((distance-4.f)/12.f):
+			    branch.forkBanks.empty()?1.0f-BankSmooth(distance/8.0f):
+			    1.0f-BankSmooth((distance-4.0f)/9.0f);
 			weights[i][side] = (std::max)(weights[i][side], weight);
 		}
 	}
@@ -608,7 +613,7 @@ inline bool UnifiedRiversEnabled()
 	return true;
 }
 
-inline bool InGreatTile(const std::vector<GreatHex>& cells, float px, float py) {
+inline const GreatHex* ContainingGreatTile(const std::vector<GreatHex>& cells, float px, float py) {
 	for (const GreatHex& cell : cells) {
 		if (px < cell.minx || px > cell.maxx || py < cell.miny || py > cell.maxy) continue;
 		bool inside = true;
@@ -617,9 +622,214 @@ inline bool InGreatTile(const std::vector<GreatHex>& cells, float px, float py) 
 			const P2& b = cell.c[(e + 1) % 6];
 			if ((b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x) < -0.01f) { inside = false; break; }
 		}
-		if (inside) return true;
+		if (inside) return &cell;
+	}
+	return nullptr;
+}
+
+inline bool InGreatTile(const std::vector<GreatHex>& cells,float px,float py) {
+	return ContainingGreatTile(cells,px,py)!=nullptr;
+}
+
+// Join two adjacent stock inlets to opposite sides of one trunk section.
+// The last inlet edge is also the lateral edge of the trunk's final quad.
+inline bool BuildSourceFork(RiverPath& main, RiverPath& arm)
+{
+	auto len=[](P2 v){return std::hypot(v.x,v.y);};
+	auto sub=[](P2 a,P2 b){return P2{a.x-b.x,a.y-b.y};};
+	auto add=[](P2 a,P2 b,float s){return P2{a.x+s*b.x,a.y+s*b.y};};
+	auto dot=[](P2 a,P2 b){return a.x*b.x+a.y*b.y;};
+	const P2 a=main.pts.front(), b=arm.pts.front();
+	if (len(sub(a,b))>82 || len(sub(arm.pts.back(),a))>65) return false;
+	for (size_t k=12;k+4<main.pts.size();++k) {
+		const P2 p=main.pts[k];
+		float d=len(sub(p,a));
+		if (d<50) continue;
+		if (d>76) break;
+		P2 f=sub(main.pts[k+4],p);
+		if (len(f)<0.01f) continue;
+		f=add({},f,1/len(f));
+		P2 n{-f.y,f.x};
+		if (dot(sub(p,a),f)<30 || dot(sub(p,b),f)<30) continue;
+		float side=dot(sub(b,a),n)>0?1.f:-1.f;
+		if (side*dot(sub(b,a),n)<14) continue;
+		const float half=kRibbonHalfWidth*main.scale[k];
+		const P2 inner=add(p,f,-5), outer=add(p,n,side*half);
+		auto shape=[&](RiverPath& path,size_t end,P2 l,P2 r) {
+			P2 start=path.pts.front(), dir=sub(path.pts[1],start);
+			if (len(dir)<0.001f) return false;
+			dir=add({},dir,1/len(dir));
+			P2 normal{-dir.y,dir.x};
+			float reach=len(sub(p,start));
+			if (dot(dir,sub(p,start))<0.2f*reach) return false;
+			path.forkBanks.resize(end+1);
+			const float z0=path.zOverride[0], z1=main.zOverride[k];
+			for (size_t i=0;i<=end;++i) {
+				float t=float(i)/end,u=1-t;
+				auto curve=[&](P2 target,float s) {
+					P2 origin=add(start,normal,s*kRibbonHalfWidth*path.scale[0]);
+					P2 c=add(origin,dir,reach*0.31f);
+					P2 e=add(target,f,-reach*0.26f);
+					// Keep the outer bank wide through the turn. Only the two
+					// inner banks pull apart to leave a tapered tongue of land.
+					e=add(e,n,s*(len(sub(target,inner))<0.1f?-3.4f:0.8f));
+					return add(add(add(add({},origin,u*u*u),c,3*u*u*t),e,3*u*t*t),target,t*t*t);
+				};
+				P2 x=curve(l,1),y=curve(r,-1);
+				// A rotating section loses projected width when its banks
+				// interpolate independently. Restore the width normal to
+				// the local flow, fading to the exact shared end section.
+				if (i && i<end) {
+					const P2 mid=add(x,sub(y,x),0.5f);
+					const P2 flow=sub(mid,path.pts[i-1]);
+					const float speed=len(flow);
+					if (speed<1e-5f) return false;
+					const P2 axis{-flow.y/speed,flow.x/speed};
+					const float desired=3.4f+0.7f*BankSmooth(t);
+					const float widen=(std::max)(0.f,desired-dot(sub(x,mid),axis))
+					    *BankSmooth(t*4)*BankSmooth((1-t)*3);
+					x=add(x,axis,widen); y=add(y,axis,-widen);
+				}
+				path.forkBanks[i]={x,y};
+				if (i) {
+					auto prev=path.forkBanks[i-1];
+					auto cross=[](P2 x,P2 y){return x.x*y.y-x.y*y.x;};
+					if (cross(sub(prev[1],prev[0]),sub(y,prev[0]))<=0 ||
+					    cross(sub(y,prev[0]),sub(x,prev[0]))<=0) return false;
+				}
+				path.pts[i]=add(x,sub(y,x),0.5f);
+				path.scale[i]=len(sub(x,y))/(2*kRibbonHalfWidth);
+				path.zOverride[i]=z0+(z1-z0)*BankSmooth(t);
+				path.uvAlong[i]=kStockJoinU+(main.uvAlong[k]-kStockJoinU)*BankSmooth(t);
+			}
+			return true;
+		};
+		RiverPath trunk=main, inlet=arm;
+		P2 bankEnd=add(inner,n,-side*half);
+		if (!shape(trunk,k-1,side>0?inner:bankEnd,side>0?bankEnd:inner) ||
+		    !shape(inlet,inlet.pts.size()-1,side>0?outer:inner,side>0?inner:outer)) continue;
+		// Replace the two converging inner margins with complementary
+		// halves of a quadratic fillet. Both paths use the same midpoint.
+		const size_t ti=side>0?0:1, ai=1-ti;
+		auto shoulder=[&](const RiverPath& path,size_t edge) {
+			size_t i=path.forkBanks.size()-1;
+			while (i && len(sub(path.forkBanks[i][edge],inner))<11) --i;
+			return i;
+		};
+		const size_t l=shoulder(trunk,ti), r=shoulder(inlet,ai);
+		const P2 x=trunk.forkBanks[l][ti], y=inlet.forkBanks[r][ai];
+		auto fillet=[&](RiverPath& path,size_t edge,size_t begin,bool back) {
+			const size_t end=path.forkBanks.size()-1;
+			for (size_t i=begin+1;i<=end;++i) {
+				float t=0.5f*float(i-begin)/(end-begin);
+				if (back) t=1-t;
+				auto& lr=path.forkBanks[i];
+				lr[edge]=add(add(add({},x,(1-t)*(1-t)),inner,2*t*(1-t)),y,t*t);
+				const auto& prev=path.forkBanks[i-1];
+				auto cross=[](P2 a,P2 b){return a.x*b.y-a.y*b.x;};
+				if (cross(sub(prev[1],prev[0]),sub(lr[1],prev[0]))<=0 ||
+				    cross(sub(lr[1],prev[0]),sub(lr[0],prev[0]))<=0) return false;
+				path.pts[i]=add(lr[0],sub(lr[1],lr[0]),0.5f);
+				path.scale[i]=len(sub(lr[0],lr[1]))/(2*kRibbonHalfWidth);
+			}
+			return true;
+		};
+		RiverPath rounded=trunk, curved=inlet;
+		if (fillet(rounded,ti,l,false) && fillet(curved,ai,r,true)) {
+			trunk=std::move(rounded);
+			inlet=std::move(curved);
+		}
+		// The last half-width section opens onto the full trunk. Sample
+		// both banks over that gap at normal ribbon spacing. The inlet
+		// triangulator consumes the entire resulting bank interval.
+		const auto from=trunk.forkBanks.back();
+		const std::array<P2,2> to={add(p,n,half),add(p,n,-half)};
+		const float span=(std::max)(len(sub(to[0],from[0])),len(sub(to[1],from[1])));
+		const size_t rows=(std::max)(size_t(2),size_t(std::ceil(span/1.75f)));
+		// Stay within the inlet triangulator's 40-quad rim search.
+		if (rows>40 || inlet.pts.size()<13) continue;
+		for (size_t j=1;j<rows;++j) {
+			const float t=float(j)/rows;
+			const P2 left=add(from[0],sub(to[0],from[0]),t);
+			const P2 right=add(from[1],sub(to[1],from[1]),t);
+			trunk.forkBanks.push_back({left,right});
+			const size_t at=k+j-1;
+			trunk.pts.insert(trunk.pts.begin()+at,add(left,sub(right,left),0.5f));
+			trunk.scale.insert(trunk.scale.begin()+at,len(sub(left,right))/(2*kRibbonHalfWidth));
+			trunk.zOverride.insert(trunk.zOverride.begin()+at,main.zOverride[k]);
+			trunk.uvAlong.insert(trunk.uvAlong.begin()+at,main.uvAlong[k]);
+		}
+		trunk.forkBanks.push_back(to);
+		main=std::move(trunk);
+		arm=std::move(inlet);
+		return true;
 	}
 	return false;
+}
+
+// End a side inlet at the bank, with both margins turning along the shore.
+inline bool RoundInlet(RiverPath& arm,const std::vector<BankSection>& trunk,const c5r::heightfield::HeightGrid& g)
+{
+	if (trunk.size()<10 || arm.pts.size()<10 || !arm.forkBanks.empty()) return false;
+	auto delta=[](P2 a,P2 b){return P2{a.x-b.x,a.y-b.y};};
+	auto move=[](P2 p,P2 v,float s){return P2{p.x+s*v.x,p.y+s*v.y};};
+	auto len=[](P2 p){return std::hypot(p.x,p.y);};
+	auto cross=[](P2 x,P2 y){return x.x*y.y-x.y*y.x;};
+	P2 start=arm.pts.front(), dir=delta(arm.pts[1],start);
+	if (len(dir)<0.001f) return false;
+	dir=move({},dir,1/len(dir));
+	float best=1e9f;
+	size_t root=0;
+	for (size_t i=0;i<trunk.size();++i) {
+		float d=len(delta(start,trunk[i].centre));
+		if (d<best) {best=d;root=i;}
+	}
+	const P2 offset=delta(start,trunk[root].centre), n=trunk[root].normal;
+	const int side=offset.x*n.x+offset.y*n.y>0?1:-1;
+	auto bank=[&](size_t i) {
+		const auto& s=trunk[i];
+		return move(s.centre,s.normal,side>0?s.leftHalf():-s.rightHalf());
+	};
+	// Bias toward downstream without letting the connector run along the channel.
+	while (root+1<trunk.size() && len(delta(bank(root),arm.pts.back()))>12 &&
+	       len(delta(bank(root+1),arm.pts.back()))<len(delta(bank(root),arm.pts.back()))) ++root;
+	size_t lo=root,hi=root;
+	// Keep the opening proportional to the feeding channel. The
+	// connector widens on approach but cannot fan out across a full bend.
+	const float lip=(std::max)(6.f,(std::min)(8.f,2.5f*kRibbonHalfWidth*arm.scale.front()));
+	while (lo && trunk[root].along-trunk[lo].along<lip) --lo;
+	while (hi+1<trunk.size() && trunk[hi].along-trunk[root].along<lip) ++hi;
+	if (!lo || hi+1>=trunk.size() || hi-lo>40) return false;
+	size_t ends[2]={side>0?hi:lo,side>0?lo:hi};
+	const float reach=len(delta(bank(root),start));
+	if (reach<25 || reach>85) return false;
+	RiverPath tmp=arm;
+	tmp.forkBanks.resize(tmp.pts.size());
+	for (size_t i=0;i<tmp.pts.size();++i) {
+		const float t=float(i)/(tmp.pts.size()-1),u=1-t;
+		auto& pair=tmp.forkBanks[i];
+		for (int j=0;j<2;++j) {
+			const size_t k=ends[j];
+			P2 a=move(start,{-dir.y,dir.x},(j?-1:1)*kRibbonHalfWidth*arm.scale.front());
+			P2 b=move(a,dir,reach*0.41f);
+			P2 d=bank(k), tangent=delta(bank(k==lo?k+1:k-1),d);
+			if (len(tangent)<0.001f) return false;
+			P2 c=move(d,tangent,0.88f*lip/len(tangent));
+			pair[j]=move(move(move(move({},a,u*u*u),b,3*t*u*u),c,3*t*t*u),d,t*t*t);
+		}
+		if (i) {
+			const auto& prev=tmp.forkBanks[i-1];
+			if (cross(delta(prev[1],prev[0]),delta(pair[1],prev[0]))<=0 ||
+			    cross(delta(pair[1],prev[0]),delta(pair[0],prev[0]))<=0) return false;
+		}
+		tmp.pts[i]=move(pair[0],delta(pair[1],pair[0]),0.5f);
+		tmp.scale[i]=len(delta(pair[0],pair[1]))/(2*kRibbonHalfWidth);
+		tmp.zOverride[i]=arm.zOverride.front()+(trunk[root].surfaceZ-arm.zOverride.front())*BankSmooth(t);
+		const float lift=RiverTerrainZ(g,tmp.pts[i])+0.08f-tmp.zOverride[i];
+		if (lift>0) tmp.zOverride[i]+=lift*(1-BankSmooth((t-0.45f)/0.45f));
+	}
+	arm=std::move(tmp);
+	return true;
 }
 
 // One or more smoothed centre paths in world sample coordinates.
@@ -841,9 +1051,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			if (l <= 1e-6f) continue;
 			const float dot = (dx * ox + dy * oy) / l;
 			const SrvFeed::PlotRecord& r = recs[j];
-			if (r.plotType == 3 && waterAtLeast(j, 8)) {
-				if (!haveWater || dot > bestWaterDot) {
-					haveWater = true; bestWaterDot = dot;
+			if (r.plotType == 3) {
+				const bool large = waterAtLeast(j, 8);
+				if (!large && (dot < 0.45f || hasStockDock(leaf))) continue;
+				const float score = dot + (large ? 3.0f : 0.0f);
+				if (!haveWater || score > bestWaterDot) {
+					haveWater = true; bestWaterDot = score;
 					bestWater = j;
 				}
 			}
@@ -972,7 +1185,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	// and the end tangent is the main's downstream tangent.
 	auto addThinRiverBranches = [&](const RiverPath& main, size_t tile, std::vector<RiverPath>& out) {
 		if (main.pts.size() < 2 || !great[tile]) return;
-		const auto mainSections = BuildBankSections(main, g);
+		std::vector<BankSection> mainSections;
 		for (int v = 0; v < 6; ++v) {
 			size_t A, B;
 			if (!plotNeighbour(tile, v, A) || !plotNeighbour(tile, (v + 1) % 6, B)) continue;
@@ -1040,6 +1253,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			// ribbon from inside it, so its full width stays over water (ending on
 			// the bank spilled half the ribbon over land and showed as a pale fan).
 			P2 S = main.pts[sI];
+			if (mainSections.empty()) mainSections=BuildBankSections(main,g);
 			if (sI < mainSections.size()) {
 				const BankSection& ms = mainSections[sI];
 				S = ms.centre;
@@ -1057,7 +1271,7 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			// "green patches" beside a thin river at a mid-chain junction).
 			if (stockDocks) stockDocks->push_back(Vc);
 			const P2 C1 = bendVc;
-			const P2 C2{S.x - tx * chord * 0.55f, S.y - ty * chord * 0.55f};
+			const P2 C2{S.x - tx * chord * 0.32f, S.y - ty * chord * 0.32f};
 			RiverPath br;
 			// No bank decal on the connector: the stock thin river's own decals and
 			// the Great River's bank decals already meet here, a third overlapping
@@ -1078,7 +1292,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				br.pts.push_back({w0 * start.x + w1 * C1.x + w2 * C2.x + w3 * S.x,
 				                  w0 * start.y + w1 * C1.y + w2 * C2.y + w3 * S.y});
 				const float ease = t * t * (3.0f - 2.0f * t);
-				br.scale.push_back(kStockJoinScale + (s0 - kStockJoinScale) * ease);
+				const float neckScale = kStockJoinScale * (0.60f + 0.40f * BankSmooth(t / 0.35f));
+				br.scale.push_back(neckScale + (s0 - neckScale) * ease);
 				// Follow the terrain under the connector (as the main ribbon does)
 				// so the land never pokes through it, then blend smoothly into the
 				// main ribbon's surface over the last stretch of the merge.
@@ -1097,12 +1312,12 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	// and append it to out. order is the tile sequence; baseScales per tile.
 	auto makeChainPath = [&](const std::vector<size_t>& order, const std::vector<float>& baseScales,
 	                         bool extendFront, bool extendBack, float uvFront,
-	                         const P2* startOverride, std::vector<RiverPath>& out) {
-		if (order.size() < 2) return;
+	                         const P2* join, float joinZ, std::vector<RiverPath>& out) {
+		if (order.empty()) return;
 		std::vector<P2> pts;
 		std::vector<float> pscale;
 		for (size_t i = 0; i < order.size(); ++i) {
-			pts.push_back(i == 0 && startOverride ? *startOverride : centre[order[i]]);
+			pts.push_back(i + 1 == order.size() && join ? *join : centre[order[i]]);
 			pscale.push_back(i < baseScales.size() ? baseScales[i] : 1.0f);
 		}
 		bool frontStock = false, backStock = false;
@@ -1144,19 +1359,47 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				// fades near its end, so start the join well inside the strip at
 				// the strip's own width instead of at the dock.
 				const float overlap = (std::min)(kStockJoinOverlap, 0.5f * std::hypot(dx, dy));
-				if (haveDir && overlap > 0.5f) {
-					pts.insert(pts.begin(), P2{e.x - downDir.x * overlap, e.y - downDir.y * overlap});
+				// Ordered downstream: overlap -> dock -> tangent -> stem.
+				if (haveDir && !aligned) {
+					const float handle = (std::min)(tl2 * 0.32f, 14.0f);
+					pts.insert(pts.begin(), P2{e.x + downDir.x * handle, e.y + downDir.y * handle});
 					pscale.insert(pscale.begin(), kStockJoinScale);
 				}
 				pts.insert(pts.begin(), e);
 				pscale.insert(pscale.begin(), kStockJoinScale);
-				if (haveDir && !aligned) {
-					pts.insert(pts.begin() + 1, P2{e.x + downDir.x * 12.0f, e.y + downDir.y * 12.0f});
-					pscale.insert(pscale.begin() + 1, kStockJoinScale);
+				if (haveDir && overlap > 0.5f) {
+					pts.insert(pts.begin(), P2{e.x - downDir.x * overlap, e.y - downDir.y * overlap});
+					pscale.insert(pscale.begin(), 0.42f);
 				}
 			}
 		}
-		if (extendBack) {
+		if (order.size() == 1) {
+			// Connect across a one-plot isthmus only where the two water
+			// neighbours are opposite and separated by land on both sides.
+			size_t water[6];
+			for (int d=0;d<6;++d) {
+				size_t j;
+				water[d]=plotNeighbour(order[0],d,j) && recs[j].plotType==3?j:n;
+			}
+			for (int d=0;d<3;++d) {
+				if (water[d]==n || water[d+3]==n || water[(d+1)%6]!=n || water[(d+5)%6]!=n ||
+				    water[(d+2)%6]!=n || water[(d+4)%6]!=n) continue;
+				frontReceiver=water[d+3]; backReceiver=water[d];
+				frontWet=backWet=extendFront=extendBack=true;
+				pts={waterMouth(order[0],frontReceiver),centre[order[0]],waterMouth(order[0],backReceiver)};
+				pscale={1.f,0.85f,1.f};
+				break;
+			}
+			for (int d = 0; !backWet && d < 6; ++d) {
+				size_t j;
+				if (!plotNeighbour(order[0], d, j) || recs[j].plotType != 3) continue;
+				backReceiver = j;
+				backWet = extendBack = true;
+				pts.push_back(waterMouth(order[0], j));
+				pscale.push_back(1.0f);
+				break;
+			}
+		} else if (extendBack) {
 			bool& waterEnd = backWet;
 			const P2 e = leafExtension(order.back(), order[order.size() - 2], waterEnd, &backReceiver, backStock, nullptr);
 			if (!waterEnd && !backStock) return;
@@ -1170,7 +1413,13 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				if (order.size() >= 2)
 					pscale[base + order.size() - 2] = (std::min)(pscale[base + order.size() - 2], kUpstreamPrevScale);
 			}
-			if (!waterEnd && l > kUpstreamTaperStop + 4.0f) {
+			// A retained border can end behind the last plot centre. Going
+			// through that centre first doubles back along the same river.
+			const P2 prev=centre[order[order.size()-2]];
+			if (backStock && dx*wrapDelta(prev.x-leaf.x)+dy*(prev.y-leaf.y)>0 && pts.size()>1) {
+				pts.back()=e;
+				pscale.back()=kStockJoinScale;
+			} else if (!waterEnd && l > kUpstreamTaperStop + 4.0f) {
 				const P2 mid{leaf.x + dx / l * kUpstreamTaperStop, leaf.y + dy / l * kUpstreamTaperStop};
 				pts.push_back(mid);
 				pscale.push_back(kUpstreamTipScale);
@@ -1181,7 +1430,18 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				pscale.push_back(waterEnd ? 1.0f : (backStock ? kStockJoinScale : 0.06f));
 			}
 		}
-		if (pts.size() < 2) return;
+		if (pts.size() == 1) {
+			// A solitary inland feature has no inferred flow direction.
+			const P2 c = pts.front();
+			pts = {{c.x - 21, c.y - 4}, c, {c.x + 21, c.y + 4}};
+			pscale = {0.05f, 0.85f, 0.05f};
+		}
+		if (!extendFront) pscale.front() = 0.06f;
+		if (!extendBack && !join) pscale.back() = 0.06f;
+		if (pts.size() == 2 && !extendFront) {
+			pts.insert(pts.begin()+1, P2{pts[0].x + wrapDelta(pts[1].x-pts[0].x)*0.5f, (pts[0].y+pts[1].y)*0.5f});
+			pscale.insert(pscale.begin()+1, 0.85f);
+		}
 		// Estuary flare: at a sea/lake mouth (backWet) widen the last stretch smoothly
 		// from the river width to kMouthFlareScale, so the ribbon opens into the sea.
 		for (int end = 0; end < 2; ++end) {
@@ -1210,13 +1470,51 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 		// Station density close to the stock thin-river mesh (~1.6-1.8 world
 		// units per station): steps 10 on the smoothed control points of a chain.
 		RiverPath mainPath = SampleSmooth(smoothPts, smoothScales, 10);
+		// If the retained border points away from the channel, the short
+		// tangent handle creates a hairpin. Spread the turn over a hex.
+		if (frontStock && mainPath.pts.size()>3 && UnifiedRiversEnabled()) {
+			auto& q=mainPath.pts;
+			const P2 start=q.front();
+			const float dx=q[1].x-start.x, dy=q[1].y-start.y;
+			const float dl=std::hypot(dx,dy);
+			size_t end=0;
+			float run=0;
+			bool hairpin=false;
+			while (end+2<q.size() && run<84.f) {
+				++end;
+				const float vx=q[end].x-q[end-1].x,vy=q[end].y-q[end-1].y;
+				const float step=std::hypot(vx,vy);
+				run+=step;
+				if (run>25 && run<50 && dx*vx+dy*vy < 0.66f*dl*step) hairpin=true;
+			}
+			const P2 finish=q[end];
+			const float ex=q[end+1].x-finish.x, ey=q[end+1].y-finish.y, el=std::hypot(ex,ey);
+			if (run>=67.f && dl>0.001f && el>0.001f && hairpin) {
+				P2 a{start.x+dx*31/dl,start.y+dy*31/dl};
+				P2 b{finish.x-ex*19/el,finish.y-ey*19/el};
+				// Replace the dense source samples rather than packing
+				// hundreds of sliver triangles into the shortened bend.
+				auto& scales=mainPath.scale;
+				const size_t steps=(std::min)(end,size_t(run/1.55f));
+				const float scale0=scales.front(), scale1=scales[end];
+				q.erase(q.begin()+steps,q.begin()+end);
+				scales.erase(scales.begin()+steps,scales.begin()+end);
+				for (size_t i=1;i<steps;++i) {
+					float t=float(i)/steps,u=1-t;
+					scales[i]=scale0+(scale1-scale0)*BankSmooth(t);
+					q[i]={u*u*u*start.x+3*u*u*t*a.x+3*u*t*t*b.x+t*t*t*finish.x,
+					      u*u*u*start.y+3*u*u*t*a.y+3*u*t*t*b.y+t*t*t*finish.y};
+				}
+			}
+		}
 		mainPath.frontWater = frontWet;
+		mainPath.joinsStem = join!=nullptr;
 		mainPath.backWater = backWet;
 		mainPath.frontReceiver = frontReceiver;
 		mainPath.backReceiver = backReceiver;
 		const std::set<size_t> receivers{frontReceiver, backReceiver};
 		const auto wetCells = BuildGreatHexes(recs, w, h, g, false, &receivers);
-		mainPath.waterPriority = startOverride ? 1 : 0;
+		mainPath.waterPriority = 0;
 		{
 			const size_t np = mainPath.pts.size();
 			std::vector<float> arc(np, 0.0f);
@@ -1226,9 +1524,28 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				arc[k] = arc[k - 1] + std::sqrt(dx * dx + dy * dy);
 			}
 			const float total = arc.empty() ? 0.0f : arc.back();
+			// Round off only the submerged tip. Leave a full opening where
+			// a lake or shallow coast has less than one fade length of water.
+			for (int side=0;side<2;++side) {
+				if (!(side?backWet:frontWet)) continue;
+				float depth=0;
+				for (size_t j=0;j<np;++j) {
+					const size_t i=side?np-1-j:j;
+					if (RiverTerrainZ(g,mainPath.pts[i])>=g.waterZ) break;
+					depth=side?total-arc[i]:arc[i];
+					if (depth>=kWaterEndFade) break;
+				}
+				if (depth<kWaterEndFade) continue;
+				for (size_t j=0;j<np;++j) {
+					const size_t i=side?np-1-j:j;
+					const float t=(side?total-arc[i]:arc[i])/kWaterEndFade;
+					if (t>=1) break;
+					mainPath.scale[i]*=std::sqrt(0.02f+0.98f*t*(2-t));
+				}
+			}
 			for (float s : arc) {
 				const float t = total > 1e-6f ? s / total : 0.0f;
-				const float a = extendFront ? 0.48f : uvFront;
+				const float a = extendFront ? 0.48f : 0.0f;
 				float u = a + (0.72f - a) * t;
 				if (extendFront) {
 					const float endU = frontStock ? kStockJoinU : (frontWet ? 1.0f : 0.0f);
@@ -1238,6 +1555,8 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 					const float endU = backStock ? kStockJoinU : (backWet ? 1.0f : 0.0f);
 					u += (endU - u) * junction::endBlend(total - s, backWet ? kWaterEndFade : kStockJoinOverlap);
 				}
+				if (join) u += (uvFront - u) * junction::endBlend(total - s, 16.0f);
+				else if (!extendBack) u *= BankSmooth((total - s) / 16.0f);
 				mainPath.uvAlong.push_back(u);
 			}
 			// Lower the inland surface relative to the unmodified terrain profile.
@@ -1281,12 +1600,48 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				for (size_t j = k; j-- > 0 && arc[k] - arc[j] <= halfWin;) lift(j);
 			}
 		}
+		if (join) {
+			auto& z = mainPath.zOverride;
+			for (size_t k = 0; k < z.size(); ++k) {
+				const P2 q = mainPath.pts[k];
+				const float d=std::hypot(wrapDelta(q.x-join->x),q.y-join->y);
+				z[k] += (joinZ - z[k]) * junction::endBlend(d,20.f);
+				// Keep the flat end of a tributary inside the receiving
+				// channel even when the crossing is nearly tangential.
+				mainPath.scale[k]*=0.18f+0.82f*BankSmooth(d/13.f);
+			}
+		}
 		// Reconnect surviving thin rivers that end at a vertex of the chain:
 		// each gets a tapered connector from the thin-river end into the main
 		// ribbon, heading downstream along the main bank.
+		const size_t inletStart=out.size();
 		for (size_t oi = 0; oi < order.size(); ++oi) {
 			const size_t ti = order[oi];
+			const size_t before=out.size();
 			addThinRiverBranches(mainPath, ti, out);
+			if (!oi && frontStock && out.size()==before+1 && UnifiedRiversEnabled() &&
+			    !BuildSourceFork(mainPath,out.back()))
+					RNote("Great River: source fork fallback plot=(%zu,%zu)",ti%w,ti/w);
+		}
+		if (UnifiedRiversEnabled() && backStock && !extendFront && out.size()>inletStart) {
+			// A landlocked chain may be walked from the blind end. Shape
+			// its two live inlets in the same orientation as a source fork.
+			RiverPath reversed=mainPath;
+			std::reverse(reversed.pts.begin(),reversed.pts.end());
+			std::reverse(reversed.scale.begin(),reversed.scale.end());
+			std::reverse(reversed.zOverride.begin(),reversed.zOverride.end());
+			std::reverse(reversed.uvAlong.begin(),reversed.uvAlong.end());
+			for (size_t j=inletStart;j<out.size();++j)
+				if (BuildSourceFork(reversed,out[j])) {
+					mainPath=std::move(reversed);
+					break;
+				}
+		}
+		if (UnifiedRiversEnabled() && inletStart<out.size()) {
+			const auto trunk=BuildBankSections(mainPath,g);
+			for (size_t j=inletStart;j<out.size();++j)
+				if (out[j].waterPriority==2 && out[j].forkBanks.empty() && !RoundInlet(out[j],trunk,g))
+					RNote("Great River: inlet fallback dock=(%.2f,%.2f)",out[j].pts.front().x,out[j].pts.front().y);
 		}
 		out.push_back(std::move(mainPath));
 	};
@@ -1308,12 +1663,16 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				if (!seen[k]) { seen[k] = 1; stack.push_back(k); }
 			}
 		}
-		if (comp.size() < 2) continue;
+
 		auto degreeOf = [&](size_t tile) {
 			int dg = 0;
 			for (int d = 0; d < 6; ++d) if (adj[tile * 6 + d] >= 0) ++dg;
 			return dg;
 		};
+		size_t degreeSum=0;
+		for (size_t tile:comp) degreeSum+=degreeOf(tile);
+		if (degreeSum/2>=comp.size())
+			RNote("Great River: cyclic component at (%zu,%zu), BFS omits %zu edges",start%w,start/w,degreeSum/2-comp.size()+1);
 		// Mouth: prefer a chain endpoint next to a large water body. Falling back
 		// to an interior tile used to leave the far end of the stem unrendered
 		// (a wide river ending on land, or a legacy Y whose arms vanished).
@@ -1324,8 +1683,20 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			for (const size_t tile : comp)
 				if (hasBigWater(tile)) { mouth = tile; break; }
 		if (mouth == n) {
-			RNote("Great River: chain of %zu tile(s) is not drawn: no outlet water next to its plots", comp.size());
-			continue;
+			// Prefer a reachable lake or stock edge, then the lowest inland end.
+			float best = 1e30f;
+			for (size_t tile : comp) {
+				bool wet = false, stock = false;
+				if (degreeOf(tile) == 1)
+					for (int d = 0; d < 6; ++d) {
+						const int32_t j = adj[tile*6+d];
+						if (j >= 0) { leafExtension(tile, j, wet, nullptr, stock, nullptr); break; }
+					}
+				const float score = RiverTerrainZ(g, centre[tile]) +
+				    (wet ? 0 : stock ? 1000 : degreeOf(tile) <= 1 ? 2000 : 3000);
+				if (score < best) { best = score; mouth = tile; }
+			}
+			RNote("Great River: no large outlet, using (%zu,%zu), tiles=%zu", mouth%w, mouth/w, comp.size());
 		}
 		std::vector<int64_t> parent(n, -2);
 		std::vector<int> dist(n, -1);
@@ -1344,48 +1715,49 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				queue.push_back(v);
 			}
 		}
-		// Upstream sources: chain endpoints that touch a surviving thin river.
-		// A source tile from the middle of the chain is not an endpoint: picking
-		// one left the remaining tiles of the chain unrendered.
+		// Walk the BFS tree deepest leaf first. Each subsequent arm stops
+		// on an existing sampled section instead of duplicating the trunk.
+		std::set<size_t> parents, covered;
+		for (size_t tile : comp) if (tile != mouth) parents.insert(size_t(parent[tile]));
 		std::vector<size_t> sources;
-		std::vector<size_t> fallback;
-		for (const size_t tile : comp) {
-			if (tile == mouth || degreeOf(tile) > 1) continue;
-			if (hasStockDock(tile)) sources.push_back(tile);
-			else fallback.push_back(tile);
-		}
-		if (sources.empty()) {
-			// The Lua generator keeps one thin-river edge at the upstream end of
-			// every chain, but that edge can sit on the far side of the vertex
-			// without touching a chain plot. Drawing nothing leaves half a Great
-			// River missing from the map: draw the stem from the endpoint anyway;
-			// it fades in at the first plot centre instead of docking to a stock edge.
-			sources = fallback;
-			if (!sources.empty())
-				RNote("Great River: chain of %zu tile(s) has no stock river edge at its upstream end; drawing its stem with a faded source", comp.size());
-		}
-		if (sources.empty()) {
-			RNote("Great River: chain of %zu tile(s) is not drawn: no upstream endpoint", comp.size());
-			continue;
-		}
-		++chainNo;
+		for (size_t tile : comp) if (!parents.count(tile)) sources.push_back(tile);
 		std::stable_sort(sources.begin(), sources.end(), [&](size_t a, size_t b) { return dist[a] > dist[b]; });
+		++chainNo;
 		const size_t pathsBefore = paths.size();
 		float zMin = 1e30f, zMax = -1e30f;
 		for (size_t source : sources) {
-			const bool stockSource = hasStockDock(source);
 			std::vector<size_t> order;
-			for (int64_t cur = static_cast<int64_t>(source); cur >= 0; cur = parent[static_cast<size_t>(cur)])
-				order.push_back(static_cast<size_t>(cur));
-			if (order.size() >= 2)
-			{
-				// Taper from the thin river's body width at the source to the full
-				// Great River width over about 1.5 tiles (leaf 0.72, next 0.88).
-				std::vector<float> bs(order.size(), 1.0f);
-				bs[0] = kUpstreamLeafScale;
-				if (order.size() > 1) bs[1] = kUpstreamPrevScale;
-				makeChainPath(order, bs, stockSource, true, 0.0f, nullptr, paths);
+			for (int64_t cur = source; cur >= 0; cur = parent[size_t(cur)]) {
+				order.push_back(size_t(cur));
+				if (covered.count(size_t(cur))) break;
 			}
+			const size_t last = order.back();
+			const bool joining = covered.count(last) != 0;
+			P2 target = centre[last];
+			float z = 0, u = 0, best = 1e30f;
+			if (joining) for (size_t pi = pathsBefore; pi < paths.size(); ++pi) {
+				const auto& path = paths[pi];
+				if (path.waterPriority != 0) continue;
+				for (size_t k = 0; k < path.pts.size(); ++k) {
+					const P2 q = path.pts[k];
+					const float d = std::hypot(wrapDelta(q.x-centre[last].x), q.y-centre[last].y);
+					if (d < best) { best = d; target = q; z = path.zOverride[k]; u = alongAt(path,k); }
+				}
+			}
+			auto connects = [&](size_t a, size_t b) {
+				bool wet = false, stock = false;
+				leafExtension(a,b,wet,nullptr,stock,nullptr);
+				return wet || stock;
+			};
+			const bool front = order.size()>1 && connects(source,order[1]);
+			const bool back = !joining && order.size()>1 && connects(last,order[order.size()-2]);
+			std::vector<float> bs(order.size(), 1.0f);
+			bs[0] = kUpstreamLeafScale;
+			if (bs.size()>1) bs[1] = kUpstreamPrevScale;
+			const size_t before = paths.size();
+			makeChainPath(order, bs, front, back, joining ? u : 0.0f, joining ? &target : nullptr, z, paths);
+			if (paths.size() > before) covered.insert(order.begin(),order.end());
+			else RNote("Great River: failed arm (%zu,%zu) length=%zu",source%w,source/w,order.size());
 		}
 		for (size_t pi = pathsBefore; pi < paths.size(); ++pi)
 			for (float z : paths[pi].zOverride) { zMin = (std::min)(zMin, z); zMax = (std::max)(zMax, z); }
@@ -1555,12 +1927,80 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 	}
 }
 
+struct StemRange { uint32_t begin,end; bool joins; };
+
+// Clip only secondary wide arms, after stock stitching has consumed the
+// six-vertex quads. Preserve the existing indices on all untouched edges.
+inline size_t ClipWideJoins(c5r::water::Mesh& mesh,const std::vector<StemRange>& stems)
+{
+	if (std::none_of(stems.begin(),stems.end(),[](const StemRange& s){return s.joins;})) return 0;
+	uint32_t previous=0;
+	for (const auto& stem:stems) {
+		if (stem.begin<previous || stem.end<stem.begin || stem.end>mesh.vb.size()/32 ||
+		    stem.end>mesh.ib.size()/4 || stem.begin%3 || stem.end%3) {
+			RNote("Great River: invalid stem ranges, skipping clip");
+			return 0;
+		}
+		previous=stem.end;
+	}
+	using namespace junction;
+	Coverage coverage;
+	std::vector<std::vector<Triangle>> groups(stems.size());
+	std::vector<uint8_t> keep;
+	std::map<Vertex,uint32_t> ids;
+	size_t removed=0;
+	for (size_t offset=0;offset+12<=mesh.ib.size();offset+=12) {
+		uint32_t index[3];
+		std::memcpy(index,mesh.ib.data()+offset,12);
+		// Wide stems are emitted first. Connector cuts, fans and stock
+		// triangles follow them, even if they reference only stem vertices.
+		const size_t lo=offset/4;
+		const auto it=std::lower_bound(stems.begin(),stems.end(),lo,
+		    [](const StemRange& range,size_t i){return range.end<=i;});
+		if (it==stems.end() || lo<it->begin || (std::min)({index[0],index[1],index[2]})<it->begin || (std::max)({index[0],index[1],index[2]})>=it->end) {
+			keep.insert(keep.end(),mesh.ib.data()+offset,mesh.ib.data()+offset+12);
+			continue;
+		}
+		Triangle tri;
+		for (size_t i=0;i<3;++i) {
+			std::memcpy(tri[i].data(),mesh.vb.data()+32*index[i],32);
+			if (it->joins) ids.emplace(tri[i],index[i]);
+		}
+		groups[it-stems.begin()].push_back(tri);
+		if (!it->joins) keep.insert(keep.end(),mesh.ib.data()+offset,mesh.ib.data()+offset+12);
+	}
+	for (size_t j=0;j<groups.size();++j) {
+		float area=0,visible=0;
+		if (stems[j].joins) for (const auto& t:groups[j]) area+=std::fabs(side(t[0],t[1],t[2]));
+		coverage.append(groups[j],[&](const Triangle& t) {
+			if (!stems[j].joins) return;
+			visible+=std::fabs(side(t[0],t[1],t[2]));
+			for (const auto& v:t) {
+				const auto id=ids.emplace(v,uint32_t(mesh.vb.size()/32));
+				if (id.second) {
+					auto p=reinterpret_cast<const uint8_t*>(v.data());
+					mesh.vb.insert(mesh.vb.end(),p,p+32);
+				}
+				auto p=reinterpret_cast<const uint8_t*>(&id.first->second);
+				keep.insert(keep.end(),p,p+4);
+			}
+		});
+		if (area>visible+0.01f) ++removed;
+	}
+	mesh.ib.swap(keep);
+	for (auto& draw:mesh.draws) draw.indexCount=uint32_t(mesh.ib.size()/4);
+	return removed;
+}
+
 inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                       const c5r::heightfield::HeightGrid& g, c5r::water::Mesh& out,
                       std::vector<P2>* stockDocks = nullptr, std::vector<uint32_t>* mainStations = nullptr,
-                      std::vector<std::pair<P2, P2>>* connectors = nullptr)
+                      std::vector<std::pair<P2, P2>>* connectors = nullptr,
+                      std::vector<StemRange>* stems = nullptr, std::vector<size_t>* ribbonStarts = nullptr)
 {
 	out = c5r::water::Mesh();
+	if (stems) stems->clear();
+	if (ribbonStarts) ribbonStarts->clear();
 	// Unified river network: thin rivers are generated by the same generator as the
 	// Great River (waterPriority 3) and drawn in the same mesh; the stock EXE river
 	// mesh is not drawn. SP_UNIFIED_RIVERS=0 falls back to the old two-mesh mode.
@@ -1576,11 +2016,14 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 	for (const RiverPath& rp : paths)
 	{
 		const auto sections = BuildBankSections(rp, g);
+		if (ribbonStarts && sections.size()>1) ribbonStarts->push_back(out.vb.size()/32);
 		if (mainStations && rp.waterPriority <= 1) mainStations->push_back(static_cast<uint32_t>(sections.size()));
 		if (connectors && rp.waterPriority == 2 && rp.pts.size() >= 2) connectors->push_back({rp.pts.front(), rp.pts.back()});
 		if (rp.waterPriority == 0) {
+			const auto start=uint32_t(out.vb.size()/32);
 			const auto weights = JunctionBankWeights(rp, sections, paths);
 			AppendRibbon(out, coverage, rp, sections, &weights, nullptr, false);
+			if (stems) stems->push_back({start,uint32_t(out.vb.size()/32),rp.joinsStem});
 		} else {
 			AppendRibbon(out, coverage, rp, sections, nullptr, nullptr, false);
 		}
@@ -1599,40 +2042,356 @@ inline void BuildMesh(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uin
 // Unified network: append the EXE's own thin-river strips (the output of its river pipeline,
 // 32-byte vertices, pass 4) to our generated Great River mesh, so one mesh carries the whole
 // network. At docks, collapse the obsolete dead-end flare under the connector.
-// Like the old weld's kept strips, each vertex is made opaque (uv1.x >= 0.5, the body value of
-// river_alpha_new) and kept above the ground under it: the stock fade-in zone (uv1.x < 0.5)
-// reads as translucent green terrain in our mesh and the stock z can sit under the terrain.
+// Preserve stock alpha and height outside matched caps, including estuaries.
+struct SeamStats {
+	size_t front=0, back=0, tails=0, flips=0, forks=0, patches=0;
+};
 inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water::Mesh& stock,
-                                       const c5r::heightfield::HeightGrid& g, const std::vector<P2>& docks)
+                                       const c5r::heightfield::HeightGrid& g, const std::vector<P2>& docks, SeamStats* stats=nullptr,
+                                       const std::vector<size_t>* ribbonStarts=nullptr)
 {
+	if (stats) *stats={};
 	if (mesh.vb.empty() || mesh.ib.empty()) return 0;
 	if (stock.vb.empty() || stock.ib.empty() || stock.stride != 32) return 0;
 	if (mesh.stride != 32 || mesh.indexFormat != 42) return 0;
 	const size_t nV = stock.vb.size() / 32;
 	const float* sv = reinterpret_cast<const float*>(stock.vb.data());
-	// Stock cross sections are vertex pairs. U rises from 0 at the broad
-	// cap to 0.5 at the body. Match the neck, not the displaced cap tip.
-	std::vector<float> widths(nV, 1.0f);
-	for (size_t i = 0; i + 1 < nV; i += 2) {
-		if (sv[i * 8 + 5] > 0.001f || docks.empty()) continue;
-		size_t end = i;
-		while (end + 3 < nV && sv[(end + 2) * 8 + 5] > sv[end * 8 + 5] &&
-		       sv[end * 8 + 5] < 0.5f) end += 2;
-		if (end == i || sv[end * 8 + 5] < 0.49f) continue;
-		float best = 18.0f;
-		size_t neck = i;
-		for (size_t j = i; j <= end; j += 2) {
-			const float* a = sv + j * 8;
-			if (a[5] < 0.32f) continue;
-			for (const auto& dock : docks) {
-				const float d = std::hypot((a[0]+a[8])*0.5f-dock.x, (a[1]+a[9])*0.5f-dock.y);
-				if (d < best) { best = d; neck = j; }
+	// Stitching rewrites slots of the original triangle list. Refuse a
+	// clipped/deduplicated buffer before changing either vertex or index data.
+	if (stock.vb.size()%64 || (stock.indexFormat!=42 && stock.indexFormat!=57) ||
+	    stock.ib.size()%(stock.indexFormat==57?6:12)) return 0;
+	if (mesh.vb.size()%192 || mesh.ib.size()!=mesh.vb.size()/8) {
+		RNote("Great River: stitch requires original six-vertex quads");
+		return 0;
+	}
+	for (size_t i=0;i<mesh.ib.size()/4;++i) {
+		uint32_t id;
+		std::memcpy(&id,mesh.ib.data()+4*i,4);
+		if (id!=i) { RNote("Great River: stitch requires identity indices before clipping"); return 0; }
+	}
+	const uint32_t base = uint32_t(mesh.vb.size()/32);
+	std::vector<size_t> starts;
+	float* gv = reinterpret_cast<float*>(mesh.vb.data());
+	auto point = [](const float* a) -> P2 {
+		return {(a[0]+a[8])*0.5f,(a[1]+a[9])*0.5f};
+	};
+	auto dist = [](P2 a, P2 b) { return std::hypot(a.x-b.x,a.y-b.y); };
+	if (ribbonStarts) {
+		for (size_t k:*ribbonStarts) {
+			if (k>=base || k%6 || (starts.empty()?k!=0:k<=starts.back())) return 0;
+			starts.push_back(k);
+		}
+		if (starts.empty()) return 0;
+	}
+	for (size_t k=0;k<base;k+=6) {
+		if (std::memcmp(gv+8*k,gv+8*(k+3),32) || std::memcmp(gv+8*(k+2),gv+8*(k+4),32)) {
+			RNote("Great River: malformed ribbon quad at %zu",k);
+			return 0;
+		}
+		if (!k || std::memcmp(gv+8*k,gv+8*(k-1),32) || std::memcmp(gv+8*(k+1),gv+8*(k-4),32)) {
+			if (!ribbonStarts) starts.push_back(k);
+			else if (!std::binary_search(starts.begin(),starts.end(),k)) return 0;
+		}
+	}
+	starts.push_back(base);
+	std::vector<uint8_t> remove(nV,0);
+	SeamStats counts;
+	std::set<size_t> joined, backJoined;
+	std::map<size_t,size_t> frontStop;
+	std::set<size_t> usedDocks, protectedRing;
+	bool back=false;
+	auto stitch = [&](size_t cap, size_t neck, size_t dockIndex, bool tail=false) {
+		if (usedDocks.count(dockIndex) || remove[cap]) return false;
+		const P2 dock=docks[dockIndex];
+		// Match the overlap to its own water strip, including very short
+		// stock rivers whose far end is already fading out.
+		size_t first=base, last=base, cut=neck;
+		float best=8.0f;
+		for (size_t r=1; r<starts.size(); ++r) {
+			const size_t k=starts[r-1];
+			const size_t end=starts[r];
+			if ((back?backJoined:joined).count(k)) continue;
+			const size_t tip=back?end-1:k;
+			if (std::fabs(gv[8*tip+5]-(1-kStockJoinU))>0.002f) continue;
+			const P2 head=back?P2{(gv[8*tip]+gv[8*(end-4)])*.5f,(gv[8*tip+1]+gv[8*(end-4)+1])*.5f}:point(gv+8*k);
+			if (dist(head,dock)>21) continue;
+			for (size_t off=0; off<=34 && (!tail || neck>=off+2); off+=2) {
+				const size_t j=tail?neck-off:neck+off;
+				if ((!tail && j+3>=nV) || remove[j]) break;
+				const float* a=sv+8*j;
+				const float* b=tail?a-16:a+16;
+				if ((tail ? (a[5]<0.5f || b[5]>a[5]) : (a[5]>0.81f || b[5]<a[5])) ||
+				    dist(point(a),point(b))>5) break;
+				const float score=dist(head,point(a));
+				if (score<best) { first=k; last=starts[r]; cut=j; best=score; }
 			}
 		}
-		if (neck == i) continue;
-		for (size_t j = i; j < neck; j += 2)
-			widths[j] = widths[j+1] = BankSmooth(1.0f - float(neck-j) / 12.0f);
-		i = end - 2;
+		if (first==base || remove[cut]) return false;
+		// Opposing docks on a very short strip must retain both seam rings.
+		for (size_t j=(std::min)(cap,cut);j<=(std::max)(cap,cut);j+=2)
+			if (remove[j] || protectedRing.count(j)) return false;
+		const float* a=sv+8*cut;
+		const P2 start=point(a), prev=point(tail?a-16:a+16);
+		const float len=dist(start,prev);
+		if (len<0.01f) return false;
+		const P2 dir{(start.x-prev.x)/len,(start.y-prev.y)/len};
+		// Walk either end inwards without reversing the stored quads.
+		auto station=[&](size_t i){ return back ? last-(i-first) : i; };
+		size_t stop=first+6;
+		while (stop+6<last && dist(point(gv+8*station(stop)),start)<17) stop+=6;
+		if (stop+6>=last || stop-first<18) return false;
+		const P2 finish=point(gv+8*station(stop)), next=point(gv+8*station(stop+6));
+		const float chord=dist(start,finish), dl=dist(finish,next);
+		if (dl<0.001f || chord<8 || chord>25 ||
+		    (finish.x-start.x)*dir.x+(finish.y-start.y)*dir.y<0.15f*chord) return false;
+		const P2 tangent{(next.x-finish.x)/dl,(next.y-finish.y)/dl};
+		const size_t count=(stop-first)/6;
+		const bool reverse=(a[1]-start.y)*dir.x-(a[0]-start.x)*dir.y<0;
+		const bool flip=a[8*int(reverse)+4]<0.5f;
+		const float sign=tail?-1.0f:1.0f;
+		if (back && joined.count(first) && station(stop)<=frontStop[first]) return false;
+		const float phase=a[3]-sign*(gv[station(stop)*8+3]+kUv0AlongPerWorld*chord);
+		// Interpolate each bank with matching end tangents. Reject any
+		// inverted triangle before committing the patch.
+		std::vector<std::array<float,8>> rings(2*(count+1));
+		for (size_t j=0; j<=count; ++j) {
+			const float t=float(j)/count, f=BankSmooth(t);
+			for (int side=0; side<2; ++side) {
+				auto& v=rings[j*2+side];
+				const float* from=a+8*(side^int(reverse));
+				const float* to=gv+8*(station(stop)+(side^int(back)));
+				for (int c=0;c<8;++c) v[c]=from[c]+(to[c]-from[c])*f;
+				const float h=chord*t*(1-t);
+				v[0]+=h*((1-t)*dir.x-t*tangent.x);
+				v[1]+=h*((1-t)*dir.y-t*tangent.y);
+				// Keep ripple phase local, never sweep through the alpha atlas.
+				if (!back) v[3]=from[3]-sign*kUv0AlongPerWorld*chord*t;
+				else v[3]=from[3]+(to[3]-from[3])*t;
+				for (int c : {4,6})
+					v[c]=from[c]+((flip && !back?1-to[c]:to[c])-from[c])*f;
+			}
+		}
+		auto area=[](const std::array<float,8>& x,const std::array<float,8>& y,const std::array<float,8>& z) {
+			return (y[0]-x[0])*(z[1]-x[1])-(y[1]-x[1])*(z[0]-x[0]);
+		};
+		for (size_t j=0;j<count*2;j+=2)
+			if (area(rings[j],rings[j+1],rings[j+3])<=0 || area(rings[j],rings[j+3],rings[j+2])<=0) return false;
+		for (size_t j=tail?cut+2:cap;j<(tail?cap+2:cut);++j) remove[j]=1;
+		usedDocks.insert(dockIndex);
+		protectedRing.insert(cut);
+		counts.tails+=tail;
+		counts.flips+=flip && !back;
+		const int offsets[]={0,1,3,0,3,2};
+		if (back) {
+			++counts.back;
+			backJoined.insert(first);
+			// The opposite end may already own the UV phase and indices.
+			// Reuse its boundary pair and touch only the last count quads.
+			for (size_t j=0;j<count;++j) for (size_t k=0;k<6;++k) {
+				const size_t slot=last-6*(j+1)+k, ring=2*j+3-offsets[k];
+				uint32_t id;
+				if (ring<2) id=base+uint32_t(cut+(ring^size_t(reverse)));
+				else if (ring>=2*count && !joined.count(first))
+					id=uint32_t(station(stop)-(ring%2?1:4));
+				else id=uint32_t(last-6*(ring/2)+1-ring%2);
+				std::memcpy(mesh.ib.data()+slot*4,&id,4);
+				std::memcpy(gv+8*slot,rings[ring].data(),32);
+			}
+			return true;
+		}
+		++counts.front;
+		joined.insert(first);
+		frontStop[first]=stop;
+		for (size_t k=stop;k<last;++k) {
+			float* v=gv+8*k;
+			v[3]=sign*v[3]+phase;
+			if (flip) { v[4]=1-v[4]; v[6]=1-v[6]; }
+			const uint32_t id=uint32_t(k-k%6+offsets[k%6]/2*6+offsets[k%6]%2);
+			const uint32_t ref=id<last?id:uint32_t(last-(id==last?1:4));
+			std::memcpy(mesh.ib.data()+4*k,&ref,4);
+		}
+		for (size_t j=0;j<count;++j) for (size_t k=0;k<6;++k) {
+			const size_t slot=first+j*6+k, ring=2*j+offsets[k];
+			const uint32_t id=ring<2 ? base+uint32_t(cut+(ring^size_t(reverse))) :
+			    uint32_t(first+6*(ring/2)+ring%2);
+			std::memcpy(mesh.ib.data()+slot*4,&id,4);
+			if (ring<2*count) std::memcpy(gv+8*slot,rings[ring].data(),32);
+		}
+		return true;
+	};
+	// Stock cross sections are vertex pairs. U rises from 0 at the broad
+	// cap to 0.5 at the body. Match the neck, not the displaced cap tip.
+	std::vector<float> widths(nV, 1.0f), influence(nV, 0.0f);
+	for (int pass=0;pass<2;++pass) {
+		back=pass!=0;
+		for (size_t i = 0; i + 1 < nV; i += 2) {
+			if (sv[i * 8 + 5] > 0.001f || docks.empty()) continue;
+			size_t end = i;
+			while (end + 3 < nV && sv[(end + 2) * 8 + 5] > sv[end * 8 + 5] &&
+			       sv[end * 8 + 5] < 0.5f) end += 2;
+			if (end == i || sv[end * 8 + 5] < 0.49f) continue;
+			float best = 18.0f;
+			size_t neck = i;
+			size_t matched=docks.size();
+			for (size_t j = i; j <= end; j += 2) {
+				const float* a = sv + j * 8;
+				if (a[5] < 0.32f) continue;
+				for (size_t di=0;di<docks.size();++di) {
+					if (usedDocks.count(di)) continue;
+					const auto& dock=docks[di];
+					const float d = std::hypot((a[0]+a[8])*0.5f-dock.x, (a[1]+a[9])*0.5f-dock.y);
+					if (d < best) { best = d; neck = j; matched = di; }
+				}
+			}
+			if (neck == i) continue;
+			if (stitch(i,neck,matched) || !back || remove[i] || protectedRing.count(i)) { i=end-2; continue; }
+			for (size_t j = i; j < neck; j += 2)
+				widths[j] = widths[j+1] = BankSmooth(1.0f - float(neck-j) / 12.0f);
+			for (size_t j = i; j <= end; j += 2) {
+				const float fade = j <= neck ? 1.0f : 1.0f - BankSmooth(float(j-neck) / float(end-neck));
+				influence[j] = influence[j+1] = fade;
+			}
+			i = end - 2;
+		}
+		// A source-facing dock meets the last pair of a stock strip.
+		for (size_t i=2;i+1<nV && usedDocks.size()<docks.size();i+=2) {
+			if (sv[8*i+5]<0.999f || sv[8*(i-2)+5]>=sv[8*i+5]) continue;
+			for (size_t di=0;di<docks.size();++di)
+				if (dist(point(sv+8*i),docks[di])<18 && stitch(i,i,di,true)) break;
+		}
+	}
+	// Legacy single-edge forks reuse two indices. Multi-row forks are
+	// stitched by the interval triangulator below. Resolve these edges
+	// after stock stitching has established the canonical quad vertices.
+	auto readId=[&](size_t slot) {
+		uint32_t id;
+		std::memcpy(&id,mesh.ib.data()+slot*4,4);
+		return id;
+	};
+	auto samePoint=[&](size_t i,size_t j) {
+		for (int c=0;c<3;++c)
+			if (std::fabs(gv[8*i+c]-gv[8*j+c])>0.001f) return false;
+		return true;
+	};
+	for (size_t r=1;r<starts.size();++r) {
+		const size_t end=starts[r];
+		if (!joined.count(starts[r-1]) || end-starts[r-1]<12) continue;
+		for (size_t q=6;q+6<starts[r-1];q+=6) {
+			const bool left=samePoint(end-1,q+6) && samePoint(end-4,q);
+			const bool right=samePoint(end-1,q+1) && samePoint(end-4,q+7);
+			if (!left && !right) continue;
+			const uint32_t l=readId(left?q+6:q+1), rr=readId(left?q:q+7);
+			if (l>=base || rr>=base || readId(q+5)!=readId(q+6)) continue;
+			std::memcpy(mesh.ib.data()+4*(end-1),&l,4);
+			std::memcpy(mesh.ib.data()+4*(end-4),&rr,4);
+			std::memcpy(mesh.ib.data()+4*(end-2),&rr,4);
+			// Keep the inner tip opaque so the alpha mask cannot cut a slit.
+			gv[8*(left?rr:l)+6]=0.5f;
+			++counts.forks;
+			break;
+		}
+	}
+	// Triangulate the open bank interval against the inlet's last intact
+	// cross section. Keep all trunk triangles and discard the old inlet tip.
+	std::vector<std::pair<size_t,size_t>> cuts;
+	std::vector<uint32_t> fans;
+	auto areaXY=[&](uint32_t a,uint32_t b,uint32_t c) {
+		const float* x=gv+8*a; const float* y=gv+8*b; const float* z=gv+8*c;
+		return (y[0]-x[0])*(z[1]-x[1])-(y[1]-x[1])*(z[0]-x[0]);
+	};
+	for (size_t r=1;r<starts.size();++r) {
+		const size_t end=starts[r], begin=starts[r-1];
+		if (end-begin<72 || !joined.count(begin)) continue;
+		for (size_t q=6;q+6<begin;q+=6) {
+			const bool left=samePoint(end-4,q);
+			if (!left && !samePoint(end-1,q+1)) continue;
+			const size_t side=left?0:1;
+			size_t hi=q+12;
+			while (hi<begin && hi<=q+240 && !samePoint(left?end-1:end-4,hi+side)) hi+=6;
+			if (hi>=begin || hi>q+240) continue;
+			const auto boundary=std::upper_bound(starts.begin(),starts.end(),q);
+			if (boundary==starts.end() || *boundary<=hi+6 || *(boundary-1)==q) continue;
+			std::vector<uint32_t> rim;
+			for (size_t j=q;j<=hi;j+=6) rim.push_back(readId(j+side));
+			if (*std::max_element(rim.begin(),rim.end())>=base) continue;
+			if (!left) std::reverse(rim.begin(),rim.end());
+			const size_t cut=end-60;
+			for (size_t tip=end-6;tip>=cut;tip-=6) {
+				// Trace both curved sides and every intervening trunk vertex.
+				std::vector<uint32_t> poly{readId(cut)};
+				for (size_t j=cut;j<=tip;j+=6) poly.push_back(readId(j+1));
+				poly.insert(poly.end(),rim.begin(),rim.end());
+				for (size_t j=tip;j>cut;j-=6) poly.push_back(readId(j));
+				if (*std::max_element(poly.begin(),poly.end())>=base) break;
+				// Minimize the worst triangle over the whole inlet. A greedy
+				// ear choice can leave one large closing fan or a sliver.
+				// The boundary is ordered; a valid split must give positive
+				// winding in both sub-polygons and the joining triangle.
+				const size_t n=poly.size();
+				const float invalid=1e30f;
+				std::vector<float> cost(n*n,invalid);
+				std::vector<size_t> split(n*n,n);
+				auto length2=[&](uint32_t a,uint32_t b) {
+					const float x=gv[8*a]-gv[8*b],y=gv[8*a+1]-gv[8*b+1];
+					return x*x+y*y;
+				};
+				for (size_t i=1;i<n;++i) cost[(i-1)*n+i]=0;
+				for (size_t span=2;span<n;++span) for (size_t i=0;i+span<n;++i) {
+					const size_t j=i+span;
+					for (size_t k=i+1;k<j;++k) {
+						const float sub=(std::max)(cost[i*n+k],cost[k*n+j]);
+						if (sub>=cost[i*n+j]) continue;
+						const uint32_t a=poly[i],b=poly[k],c=poly[j];
+						if (a<begin && b<begin && c<begin) continue;
+						const float twice=areaXY(a,b,c);
+						if (twice<=0.02f) continue;
+						const float shape=(length2(a,b)+length2(b,c)+length2(c,a))/twice;
+						const float score=(std::max)(sub,twice+0.45f*shape);
+						if (score<cost[i*n+j]) {
+							cost[i*n+j]=score;
+							split[i*n+j]=k;
+						}
+					}
+				}
+				if (split[n-1]==n) continue;
+				std::vector<uint32_t> patch;
+				std::vector<std::pair<size_t,size_t>> work{{0,n-1}};
+				while (!work.empty()) {
+					const auto interval=work.back();
+					work.pop_back();
+					const size_t i=interval.first,j=interval.second,k=split[i*n+j];
+					patch.insert(patch.end(),{poly[i],poly[k],poly[j]});
+					if (k>i+1) work.emplace_back(i,k);
+					if (j>k+1) work.emplace_back(k,j);
+				}
+				// Stems with no source dock still use independent triangles.
+				// Canonicalize both sides, including the adjacent end quads.
+				for (size_t j=q-6;j<=hi;j+=6) {
+					const uint32_t ids[]={readId(j),readId(j+1),readId(j+7),
+					                      readId(j),readId(j+7),readId(j+6)};
+					std::memcpy(mesh.ib.data()+4*j,ids,sizeof(ids));
+				}
+				for (size_t j=1;j+1<rim.size();++j) gv[8*rim[j]+6]=0.5f;
+				cuts.push_back({cut,end});
+				++counts.patches;
+				fans.insert(fans.end(),patch.begin(),patch.end());
+				break;
+			}
+			break;
+		}
+	}
+	if (!cuts.empty()) {
+		size_t next=0;
+		size_t src=0;
+		for (auto cut:cuts) {
+			std::memmove(mesh.ib.data()+4*next,mesh.ib.data()+4*src,4*(cut.first-src));
+			next+=cut.first-src;
+			src=cut.second;
+		}
+		std::memmove(mesh.ib.data()+4*next,mesh.ib.data()+4*src,4*(base-src));
+		next+=base-src;
+		mesh.ib.resize(4*(next+fans.size()));
+		std::memcpy(mesh.ib.data()+4*next,fans.data(),4*fans.size());
 	}
 	auto groundZ = [&](float x, float y) -> float {
 		if (g.h.empty() || g.samplesX == 0) return -1e30f;
@@ -1649,28 +2408,39 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		float* o = vbuf.data() + i * 8;
 		const float* in = sv + i * 8;
 		std::memcpy(o, in, 32);
+		if (!influence[i]) continue;
 		if (widths[i] < 1.0f) {
 			const float* other = sv + (i ^ 1) * 8;
 			for (int k = 0; k < 3; ++k)
 				o[k] += (other[k] - in[k]) * (0.5f * (1.0f - widths[i]));
 		}
-		if (o[5] < 0.5f) o[5] = 0.5f;                       // uv1.x: opaque body value
+		if (o[5] < 0.5f) o[5] += influence[i] * (0.5f - o[5]);
 		const float gz = groundZ(o[0], o[1]) + 0.12f;
-		if (gz > -1e20f && o[2] < gz) o[2] = gz;            // stay above the terrain
+		if (gz > -1e20f && o[2] < gz) o[2] += influence[i] * (gz - o[2]);
 	}
 	const uint8_t* vp = reinterpret_cast<const uint8_t*>(vbuf.data());
 	mesh.vb.insert(mesh.vb.end(), vp, vp + vbuf.size() * 4);
 	const bool idx16 = stock.indexFormat == 57;
 	const size_t nidx = idx16 ? stock.ib.size() / 2 : stock.ib.size() / 4;
 	mesh.ib.reserve(mesh.ib.size() + nidx * 4);
-	for (size_t i = 0; i < nidx; ++i) {
-		uint32_t v = 0;
-		if (idx16) { uint16_t t = 0; std::memcpy(&t, stock.ib.data() + i * 2, 2); v = t; }
-		else std::memcpy(&v, stock.ib.data() + i * 4, 4);
-		v += baseVertex;
-		const uint8_t* p = reinterpret_cast<const uint8_t*>(&v);
-		mesh.ib.insert(mesh.ib.end(), p, p + 4);
+	for (size_t i=0; i+2<nidx; i+=3) {
+		uint32_t tri[3]={};
+		bool skip=false;
+		for (size_t k=0;k<3;++k) {
+			const size_t bytes=idx16 ? 2 : 4;
+			std::memcpy(&tri[k],stock.ib.data()+(i+k)*bytes,bytes);
+			if (tri[k]>=nV || remove[tri[k]]) skip=true;
+			tri[k]+=baseVertex;
+		}
+		if (skip) continue;
+		const auto* p=reinterpret_cast<const uint8_t*>(tri);
+		mesh.ib.insert(mesh.ib.end(),p,p+sizeof(tri));
 	}
+	if (stats) *stats=counts;
+	for (size_t i=0;i<docks.size();++i)
+		if (!usedDocks.count(i)) RNote("Great River: unmatched dock %zu at (%.2f,%.2f)",i,docks[i].x,docks[i].y);
+	RNote("Great River: docks=%zu front=%zu back=%zu stockTail=%zu flips=%zu forks=%zu patches=%zu",
+	      docks.size(),counts.front,counts.back,counts.tails,counts.flips,counts.forks,counts.patches);
 	for (auto& d : mesh.draws) d.indexCount = static_cast<uint32_t>(mesh.ib.size() / 4);
 	return nV;
 }
@@ -1681,9 +2451,30 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 //                                (main stems and connectors; thin rivers come from
 //                                the separate stock-river dump next to it)
 //   river-snapshot-latest.bin    terrain heights (uint16, every 2nd sample)
-// Called from updateGreatRiver on a new load / mask change only.
+//   river-snapshot-latest.mesh   final buffers passed to setGreatRiverMesh
+// The mesh tag distinguishes successive edits within one field load.
+inline bool WriteFinalRiverMesh(uint32_t tag, const c5r::water::Mesh& finalMesh)
+{
+	const auto& mesh=finalMesh;
+	wchar_t exePath[MAX_PATH] = {};
+	const DWORD en = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+	if (en == 0 || en >= MAX_PATH) return false;
+	std::wstring dir(exePath, en);
+	const size_t slash = dir.find_last_of(L"\\/");
+	if (slash == std::wstring::npos) return false;
+	dir.resize(slash);
+	FILE* raw = nullptr;
+	if (_wfopen_s(&raw, (dir + L"\\river-snapshot-latest.mesh").c_str(), L"wb") || !raw) return false;
+	const uint32_t header[] = {tag, uint32_t(mesh.vb.size()), uint32_t(mesh.ib.size())};
+	const bool ok = fwrite(header, sizeof(header), 1, raw) == 1 &&
+	    fwrite(mesh.vb.data(), 1, mesh.vb.size(), raw) == mesh.vb.size() &&
+	    fwrite(mesh.ib.data(), 1, mesh.ib.size(), raw) == mesh.ib.size();
+	if (fclose(raw) || !ok) return false;
+	return true;
+}
+
 inline bool WriteRiverSnapshot(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                               const c5r::heightfield::HeightGrid& g, uint32_t tag)
+                               const c5r::heightfield::HeightGrid& g, uint32_t tag, const c5r::water::Mesh* finalMesh = nullptr, uint32_t meshTag = 0)
 {
 	if (!recs || !g.h.size() || !g.samplesX || !g.samplesY) return false;
 	wchar_t exePath[MAX_PATH] = {};
@@ -1695,6 +2486,8 @@ inline bool WriteRiverSnapshot(const SrvFeed::PlotRecord* recs, size_t n, uint32
 	dir.resize(slash);
 	const std::wstring jpath = dir + L"\\river-snapshot-latest.json";
 	const std::wstring bpath = dir + L"\\river-snapshot-latest.bin";
+	if (!meshTag) meshTag=tag;
+	if (finalMesh && !WriteFinalRiverMesh(meshTag,*finalMesh)) return false;
 	const uint32_t st = 2;
 	{
 		FILE* f = nullptr;
@@ -1712,6 +2505,8 @@ inline bool WriteRiverSnapshot(const SrvFeed::PlotRecord* recs, size_t n, uint32
 	if (_wfopen_s(&f, jpath.c_str(), L"wb") != 0 || !f) return false;
 	fprintf(f, "{\n\"tag\":%u,\"stride\":%u,\"mapW\":%u,\"mapH\":%u,\"samplesX\":%u,\"samplesY\":%u,",
 	        tag, st, w, h, g.samplesX, g.samplesY);
+	fprintf(f, "\"meshTag\":%u,",meshTag);
+	fprintf(f, "\"worldWidth\":%.9g,\"meshStage\":\"final\",\"terrainStage\":\"preCarve\",",c5r::arc::worldWidth(g));
 	fprintf(f, "\"sx\":%.6f,\"sy\":%.6f,\"sz\":%.6f,\"ox\":%.6f,\"oy\":%.6f,\"waterZ\":%.6f,\"wrapX\":%d,\"terrainBytes\":%zu,\n\"paths\":[\n",
 	        g.sx, g.sy, g.sz, g.ox, g.oy, g.waterZ, (int)g.wrapX, g.h.size() * 2);
 	for (size_t pi = 0; pi < paths.size(); ++pi) {
@@ -1723,6 +2518,20 @@ inline bool WriteRiverSnapshot(const SrvFeed::PlotRecord* recs, size_t n, uint32
 			        sec[k].scale, sec[k].surfaceZ, sec[k].leftFactor, sec[k].rightFactor);
 		fprintf(f, "]}%s\n", pi + 1 < paths.size() ? "," : "");
 	}
+	fprintf(f, "],\"plots\":[");
+	bool first = true;
+	for (size_t i = 0; i < n; ++i) {
+		const auto& r = recs[i];
+		const bool river = IsGreatRiver(r);
+		if (!river && !r.riverEdges && r.plotType != 3) continue;
+		float xy[2];
+		c5r::arc::plotToWorldXY(g, int(i%w), int(i/w), xy);
+		fprintf(f,"%s[%zu,%zu,%d,%d,%d,%.3f,%.3f]", first?"":",", i%w,i/w,int(river),int(r.riverEdges),int(r.plotType),xy[0],xy[1]);
+		first = false;
+	}
+	fprintf(f, "],\"bankTerrain\":[");
+	for (size_t i=0;i<n;++i)
+		fprintf(f,"%s[%d,%d,%d]",i?",":"",int(recs[i].terrain),int(recs[i].plotType),int(recs[i].known));
 	fprintf(f, "]}\n");
 	fclose(f);
 	return true;
@@ -1732,7 +2541,8 @@ inline bool WriteRiverSnapshot(const SrvFeed::PlotRecord* recs, size_t n, uint32
 // is shallow; the visible shoulder rises from the ribbon edge to the original
 // terrain at the outer radius.
 inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                         c5r::heightfield::HeightGrid& g, const std::vector<int>* mainStarts = nullptr)
+                         c5r::heightfield::HeightGrid& g, const std::vector<int>* mainStarts = nullptr,
+                         std::unordered_map<size_t,uint32_t>* original = nullptr)
 {
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
 	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
@@ -1773,43 +2583,42 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	}
 	const auto wetCells = BuildGreatHexes(recs, w, h, g, false, &receivers);
 	std::vector<Seg> segs;
-	float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
 	int mainIdx = 0;
 	for (const RiverPath& rp : paths) {
-		// Only the Great River stems (and wide branches) are carved. The short
-		// connector ribbons that merge into the main at a tributary dock are not:
-		// their END overlaps the main stem and carving along them left a triangular
-		// dip in the terrain at every junction. The local weld patch will reuse the
-		// main channel's own bed at the junction instead.
-		if (rp.waterPriority > 1) continue;
+		// Include connectors in the bed, without consuming a main weld offset.
+		if (rp.waterPriority > 2) continue;
 		const auto sections = BuildBankSections(rp, g);
 		int start = 0;
-		if (mainStarts && mainIdx < static_cast<int>(mainStarts->size())) {
+		if (rp.waterPriority <= 1 && mainStarts && mainIdx < static_cast<int>(mainStarts->size())) {
 			start = (std::max)(0, (std::min)((*mainStarts)[mainIdx], static_cast<int>(sections.size()) - 1));
 		}
-		++mainIdx;
+		if (rp.waterPriority <= 1) ++mainIdx;
+		// Approximate dry end caps with a short taper. Never extend into
+		// the receiving lake/sea or beyond a clipped welded inlet.
+		auto cap=[&](BankSection edge,float sign) {
+			BankSection tip=edge;
+			tip.centre.x+=sign*edge.normal.y*5;
+			tip.centre.y-=sign*edge.normal.x*5;
+			tip.scale*=0.18f;
+			if (sign<0) segs.push_back({tip,edge,false});
+			else segs.push_back({edge,tip,false});
+		};
+		if (sections.size()>1 && rp.waterPriority==0) {
+			if (!start && !rp.frontWater) cap(sections.front(),-1);
+			if (!rp.backWater && !rp.joinsStem) cap(sections.back(),1);
+		}
 		for (size_t i = static_cast<size_t>(start); i + 1 < sections.size(); ++i) {
 			const P2& a = sections[i].centre;
 			const P2& b = sections[i + 1].centre;
 			const bool mouth = (rp.frontWater && std::hypot(a.x - sections.front().centre.x, a.y - sections.front().centre.y) < kMouthFlareLen) ||
 			                   (rp.backWater && std::hypot(b.x - sections.back().centre.x, b.y - sections.back().centre.y) < kMouthFlareLen);
 			segs.push_back({sections[i], sections[i + 1], mouth});
-			minx = (std::min)(minx, (std::min)(a.x, b.x));
-			maxx = (std::max)(maxx, (std::max)(a.x, b.x));
-			miny = (std::min)(miny, (std::min)(a.y, b.y));
-			maxy = (std::max)(maxy, (std::max)(a.y, b.y));
 		}
 	}
 	if (segs.empty()) return false;
 	// The loop also fills the old thin-river trough (below the sea plane) inside the
 	// Great River plots: it reaches wider than the bank slope.
 	static const float kTroughFillBand = 60.0f;
-	minx -= kTroughFillBand; maxx += kTroughFillBand;
-	miny -= kTroughFillBand; maxy += kTroughFillBand;
-	const int c0 = std::max(0, static_cast<int>(std::floor((minx + g.ox) / g.sx)) - 1);
-	const int c1 = std::min(static_cast<int>(g.samplesX) - 1, static_cast<int>(std::ceil((maxx + g.ox) / g.sx)) + 1);
-	const int r0 = std::max(0, static_cast<int>(std::floor((miny + g.oy) / g.sy)) - 1);
-	const int r1 = std::min(static_cast<int>(g.samplesY) - 1, static_cast<int>(std::ceil((maxy + g.oy) / g.sy)) + 1);
 	bool changed = false;
 	// ---- Repair the old EXE thin-river valley inside the Great River plots ----
 	// The map's terrain was generated with a thin river there: its valley/painted
@@ -1817,9 +2626,11 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 	// thin river is replaced by the Great River. Inside every Great River hex, away
 	// from our own bank slope, restore the samples to the tile's normal ground
 	// material and height (taken from the parts of the tile far from the river).
-	auto distToRiver = [&](float px, float py) {
+	std::vector<const Seg*> localSegments;
+	auto distToRiver = [&](float px, float py, bool& mouth) {
 		float dmin2 = 1e30f;
-		for (const Seg& sg : segs) {
+		for (const Seg* candidate : localSegments) {
+			const Seg& sg=*candidate;
 			const P2& a = sg.a.centre; const P2& b = sg.b.centre;
 			const float dx = b.x - a.x, dy = b.y - a.y;
 			const float dd = dx * dx + dy * dy;
@@ -1827,14 +2638,23 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			t = (std::min)(1.0f, (std::max)(0.0f, t));
 			const float ex = a.x + t * dx - px, ey = a.y + t * dy - py;
 			const float d2 = ex * ex + ey * ey;
-			if (d2 < dmin2) dmin2 = d2;
+			if (d2 < dmin2) { dmin2 = d2; mouth=sg.mouth; }
 		}
 		return std::sqrt(dmin2);
 	};
 	const bool haveMat = g.mat.size() == g.h.size();
+	auto remember=[&](size_t idx) {
+		if (original) original->emplace(idx,uint32_t(g.h[idx]) | (haveMat ? uint32_t(g.mat[idx])<<16 : 0u));
+	};
+	// BuildGreatHexes emits the same row-major great plots. Each
+	// histogram and restore is confined to the disjoint inner footprint
+	// (25.5 units on each axis vs 64 x 55.4 centre spacing).
+	std::vector<int> materials(cells.size(),-1);
+	size_t ordinal=0;
 	for (uint32_t ty = 0; ty < h; ++ty) {
 		for (uint32_t tx = 0; tx < w; ++tx) {
 			if (!IsGreatRiver(recs[static_cast<size_t>(ty) * w + tx])) continue;
+			const size_t cellIndex=ordinal++;
 			float cw[2];
 			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(tx), static_cast<int32_t>(ty), cw);
 			const float tcx = cw[0], tcy = cw[1];
@@ -1900,6 +2720,32 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 			} else {
 				for (int k = 0; k < 256; ++k) if (matHist[k] > bestM) { bestM = matHist[k]; normalMat = static_cast<uint8_t>(k); }
 			}
+			struct DockSample { float x,y,core,radius; };
+			std::vector<DockSample> nearby;
+			for (const auto& path : paths) {
+				if (path.waterPriority != 2) continue;
+				for (size_t k = 0; k < path.pts.size(); ++k) {
+					P2 q = path.pts[k];
+					const float half = kRibbonHalfWidth * path.scale[k];
+					const float radius = half + 3.0f;
+					if (g.wrapX) {
+						const float period = g.samplesX * g.sx;
+						q.x -= period * std::round((q.x-tcx)/period);
+					}
+					if (std::fabs(q.x-tcx) <= R+radius && std::fabs(q.y-tcy) <= R+radius)
+						nearby.push_back({q.x,q.y,(std::max)(2.0f, half*0.7f),radius});
+				}
+			}
+			if (haveMat) materials[cellIndex]=normalMat;
+			// Reject only segments whose bounds cannot reach this tile.
+			localSegments.clear();
+			const float reach=R+kTroughFillBand+12.f;
+			for (const Seg& seg:segs) {
+				const P2 a=seg.a.centre,b=seg.b.centre;
+				if ((std::max)(a.x,b.x)<tcx-reach || (std::min)(a.x,b.x)>tcx+reach ||
+				    (std::max)(a.y,b.y)<tcy-reach || (std::min)(a.y,b.y)>tcy+reach) continue;
+				localSegments.push_back(&seg);
+			}
 			// 2. restore the old valley away from our own bank slope
 			for (int r = tr0; r <= tr1; ++r) {
 				const float py = r * g.sy - g.oy;
@@ -1908,105 +2754,131 @@ inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, 
 					const float ddx = (px - tcx) / 34.0f, ddy = (py - tcy) / 34.0f;
 					const float ax = std::fabs(ddx), ay = std::fabs(ddy);
 					if (ax > 0.75f || ay > 0.75f || ax + ay * 0.577f > 0.85f) continue;
-					const float d = distToRiver(px, py);
-					if (d > kTroughFillBand + 12.0f) continue;
 					const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
 					uint16_t& hv = g.h[idx];
-					if ((hv >> 8) * g.sz < g.waterZ + 0.3f || (hv >> 8) >= normalByte) continue;
+					if ((hv >> 8) >= normalByte) continue;
+					bool mouth=false;
+					const float d = distToRiver(px, py, mouth);
+					if (d > kTroughFillBand + 12.0f) continue;
+					// Restore inland depressions before both raster passes. Never
+					// raise the receiving shore or the bed of a real mouth.
+					const bool submerged=(hv >> 8)*g.sz < g.waterZ+0.3f;
+					if (submerged && (mouth || !InGreatTile(cells,px,py) || InGreatTile(wetCells,px,py))) continue;
+					remember(idx);
 					bool ch = false;
 					// The old thin river painted this tile's valley (flood plain material). Restore the
 					// ground material everywhere in the tile, including beside/under our own ribbon: the
 					// carve below then shapes the native channel, so the green paint must not survive.
 					if (haveMat && g.mat[idx] != normalMat) { g.mat[idx] = normalMat; ch = true; }
-					// Raise the dry old valley floor; sea/lake beds and the submerged trough are left to the
-					// carve loop below (which floors them to the bed floor).
-					if (hv < normalH) { hv = normalH; ch = true; }
+					// Restore the old valley before cutting the new bed.
+					// A connector follows the original valley. Keep its core open
+					// and feather the restored height into the surrounding bank.
+					// Avoid a raised plateau at the old rectangular restoration boundary.
+					const float edge = (std::max)((std::max)(ax,ay)/0.75f, (ax+ay*0.577f)/0.85f);
+					float fill = BankSmooth((1.0f-edge)*(submerged?5.f:3.f));
+					for (const auto& q : nearby) {
+						const float dx = px-q.x, dy = py-q.y;
+						if (std::fabs(dx) > q.radius || std::fabs(dy) > q.radius) continue;
+						fill = (std::min)(fill, BankSmooth((std::hypot(dx,dy)-q.core)/(q.radius-q.core)));
+					}
+					if (hv < normalH && fill > 0) {
+						hv += static_cast<uint16_t>((normalH-hv)*fill + 0.5f);
+						ch = true;
+					}
 					if (ch) changed = true;
 				}
 			}
 		}
 	}
-	for (int r = r0; r <= r1; ++r) {
-		const float py = r * g.sy - g.oy;
-		for (int c = c0; c <= c1; ++c) {
-			uint16_t& hv = g.h[static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c)];
-			const float px = c * g.sx - g.ox;
-			if (cells.empty()) continue;
-			const bool inTile = InGreatTile(cells, px, py);
-			const bool receiver = !inTile && InGreatTile(wetCells, px, py);
-			if (!inTile && !receiver && !inOrNearGreatTile(px, py, kCarveOuterRadius)) continue;
-			float dmin2 = 1e30f;
-			size_t bestSeg = 0;
-			float bestT = 0.0f;
-			for (size_t si = 0; si < segs.size(); ++si) {
-				const P2& a = segs[si].a.centre;
-				const P2& b = segs[si].b.centre;
-				const float dx = b.x - a.x, dy = b.y - a.y;
-				const float dd = dx * dx + dy * dy;
-				float t = dd > 1e-9f ? ((px - a.x) * dx + (py - a.y) * dy) / dd : 0.0f;
-				t = std::min(1.0f, std::max(0.0f, t));
-				const float ex = a.x + t * dx - px, ey = a.y + t * dy - py;
-				const float d2 = ex * ex + ey * ey;
-				if (d2 < dmin2) { dmin2 = d2; bestSeg = si; bestT = t; }
-			}
-			if (dmin2 > kTroughFillBand * kTroughFillBand) continue;
-			const float d = std::sqrt(dmin2);
-			const float origZ = hv * g.sz / 255.0f;
-			const Seg& bs = segs[bestSeg];
-			// Never backfill the receiving lake or sea as an obsolete trough.
-			if (bs.mouth && (hv >> 8) * g.sz <= g.waterZ) continue;
-			const float waterZ = bs.a.surfaceZ + (bs.b.surfaceZ - bs.a.surfaceZ) * bestT;
-			// The drawn terrain height is the sample's high byte at g.sz per step,
-			// so floor the bed in high-byte units and keep that drawn floor below
-			// the river surface here. Inland the floor sits kCarveFloorLift above
-			// the water plane (the sea surface with its waves stays below it);
-			// near the mouth the surface tapers to the sea and the floor follows
-			// so the water still has a bed to sit in.
-			const float floorWorld =
-			    (std::min)(g.waterZ + kCarveFloorLift, waterZ - kCarveUnderSurface - 0.04f);
-			uint16_t floorByte = static_cast<uint16_t>(
-			    (std::min)(65535.0, static_cast<double>(std::ceil(floorWorld / g.sz))));
-			// Rendering uses the high byte, while heightAtSample reads the packed
-			// value divided by 255. Leave room for both and for station rounding.
-			if (floorByte > 0 && floorByte * (256.0f / 255.0f) * g.sz > waterZ - kCarveUnderSurface) --floorByte;
-			const uint16_t floorU16 = static_cast<uint16_t>(floorByte << 8);
-			if (hv < floorU16) {
-				// The EXE carved the old thin-river channel (and its wide dead-end
-				// flare) below the sea plane; with the thin river replaced by the Great
-				// River, the global sea plane showed through it as green patches inside
-				// the Great River plots. Fill that old trough up to the bed floor so the
-				// sea plane no longer shows; the live thin rivers outside are untouched.
-				if (inTile && d <= kTroughFillBand) { hv = floorU16; changed = true; }
-				continue;   // water / shoreline: never carve below the floor
-			}
-			const float weight = bs.mouth && (inTile || receiver) ? 1.0f : CoastCarveWeight(hv, g);
-			if (weight <= 0.0f) continue;
-			// Match the ribbon's linear interpolation between section widths,
-			// including the independent left/right bank factors. Use the side
-			// of the nearest section the sample lies on.
-			const float adx = bs.b.centre.x - bs.a.centre.x, ady = bs.b.centre.y - bs.a.centre.y;
-			const float alen = std::sqrt(adx * adx + ady * ady);
-			const float anx = alen > 1e-6f ? -ady / alen : 0.0f, any = alen > 1e-6f ? adx / alen : 1.0f;
-			const float lat = (px - (bs.a.centre.x + adx * bestT)) * anx +
-			                  (py - (bs.a.centre.y + ady * bestT)) * any;
-			const float factor = lat >= 0.0f
-			    ? bs.a.leftFactor + (bs.b.leftFactor - bs.a.leftFactor) * bestT
-			    : bs.a.rightFactor + (bs.b.rightFactor - bs.a.rightFactor) * bestT;
-			const float sc = (bs.a.scale + (bs.b.scale - bs.a.scale) * bestT) * factor;
-			if (d >= kCarveOuterRadius * sc) continue;
-			// Outside the Great River plots only the outer bank slope is allowed
-			// (never the bed or the waterline), so a foreign tile is never sunk
-			// under water but the bank slope continues smoothly across the edge.
-			if (!inTile && !(receiver && bs.mouth) && d <= kRibbonHalfWidth * sc) continue;
-			const float inside = (lat >= 0 ? 1.0f : -1.0f) * (bs.a.bend + (bs.b.bend - bs.a.bend) * bestT);
-			const float destZ = BankCarveZ(d, sc, waterZ, origZ, floorByte * g.sz, inside);
-			if (destZ >= origZ) continue;
-			const float z = origZ + (destZ - origZ) * weight;
-			const long nh = static_cast<long>(z * 255.0f / g.sz + 0.5f);
-			uint16_t nv = static_cast<uint16_t>(nh < 0 ? 0 : (nh > 65535 ? 65535 : nh));
-			if (nv < floorU16) nv = floorU16;
-			if (nv != hv) { hv = nv; changed = true; }
+	// List A establishes the profile once per covered sample. List B uses
+	// that completed surface, including at overlaps between different paths.
+	struct Vertex { float x,y,z,across,weight; };
+	struct Sample { uint16_t original, target; bool core; };
+	std::unordered_map<size_t,Sample> touched;
+	const float units=255.0f/g.sz;
+	auto packed=[](float v) {return uint16_t((std::max)(0.f,(std::min)(65535.f,v)));};
+	auto vertex=[&](const BankSection& s,int side,bool outer=false) {
+		float offset=side>0?s.leftHalf():side<0?-s.rightHalf():0;
+		if (outer) offset+=side*15.f;
+		return Vertex{(s.centre.x+offset*s.normal.x+g.ox)/g.sx,
+		              (s.centre.y+offset*s.normal.y+g.oy)/g.sy,
+		              s.surfaceZ*units,float(side),outer?0.f:1.f};
+	};
+	for (int pass=0;pass<2;++pass) {
+		for (const Seg& seg:segs) {
+			auto triangle=[&](Vertex a,Vertex b,Vertex c) {
+				const float bx=b.x-a.x,by=b.y-a.y,cx=c.x-a.x,cy=c.y-a.y;
+				const float det=bx*cy-by*cx;
+				if (std::fabs(det)<1e-6f) return;
+				int x0=int(std::ceil((std::min)({a.x,b.x,c.x})));
+				int x1=int(std::floor((std::max)({a.x,b.x,c.x})));
+				int y0=(std::max)(0,int(std::ceil((std::min)({a.y,b.y,c.y}))));
+				int y1=(std::min)(int(g.samplesY)-1,int(std::floor((std::max)({a.y,b.y,c.y}))));
+				if (x1-x0>int(g.samplesX)/2) return;
+				for (int y=y0;y<=y1;++y) for (int x=x0;x<=x1;++x) {
+					const float u=((x-a.x)*cy-(y-a.y)*cx)/det;
+					const float v=(bx*(y-a.y)-by*(x-a.x))/det;
+					const float t=1-u-v;
+					if ((std::min)({u,v,t})< -1e-5f) continue;
+					int col=x;
+					if (g.wrapX) {int period=int(g.samplesX); col=(x%period+period)%period;}
+					if (col<0 || col>=int(g.samplesX)) continue;
+					const size_t idx=size_t(y)*g.samplesX+col;
+					const float px=col*g.sx-g.ox,py=y*g.sy-g.oy;
+					const GreatHex* owner=ContainingGreatTile(cells,px,py);
+					const bool in=owner!=nullptr;
+					const bool receiver=seg.mouth && InGreatTile(wetCells,px,py);
+					uint16_t& h=g.h[idx];
+					if ((!in && (h>>8)*g.sz<=g.waterZ) || (seg.mouth && (h>>8)*g.sz<=g.waterZ)) continue;
+					const float z=t*a.z+u*b.z+v*c.z;
+					float w=(std::min)(1.f,(std::max)(0.f,t*a.weight+u*b.weight+v*c.weight));
+					if (!in && !receiver) {
+						if (!pass || w>=0.99999f || !inOrNearGreatTile(px,py,kCarveOuterRadius)) continue;
+						w*=CoastCarveWeight(h,g);
+					}
+					if (w<=0) continue;
+					remember(idx);
+					auto it=touched.emplace(idx,Sample{h,h,false}).first;
+					auto& sample=it->second;
+					if (!pass) {
+						if (sample.core) continue;
+						sample.core=true;
+						h=sample.target=packed(ProfileHeight(h,z,w));
+						// SP64 has terrain material IDs rather than the EXE's
+						// auxiliary type table. Use the local dry plateau material.
+						if (haveMat && in && h<=0x88B8 && !receiver) {
+							const int local=materials[size_t(owner-cells.data())];
+							if (local<0) continue;
+							const auto selected=uint8_t(local);
+							changed |= g.mat[idx]!=selected;
+							g.mat[idx]=selected;
+						}
+						continue;
+					}
+					// The exact B.w3 slots remain unknown. Reconstruct a
+					// symmetric depth from signed barycentric bank coordinates.
+					const float across=t*a.across+u*b.across+v*c.across;
+					// Never expose the global ocean plane under an inland bed.
+					const float safe=(std::min)(std::ceil((g.waterZ+kCarveFloorLift)/g.sz)*256.f,
+					                            z-(kCarveUnderSurface+0.04f)*units);
+					sample.target=(std::min)(sample.target,packed(LowerBed(h,z,w,1-std::fabs(across),safe)));
+				}
+			};
+			auto strip=[&](Vertex p,Vertex q,Vertex r,Vertex s) {
+				triangle(p,q,s); triangle(p,s,r);
+			};
+			const auto& a=seg.a; const auto& b=seg.b;
+			const auto l=vertex(a,1),L=vertex(b,1),r=vertex(a,-1),R=vertex(b,-1);
+			// Keep identical core triangles and edge ownership in both passes.
+			if (pass) strip(vertex(a,1,true),vertex(b,1,true),l,L);
+			strip(l,L,vertex(a,0),vertex(b,0));
+			strip(vertex(a,0),vertex(b,0),r,R);
+			if (pass) strip(r,R,vertex(a,-1,true),vertex(b,-1,true));
 		}
+	}
+	for (const auto& entry:touched) {
+		g.h[entry.first]=entry.second.target;
+		changed |= entry.second.original!=entry.second.target;
 	}
 	return changed;
 }

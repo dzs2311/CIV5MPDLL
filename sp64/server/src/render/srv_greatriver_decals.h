@@ -1,13 +1,5 @@
-// srv_greatriver_decals.h - riverbank decal strips for the Great River.
-//
-// The bank is drawn with the vanilla riverbank textures as a terrain decal along
-// the same centre paths as the water ribbon and the carved channel.  The strip
-// spans from the water edge (kRibbonHalfWidth) out to the bank top
-// (kCarveOuterRadius).  Slots are albedo / height / spec: the stock river bed
-// pairing, riverbank_D and grey.dds, plus the engine's neutral
-// blank_texture.dds as spec.  V=1 at the water edge (the opaque lower part of
-// riverbank_d.dds), V=0 at the land side (its transparent top), matching the
-// stock riverbank decal's UV range; U advances one repeat per 64 world units.
+// Terrain decals follow each bank independently. V samples the feathered
+// half of the existing soil textures. U advances by world arc length.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -31,24 +23,19 @@ namespace srvrender { namespace greatriver {
 
 struct BankRawVertex { float x, y, u, v; };
 
-// Use the stock mapping: the top of riverbank_d.dds is transparent and blends
-// into the terrain, while the lower part shows the soil bank.
-static const float kVWaterEdge = 1.0f;
-// riverbank_d.dds is 2048 x 256: U runs along the river, V across the bank, and
-// the top 60% of the image (V < ~0.62) is alpha 0, fading to the opaque soil at
-// V = 1. The land edge must reach the transparent part so the outer edge of the
-// strip fades into the terrain instead of ending on a hard (47% opaque) cut.
-static const float kVLandEdge = 0.56f;
+// Keep the dense soil below the water fade, exposing the feathered margin on land.
+static const float kVWaterEdge = 0.78f;
+static const float kVLandEdge = 0.54f;
 static const float kBankTextureWidth = 2048.0f;
 static const float kBankTextureHeight = 256.0f;
 // U advances so that the texture keeps square texels in world space: the strip
-// covers (1 - kVLandEdge) of the texture's height over the strip's world width
-// (inner = half the ribbon half-width, outer = kCarveOuterRadius, at scale 1).
+// covers (kVWaterEdge - kVLandEdge) of the texture height over the strip width
+// (inner = half the ribbon half-width, outer = kBankDecalOuter, at scale 1).
 // The strip used to advance one repeat per 64 world units, compressing the
 // bank pattern ~4x along the river and stretching it ~5x across the bank.
-static const float kBankDecalOuter = 11.0f;   // narrower bank strip (was kCarveOuterRadius 18)
+static const float kBankDecalOuter = 11.4f;   // narrower bank strip (was kCarveOuterRadius 18)
 static const float kBankStripWorldWidth =
-    kBankDecalOuter - 0.55f * kRibbonHalfWidth;
+    kBankDecalOuter - 0.48f * kRibbonHalfWidth;
 static const float kBankUvPerWorld =
     (kVWaterEdge - kVLandEdge) * kBankTextureHeight / (kBankTextureWidth * kBankStripWorldWidth);
 
@@ -60,28 +47,38 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	if (mouths) mouths->clear();
 	out = c5r::decal::DecalSet();
 	// 0: the lake-shore bank look (sand/soil texture, same alpha profile as
-	// riverbank_d.dds); 1-2: height/spec slots; 3: the transition bank texture
-	// (thin-river bank look at U=0, lake-shore bank look at U=1).
+	// riverbank_d.dds); 1-2: height/spec slots; 3-5: meadow, steppe and rock.
 	out.textures.push_back("sp_lakeshore_bank_d.dds");
 	out.textures.push_back("grey.dds");
 	out.textures.push_back("blank_texture.dds");
-	out.textures.push_back("sp_bank_transition_d.dds");
 	out.textures.push_back("sp_bank_meadow_d.dds");
 	out.textures.push_back("sp_bank_steppe_d.dds");
 	out.textures.push_back("sp_bank_rock_d.dds");
-	const uint32_t texLake = 0, texTrans = 3;
+	const uint32_t texLake = 0;
 	std::vector<RiverPath> paths;
 	BuildPaths(recs, n, w, h, g, paths);
 	if (paths.empty()) return;
 	struct Site { P2 p; uint32_t tex; };
 	std::vector<Site> sites;
 	for (size_t i = 0; i < n; ++i) {
-		if (!IsGreatRiver(recs[i])) continue;
+		if (recs[i].plotType==3 || recs[i].known==0) continue;
+		// Only index the channel and its land neighbours.
+		bool nearby=false;
+		for (int dy=-1;dy<=1 && !nearby;++dy) for (int dx=-1;dx<=1;++dx) {
+			if (dy && dx==((i/w)%2 ? -1 : 1)) continue;
+			int x=int(i%w)+dx,y=int(i/w)+dy;
+			if (g.wrapX) x=(x+int(w))%int(w);
+			if (x>=0 && x<int(w) && y>=0 && y<int(h) && IsGreatRiver(recs[size_t(y)*w+x])) {
+				nearby=true;
+				break;
+			}
+		}
+		if (!nearby) continue;
 		float p[2];
 		c5r::arc::plotToWorldXY(g, int(i % w), int(i / w), p);
 		const int t = recs[i].terrain;
-		const uint32_t tex = recs[i].plotType <= 1 || t == 3 || t == 4 ? 6u :
-		                     t == 0 ? 4u : t == 1 ? 5u : texLake;
+		const uint32_t tex = recs[i].plotType <= 1 || t == 3 || t == 4 ? 5u :
+		                     t == 0 ? 3u : t == 1 ? 4u : texLake;
 		sites.push_back({{p[0], p[1]}, tex});
 	}
 	const float period = g.wrapX ? c5r::arc::worldWidth(g) : 0.0f;
@@ -103,13 +100,6 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 		}
 		return false;
 	};
-	// World length over which a main stem's bank changes from the thin-river
-	// look (at its docked source) to the lake-shore look.
-	static const float kTransitionLen = 32.0f;
-	// The bank strip narrows at both ends of a main stem: at the source it starts
-	// at the thin river's bank size and grows to the full width over the
-	// transition length; at the mouth it tapers to nothing over the last stretch
-	// so it fades into the sea/lake shore instead of ending in a straight sand bar.
 	static const float kMouthTaperLen = 7.0f;
 	auto smooth01 = [](float t) {
 		t = (std::max)(0.0f, (std::min)(1.0f, t));
@@ -121,32 +111,23 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	};
 
 	for (const RiverPath& rp : paths) {
-		if (!rp.bankDecal) continue;
+		const bool connector=rp.waterPriority==2 && !rp.forkBanks.empty();
+		if (!rp.bankDecal && !connector) continue;
 		const std::vector<BankSection> sections = BuildBankSections(rp, g);
 		if (sections.size() < 2) continue;
 		const size_t np = sections.size();
 		std::vector<float> cum(np, 0.0f);
 		for (size_t i = 1; i < np; ++i) cum[i] = sections[i].along;
 		const float totalAlong = cum.empty() ? 0.0f : cum.back();
-		std::vector<uint32_t> material(np, texLake);
 		for (size_t i = 0; i < np; ++i) {
 			const auto& s = sections[i];
 			const bool mouth = (rp.frontWater && cum[i] < kMouthFlareLen) ||
 			                   (rp.backWater && totalAlong - cum[i] < kMouthFlareLen);
 			if (mouth) {
 				if (mouths) mouths->push_back({s.centre.x, s.centre.y, 0.85f * (std::min)(s.leftHalf(), s.rightHalf())});
-				continue;
-			}
-			float best = 1e30f;
-			for (const Site& site : sites) {
-				float dx = s.centre.x - site.p.x;
-				if (period > 0) dx -= period * std::round(dx / period);
-				const float dy = s.centre.y - site.p.y;
-				const float d = dx*dx + dy*dy;
-				if (d < best) { best = d; material[i] = site.tex; }
 			}
 		}
-		const bool isMain = rp.waterPriority == 0;
+		const bool isMain=rp.waterPriority==0;
 		// Along-coordinate where the main stem leaves the Great River plots.
 		float mouthTaperStart = 0.0f, mouthTaperEnd = totalAlong;
 		if (rp.frontWater) {
@@ -159,7 +140,34 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				if (inGreatWorld(sections[i].centre)) { mouthTaperEnd = cum[i]; break; }
 			}
 		}
+		const auto joins=isMain?JunctionBankWeights(rp,sections,paths):std::vector<std::array<float,2>>(np,{0,0});
 		for (int side = -1; side <= 1; side += 2) {
+			std::vector<uint32_t> material(np, texLake);
+			for (size_t i=0;i<np;++i) {
+				const auto& s=sections[i];
+				const float reach=side*((side>0?s.leftHalf():s.rightHalf())+12.f);
+				const P2 probe{s.centre.x+reach*s.normal.x,s.centre.y+reach*s.normal.y};
+				float best = 38.f*38.f;
+				for (const Site& site : sites) {
+					float dx = probe.x - site.p.x;
+					if (period > 0) dx -= period * std::round(dx / period);
+					const float dy = probe.y - site.p.y;
+					const float d = dx*dx + dy*dy;
+					if (d < best) { best = d; material[i] = site.tex; }
+				}
+			}
+
+			// Fade both materials into the terrain at their shared cross section.
+			std::vector<float> innerV(np, kVWaterEdge);
+			for (size_t i = 1; i + 1 < np; ++i) {
+				if (material[i] == material[i-1]) continue;
+				size_t j = i;
+				while (j && cum[i] - cum[j-1] < 6.0f) --j;
+				for (; j < np && cum[j] - cum[i] < 6.0f; ++j) {
+					const float f = BankSmooth(std::fabs(cum[j] - cum[i]) / 6.0f);
+					innerV[j] = (std::min)(innerV[j], kVLandEdge + f * (kVWaterEdge - kVLandEdge));
+				}
+			}
 			std::vector<P2> inner(np), outer(np);
 			for (size_t i = 0; i < np; ++i) {
 				const BankSection& s = sections[i];
@@ -169,8 +177,12 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				// water alpha fades out over the outer ~30% of the ribbon, so a
 				// decal starting at the ribbon edge left a strip of bare land
 				// between the visible water and the bank. 0.5 = under the fade.
-				float innerR = 0.55f * (side > 0 ? s.leftHalf() : s.rightHalf());
-				float outerR = (kBankDecalOuter + 2.4f * side * s.bend) * s.scale * f;
+				float innerR = 0.48f * (side > 0 ? s.leftHalf() : s.rightHalf());
+				// A broken, narrow wet margin; wider sediment shelves on inside bends.
+				const float grain = 0.48f*std::sin(cum[i]*0.61f + side) +
+				                    0.65f*std::sin(cum[i]*0.22f + 2.1f*side);
+				float outerR = (kBankDecalOuter + 1.7f*side*s.bend + grain) * s.scale * f;
+				outerR = (std::max)(outerR, innerR + 1.0f);
 				if (rp.frontWater || rp.backWater) {
 					float tm = 1.0f;
 					if (rp.frontWater) tm *= smooth01((cum[i] - mouthTaperStart) / kMouthTaperLen);
@@ -178,6 +190,14 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 					// Fade the strip at the shoreline without sweeping sand across the water.
 					outerR = innerR + (outerR - innerR) * tm;
 				}
+				// Vary exposed sediment by curvature and substrate. Keep
+				// dark texels underwater and avoid stacking soil at a merge.
+				const float sediment=material[i]==5u?0.64f:material[i]==texLake?1.12f:0.91f;
+				float reveal=1-joins[i][side>0?0:1];
+				if (rp.joinsStem) reveal*=smooth01((totalAlong-cum[i])/17.f);
+				if (connector) reveal*=smooth01(cum[i]/14.f)*smooth01((totalAlong-cum[i])/15.f);
+				outerR=innerR+(outerR-innerR)*sediment*reveal;
+				innerV[i]=kVLandEdge+(innerV[i]-kVLandEdge)*reveal;
 				inner[i] = toSample({s.centre.x + nrm.x * innerR, s.centre.y + nrm.y * innerR});
 				outer[i] = toSample({s.centre.x + nrm.x * outerR, s.centre.y + nrm.y * outerR});
 			}
@@ -212,31 +232,19 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				runMinX = 1e30f; runMaxX = -1e30f; runMinY = 1e30f; runMaxY = -1e30f;
 			};
 			float bankU = 0.0f;
-			auto uOf = [&](uint32_t tex, size_t seg, float along, float sf) {
-				if (tex == texTrans) {
-					if (isMain) {
-						const float a = (std::max)(0.0f, cum[seg]);
-						return (std::min)(1.0f, a / kTransitionLen);
-					}
-					return totalAlong > 1e-3f ? (std::min)(1.0f, along / totalAlong) : 0.0f;
-				}
-				return bankU + (along - cum[seg]) * kBankUvPerWorld / sf;
-			};
 			for (size_t i = 0; i + 1 < np; ++i) {
 				const float f0 = side > 0 ? sections[i].leftFactor : sections[i].rightFactor;
 				const float f1 = side > 0 ? sections[i + 1].leftFactor : sections[i + 1].rightFactor;
 				const float sf = (std::max)(0.05f, 0.5f * (sections[i].scale * f0 + sections[i + 1].scale * f1));
-				uint32_t tex;
-				if (!isMain) tex = texTrans;                       // connector: thin-river look -> lake-shore look
-				else tex = material[i];
+				const uint32_t tex = material[i];
 				if (tex != runTex) { flush(); runTex = tex; }
-				const float u0 = uOf(tex, i, cum[i], sf);
-				const float u1 = uOf(tex, i, cum[i + 1], sf);
+				const float u0 = bankU;
+				const float u1 = u0+(cum[i+1]-cum[i])*kBankUvPerWorld/sf;
 				bankU = u1;
-				const BankRawVertex a{inner[i].x, inner[i].y, u0, kVWaterEdge};
+				const BankRawVertex a{inner[i].x, inner[i].y, u0, innerV[i]};
 				const BankRawVertex b{outer[i].x, outer[i].y, u0, kVLandEdge};
 				const BankRawVertex c{outer[i + 1].x, outer[i + 1].y, u1, kVLandEdge};
-				const BankRawVertex d{inner[i + 1].x, inner[i + 1].y, u1, kVWaterEdge};
+				const BankRawVertex d{inner[i + 1].x, inner[i + 1].y, u1, innerV[i+1]};
 				const BankRawVertex quad[2][3] = {{a, b, c}, {a, c, d}};
 				for (const BankRawVertex* t : quad) {
 					runMinX = (std::min)(runMinX, (std::min)(t[0].x, (std::min)(t[1].x, t[2].x)));

@@ -11,6 +11,7 @@
 // (v3 and ring) see the same inputs. All calls on the render thread. No DLL access.
 #pragma once
 #include <array>
+#include <unordered_map>
 #include "srv_render_common.h"
 #include "srv_exe_cache_tap.h"
 #include "srv_residency_source.h"
@@ -962,6 +963,7 @@ private:
 	// material painted on the Great River plots, so the shore must be painted again
 	// on top of the new field. Set by Scene::liveTerrainFinish when its window
 	// reaches the river; cleared by updateGreatRiver after the repaint.
+	std::unordered_map<size_t,uint32_t> m_riverOriginal;
 	bool m_greatRiverShoreDirty = false;
 	float m_greatRiverBounds[4] = {1e30f, 1e30f, -1e30f, -1e30f};
 	std::shared_ptr<const c5r::decal::DecalSet> m_greatRiverBankSet;
