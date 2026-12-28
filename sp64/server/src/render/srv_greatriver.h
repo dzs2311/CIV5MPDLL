@@ -71,7 +71,7 @@ static const float kCoastCarveFade = 0.65f;     // height above the receiving wa
 // river surface must clear the water plane by more than a wave. At the mouth
 // the lift tapers back to a small value so the river still meets the sea.
 static const float kWaterLift = 1.15f;          // river surface minimum above the water plane (inland)
-static const float kCarveFloorLift = 0.66f;     // carved terrain minimum above the water plane (high-byte safe)
+static const float kCarveFloorLift = 0.20f;     // carved terrain minimum above the water plane (high-byte safe; drawn bed >= waterZ+0.28)
 static const float kMouthEndLift = 0.16f;       // the lift at the sea end of a mouth
 static const float kMouthLiftTaper = 56.0f;     // world units over which the lift falls to kMouthEndLift
 static const float kCarveUnderSurface = 0.02f;  // bed at least this far below the water surface
