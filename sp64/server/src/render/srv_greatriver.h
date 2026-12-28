@@ -2793,6 +2793,7 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 		for (uint32_t tx = 0; tx < w; ++tx) {
 			if (!IsGreatRiver(recs[static_cast<size_t>(ty) * w + tx])) continue;
 			const size_t cellIndex=ordinal++;
+			const std::vector<GreatHex> oneCell{cells[cellIndex]};
 			float cw[2];
 			c5r::arc::plotToWorldXY(g, static_cast<int32_t>(tx), static_cast<int32_t>(ty), cw);
 			const float tcx = cw[0], tcy = cw[1];
@@ -2836,6 +2837,7 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 				if (hHist[k] > bestH) { bestH = hHist[k]; normalByte = static_cast<uint16_t>(k); }
 			const uint16_t normalH = static_cast<uint16_t>(normalByte << 8);
 			uint32_t matAtNormal[256] = {};
+			uint32_t matAtValley[256] = {};
 			uint32_t matAtNormalN = 0;
 			if (haveMat) {
 				for (int r = tr0; r <= tr1; ++r) {
@@ -2846,9 +2848,19 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 						const float ax = std::fabs(ddx), ay = std::fabs(ddy);
 						if (ax > 0.75f || ay > 0.75f || ax + ay * 0.577f > 0.85f) continue;
 						const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
-						if ((g.h[idx] >> 8) != normalByte) continue;
-						++matAtNormal[g.mat[idx]];
-						++matAtNormalN;
+						const uint16_t hb = g.h[idx] >> 8;
+						if (hb == normalByte) {
+							++matAtNormal[g.mat[idx]];
+							++matAtNormalN;
+						} else if (hb < normalByte) {
+							// Materials that occur in the old valley are the
+							// flood-plain / old thin-river paint.  The same
+							// material can survive at the normal plateau height
+							// (the old pass only cleaned samples below
+							// normalByte); remember it for the material-only
+							// cleanup without touching unrelated ground.
+							++matAtValley[g.mat[idx]];
+						}
 					}
 				}
 			}
@@ -2891,17 +2903,38 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					const float px = c * g.sx - g.ox;
 					const float ddx = (px - tcx) / 34.0f, ddy = (py - tcy) / 34.0f;
 					const float ax = std::fabs(ddx), ay = std::fabs(ddy);
-					if (ax > 0.75f || ay > 0.75f || ax + ay * 0.577f > 0.85f) continue;
+					// Restore the whole Great River hex, not only the inner
+					// histogram footprint: old paint at the hex rim survived
+					// the inner-only pass (visible as green patches near the
+					// tile edge).  The hexes have disjoint interiors, so each
+					// sample is still owned by exactly one tile.
+					if (!InGreatTile(oneCell, px, py)) continue;
 					const size_t idx = static_cast<size_t>(r) * g.samplesX + static_cast<size_t>(c);
 					uint16_t& hv = g.h[idx];
-					if ((hv >> 8) >= normalByte) continue;
+					const bool below = (hv >> 8) < normalByte;
+					const bool inside = InGreatTile(cells,px,py);
+					const bool wet = InGreatTile(wetCells,px,py);
+					if (!below) {
+						// Flood-plain / old thin-river paint at the normal plateau
+						// height: remove it only when the material also occurs in
+						// this tile's old valley.  Legitimate higher-ground
+						// material variation is left alone.
+						if (!haveMat || !inside || wet || g.mat[idx]==normalMat ||
+						    matAtValley[g.mat[idx]] < 8) continue;
+						bool mouth=false;
+						if (distToRiver(px, py, mouth) > kTroughFillBand + 12.0f) continue;
+						remember(idx);
+						g.mat[idx] = normalMat;
+						changed = true;
+						continue;
+					}
 					bool mouth=false;
 					const float d = distToRiver(px, py, mouth);
 					if (d > kTroughFillBand + 12.0f) continue;
 					// Restore inland depressions before both raster passes. Never
 					// raise the receiving shore or the bed of a real mouth.
 					const bool submerged=(hv >> 8)*g.sz < g.waterZ+0.3f;
-					if (submerged && (mouth || !InGreatTile(cells,px,py) || InGreatTile(wetCells,px,py))) continue;
+					if (submerged && (mouth || !inside || wet)) continue;
 					remember(idx);
 					bool ch = false;
 					// The old thin river painted this tile's valley (flood plain material). Restore the

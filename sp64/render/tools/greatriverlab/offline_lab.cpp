@@ -152,6 +152,7 @@ int main(int argc, char** argv) {
         }
         if (!found) return 9;
     }
+    std::vector<size_t> stainIdx;
     if (scenario == "trough") {
         g.mat.assign(g.h.size(),18);
         // Model an old valley which will be filled after the water mesh is built.
@@ -166,6 +167,27 @@ int main(int argc, char** argv) {
                 }
             }
         if (!samples) return 6;
+        // Some old flood-plain paint survives at the normal plateau height.
+        // Plant a few samples inside a Great River tile and verify the
+        // material-only restore path removes them.
+        const auto greatCells = BuildGreatHexes(recs.data(), W, H, g, false);
+        const uint16_t normalPacked = uint16_t(12.0f * 255 / g.sz);
+        for (const auto& path : paths) if (path.waterPriority == 2) {
+            for (const auto& q : path.pts) {
+                int c = int(std::lround((q.x + g.ox) / g.sx)), r = int(std::lround((q.y + g.oy) / g.sy));
+                for (int y = r - 8; y <= r + 8 && stainIdx.size() < 2; ++y)
+                    for (int x = c - 8; x <= c + 8 && stainIdx.size() < 2; ++x) {
+                        if (x < 0 || y < 0 || x >= int(g.samplesX) || y >= int(g.samplesY)) continue;
+                        const size_t i = g.index((uint32_t)x, (uint32_t)y);
+                        if (g.h[i] != normalPacked || g.mat[i] != 18) continue;
+                        const float px = x * g.sx - g.ox, py = y * g.sy - g.oy;
+                        if (!InGreatTile(greatCells, px, py)) continue;
+                        g.mat[i] = 29;
+                        stainIdx.push_back(i);
+                    }
+            }
+        }
+        if (stainIdx.empty()) return 15;
         BuildPaths(recs.data(), recs.size(), W, H, g, paths, &docks);
     }
     auto expected = chain;
@@ -255,6 +277,13 @@ int main(int argc, char** argv) {
             }
             printf("restored material samples=%zu\n",clean);
             if (!clean) return 14;
+            size_t stainClean=0;
+            for (size_t i : stainIdx) {
+                printf("stain sample %zu,%zu mat=%d\n", i % g.samplesX, i / g.samplesX, (int)g.mat[i]);
+                if (g.mat[i]==18) ++stainClean;
+            }
+            printf("restored normal-height stain samples=%zu/%zu\n",stainClean,stainIdx.size());
+            if (stainClean != stainIdx.size()) return 16;
         }
         size_t mouths = 0;
         for (const auto& path : paths) {
@@ -397,8 +426,4 @@ int main(int argc, char** argv) {
     }
     return failed ? 1 : 0;
 }
-
-
-
-
 
