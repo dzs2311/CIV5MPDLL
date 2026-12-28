@@ -84,7 +84,9 @@ static int replayStock(const char* file) {
     std::vector<size_t> ribbons;
     std::vector<uint32_t> stations;
     std::vector<std::pair<P2,P2>> links;
-    BuildMesh(recs.data(),recs.size(),W,H,g,mesh,&docks,&stations,&links,&stems,&ribbons);
+    RiverPlan plan;
+    BuildRiverPlan(recs.data(),recs.size(),W,H,g,plan,false);
+    BuildMeshFromPlan(plan,mesh,&docks,&stations,&links,&stems,&ribbons);
     const size_t base=mesh.vb.size()/32;
     auto built=Clock::now();
     const bool unified=UnifiedRiversEnabled();
@@ -92,22 +94,49 @@ static int replayStock(const char* file) {
     for(auto link:links) connections.push_back({link.first.x,link.first.y,link.second.x,link.second.y});
     std::vector<int> starts;
     if(!unified && !BuildWeldedRiverMesh(mesh,stations,stock,weld,nullptr,&starts,&connections,&g)) return 22;
-    auto ground=g;
-    CarveChannel(recs.data(),recs.size(),W,H,ground,unified?nullptr:&starts);
-    auto carved=Clock::now();
+    StockLift lift;
     SeamStats stats;
+    c5r::water::Mesh planar;
     if(unified) {
-        if(!AppendStockThinRiverMesh(mesh,stock,ground,docks,&stats,&ribbons)) return 23;
+        // Freeze the planar stock seam before the terrain carve, exactly as
+        // the runtime does. Height correction follows after applying ground.
+        if(!AppendStockThinRiverMesh(mesh,stock,g,docks,&stats,&ribbons,&lift,false)) return 23;
         ClipWideJoins(mesh,stems);
+        SyncPlanSectionsFromMesh(plan,mesh);
+        planar=mesh;
+    }
+    if(!unified) SyncPlanSectionsFromMesh(plan,mesh);
+    auto merged=Clock::now();
+    auto ground=g;
+    CarveChannel(plan,recs.data(),recs.size(),W,H,ground,unified?nullptr:&starts);
+    auto carved=Clock::now();
+    if(unified) {
+        LiftStockVertices(mesh,lift,ground);
+        // The split pipeline must only change Z of stock vertices. XY, UV and
+        // the whole index buffer were frozen before the terrain carve.
+        if(mesh.vb.size()!=planar.vb.size() || mesh.ib!=planar.ib) return 35;
+        const float* a=reinterpret_cast<const float*>(planar.vb.data());
+        const float* b=reinterpret_cast<const float*>(mesh.vb.data());
+        for(size_t i=0;i<mesh.vb.size()/32;++i) {
+            const bool stockVertex=i>=base && i<base+stock.vb.size()/32;
+            for(int k=0;k<8;++k) {
+                if(stockVertex && (k>=2 && k<3)) continue;
+                if(a[8*i+k]!=b[8*i+k]) return 36;
+            }
+        }
+        printf("planar freeze OK: stock z-only correction=%zu\n", lift.vertices);
     } else {
         if(!BuildWeldedRiverMesh(mesh,stations,stock,weld,nullptr,nullptr,&connections,&ground)) return 24;
         mesh=std::move(weld);
     }
     auto done=Clock::now();
     auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};
+    const double seamMs=ms(built,merged), carveMs=ms(merged,carved), finishMs=ms(carved,done);
     printf("unified=%d docks=%zu front=%zu back=%zu tails=%zu flips=%zu forks=%zu patches=%zu build=%.1fms carve+copy+plan=%.1fms merge=%.1fms\n",
         unified,docks.size(),stats.front,stats.back,stats.tails,stats.flips,stats.forks,stats.patches,
-        ms(start,built),ms(built,carved),ms(carved,done));
+        ms(start,built),carveMs,seamMs+finishMs);
+    printf("pipeline: plan+mesh=%.1fms planar-stock+clip=%.1fms carve=%.1fms lift+final=%.1fms\n",
+        ms(start,built),seamMs,carveMs,finishMs);
     if(unified && !stats.front && !stats.back) return 25;
     if(mesh.ib.empty() || mesh.ib.size()%12 || mesh.draws.size()!=1 || mesh.draws[0].indexCount!=mesh.ib.size()/4) return 26;
     for(size_t i=0;i<mesh.ib.size();i+=4) {
@@ -158,5 +187,64 @@ static int replayStock(const char* file) {
         printf("shared bank edges=%zu max generated area=%.2f\n",shared,maxArea);
         if(shared<stats.patches*2) return 34;
     }
-    return WriteRiverSnapshot(recs.data(),recs.size(),W,H,g,1,&mesh)?0:29;
+    // R4.0: export the atlas metadata (paths, stock vertex range, stem range)
+    // into the current run directory. This replaces the old temporary
+    // BuildTemp/atlas.h copy that wrote to one fixed location.
+    if (FILE* mf = fopen("river-meta.txt", "w")) {
+        fprintf(mf, "%zu %zu %zu\n", base, stock.vb.size()/32,
+                plan.stems.empty() ? size_t(0) : plan.stems.back().end);
+        for (const auto& p : plan.paths)
+            fprintf(mf, "%d %d %d %zu %zu %zu\n", (int)p.frontWater, (int)p.backWater,
+                    (int)p.joinsStem, p.frontReceiver, p.backReceiver, p.forkBanks.size());
+        fclose(mf);
+    }
+    // Post-carve ground at full sample resolution for exact water/bed checks.
+    if (FILE* tf = fopen("river-terrain-final.bin", "wb")) {
+        for (uint32_t r = 0; r < ground.samplesY; ++r)
+            for (uint32_t c = 0; c < ground.samplesX; ++c) {
+                const uint16_t v = ground.h[ground.index(c, r)];
+                fwrite(&v, 2, 1, tf);
+            }
+        fclose(tf);
+    }
+    {
+        c5r::decal::DecalSet ds;
+        std::vector<MouthSample> openings;
+        BuildBankDecals(plan, recs.data(), recs.size(), W, H, g, ds, &openings);
+        if (FILE* f = fopen("river-decals.json", "w")) {
+            fprintf(f, "{\"units\":\"world\",\"textures\":[");
+            for (size_t k = 0; k < ds.textures.size(); ++k)
+                fprintf(f, "%s\"%s\"", k ? "," : "", ds.textures[k].c_str());
+            fprintf(f, "],\"decals\":[\n");
+            for (size_t di = 0; di < ds.decals.size(); ++di) {
+                const auto& d = ds.decals[di];
+                const float wx0 = d.rect[0] * g.sx - g.ox;
+                const float wy0 = d.rect[1] * g.sy - g.oy;
+                const float wx1 = d.rect[2] * g.sx - g.ox;
+                const float wy1 = d.rect[3] * g.sy - g.oy;
+                fprintf(f, "{\"rect\":[%.4f,%.4f,%.4f,%.4f],\"tex\":[%u,%u,%u],\"nvert\":%u,\"verts\":[",
+                        wx0, wy0, wx1, wy1,
+                        d.texture[0], d.texture[1], d.texture[2], d.vertexCount);
+                for (uint32_t k = 0; k < d.vertexCount; ++k) {
+                    const auto& v = ds.vertices[d.firstVertex + k];
+                    auto h2f = [](uint16_t h) -> float {
+                        const uint32_t s = (h >> 15) & 1, e = (h >> 10) & 31, f = h & 1023;
+                        float val;
+                        if (e == 0) val = f ? std::ldexp(static_cast<float>(f), -24) : 0.0f;
+                        else if (e == 31) val = f ? NAN : INFINITY;
+                        else val = std::ldexp(static_cast<float>(f + 1024), static_cast<int>(e) - 25);
+                        return s ? -val : val;
+                    };
+                    const float px = h2f(v.px), py = h2f(v.py);
+                    fprintf(f, "%s[%.5f,%.5f,%.5f,%.5f]", k ? "," : "",
+                            wx0 + px * (wx1 - wx0), wy0 + py * (wy1 - wy0),
+                            h2f(v.u), h2f(v.v));
+                }
+                fprintf(f, "]}%s\n", di + 1 < ds.decals.size() ? "," : "");
+            }
+            fprintf(f, "]}\n");
+            fclose(f);
+        }
+    }
+    return WriteRiverSnapshot(plan,recs.data(),recs.size(),W,H,g,1,&mesh)?0:29;
 }

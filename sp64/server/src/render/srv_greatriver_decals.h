@@ -40,8 +40,9 @@ static const float kBankUvPerWorld =
     (kVWaterEdge - kVLandEdge) * kBankTextureHeight / (kBankTextureWidth * kBankStripWorldWidth);
 
 using MouthSample = std::array<float, 3>; // world x, y, radius
-inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
-                            const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out,
+inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* recs, size_t n,
+                            uint32_t w, uint32_t h, const c5r::heightfield::HeightGrid& g,
+                            c5r::decal::DecalSet& out,
                             std::vector<MouthSample>* mouths = nullptr)
 {
 	if (mouths) mouths->clear();
@@ -55,8 +56,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 	out.textures.push_back("sp_bank_steppe_d.dds");
 	out.textures.push_back("sp_bank_rock_d.dds");
 	const uint32_t texLake = 0;
-	std::vector<RiverPath> paths;
-	BuildPaths(recs, n, w, h, g, paths);
+	const auto& paths = plan.paths;
 	if (paths.empty()) return;
 	struct Site { P2 p; uint32_t tex; };
 	std::vector<Site> sites;
@@ -110,10 +110,12 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 		return {(p.x + g.ox) / g.sx, (p.y + g.oy) / g.sy};
 	};
 
-	for (const RiverPath& rp : paths) {
+	for (size_t pi = 0; pi < paths.size(); ++pi) {
+		const RiverPath& rp = paths[pi];
 		const bool connector=rp.waterPriority==2 && !rp.forkBanks.empty();
 		if (!rp.bankDecal && !connector) continue;
-		const std::vector<BankSection> sections = BuildBankSections(rp, g);
+		if (pi >= plan.sections.size() || pi >= plan.junctionBanks.size()) continue;
+		const std::vector<BankSection>& sections = plan.sections[pi];
 		if (sections.size() < 2) continue;
 		const size_t np = sections.size();
 		std::vector<float> cum(np, 0.0f);
@@ -127,7 +129,6 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				if (mouths) mouths->push_back({s.centre.x, s.centre.y, 0.85f * (std::min)(s.leftHalf(), s.rightHalf())});
 			}
 		}
-		const bool isMain=rp.waterPriority==0;
 		// Along-coordinate where the main stem leaves the Great River plots.
 		float mouthTaperStart = 0.0f, mouthTaperEnd = totalAlong;
 		if (rp.frontWater) {
@@ -140,7 +141,7 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 				if (inGreatWorld(sections[i].centre)) { mouthTaperEnd = cum[i]; break; }
 			}
 		}
-		const auto joins=isMain?JunctionBankWeights(rp,sections,paths):std::vector<std::array<float,2>>(np,{0,0});
+		const auto& joins=plan.junctionBanks[pi];
 		for (int side = -1; side <= 1; side += 2) {
 			std::vector<uint32_t> material(np, texLake);
 			for (size_t i=0;i<np;++i) {
@@ -268,6 +269,16 @@ inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t 
 			flush();
 		}
 	}
+}
+
+// Compatibility entry point: solve a plan when the caller has no shared one.
+inline void BuildBankDecals(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
+                            const c5r::heightfield::HeightGrid& g, c5r::decal::DecalSet& out,
+                            std::vector<MouthSample>* mouths = nullptr)
+{
+	RiverPlan plan;
+	BuildRiverPlan(recs, n, w, h, g, plan, false);
+	BuildBankDecals(plan, recs, n, w, h, g, out, mouths);
 }
 
 inline std::string LowerCopy(const std::string& s)

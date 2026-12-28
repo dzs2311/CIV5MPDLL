@@ -1136,12 +1136,16 @@ void Scene::updateGreatRiver()
 	std::vector<std::pair<greatriver::P2, greatriver::P2>> connectors;
 	if (!m_grid.h.empty() && m_grid.samplesX)
 	{
-		// Build the water profile before the terrain is modified.
+		// Solve one river geometry plan from the pre-carve field.  Water,
+		// bank decals, terrain carve and the offline snapshot all consume
+		// this same plan and never call BuildPaths again.
 		const bool unifiedRivers = greatriver::UnifiedRiversEnabled();
 		std::vector<uint32_t> mainStations;
 		std::vector<greatriver::StemRange> stems;
 		std::vector<size_t> ribbonStarts;
-		greatriver::BuildMesh(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, mesh, &stockDocks, &mainStations, &connectors, &stems, &ribbonStarts);
+		greatriver::RiverPlan plan;
+		greatriver::BuildRiverPlan(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, plan, false);
+		greatriver::BuildMeshFromPlan(plan, mesh, &stockDocks, &mainStations, &connectors, &stems, &ribbonStarts);
 		// Append thin strips only after the old valley has been restored.
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
 		// 1) plan the weld once to learn each main's kept start station (mcut).
@@ -1159,13 +1163,26 @@ void Scene::updateGreatRiver()
 		// only after welding and wide-join clipping have finished.
 		const auto snapshotTag=static_cast<uint32_t>(m_fieldLoadSeq);
 		const auto meshTag=static_cast<uint32_t>(Qpc()) | 1u;
-		const bool snapshot=greatriver::WriteRiverSnapshot(p,n,m_fow.tableWidth(),m_fow.tableHeight(),m_grid,snapshotTag,nullptr,meshTag);
+		// 2) Freeze the planar stock seam and wide-join clipping BEFORE the
+		//    terrain is carved. The final carve only lowers ground; the stock
+		//    height correction is delayed until after applyField.
+		greatriver::StockLift stockLift;
+		size_t thinVerts = 0;
+		if (unifiedRivers) {
+			thinVerts = greatriver::AppendStockThinRiverMesh(mesh, m_water.stockRiverRaw(), m_grid, stockDocks, nullptr, &ribbonStarts, &stockLift, false);
+			replacedStock = thinVerts != 0;
+			greatriver::ClipWideJoins(mesh, stems);
+			RNote("Great River: planar stock seam frozen before terrain (verts=%zu ib=%zu, stockVerts=%zu, replaceStock=%d)",
+			      mesh.vb.size()/32, mesh.ib.size()/4, stockLift.vertices, (int)replacedStock);
+		}
+		greatriver::SyncPlanSectionsFromMesh(plan, mesh);
+		const bool snapshot=greatriver::WriteRiverSnapshot(plan,p,n,m_fow.tableWidth(),m_fow.tableHeight(),m_grid,snapshotTag,nullptr,meshTag);
 		// Resolve the same shoreline crossing as the water before carving.
 		auto bank = std::make_shared<c5r::decal::DecalSet>();
-		greatriver::BuildBankDecals(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank, &m_greatRiverMouths);
+		greatriver::BuildBankDecals(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank, &m_greatRiverMouths);
 		// 2) restore the old thin-river valley + carve the Great River channel, then
 		//    re-apply the terrain field; the weld below reads this FINAL terrain.
-		if (greatriver::CarveChannel(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal) || restored)
+		if (greatriver::CarveChannel(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal) || restored)
 		{
 			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
 			if (m_fieldTilePlots) applyField(m_fieldTilePlots);
@@ -1189,10 +1206,10 @@ void Scene::updateGreatRiver()
 				RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 			}
 		} else if (unifiedRivers) {
-			const size_t thinVerts = greatriver::AppendStockThinRiverMesh(mesh, m_water.stockRiverRaw(), m_grid, stockDocks,nullptr,&ribbonStarts);
-			replacedStock = thinVerts != 0;
-			greatriver::ClipWideJoins(mesh,stems);
-			RNote("Great River: appended %zu thin vertices after carving, replace stock=%d", thinVerts, (int)replacedStock);
+			if (replacedStock) {
+				const size_t lifted = greatriver::LiftStockVertices(mesh, stockLift, m_grid);
+				RNote("Great River: stock height pass after carving lifted=%zu", lifted);
+			}
 		} else {
 			RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 		}
