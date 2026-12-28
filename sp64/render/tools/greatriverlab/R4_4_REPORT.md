@@ -249,4 +249,13 @@ T5 142，仍全部是 raw 未变的接收水域/旧低地。）
 - 注意：`IGE1.Civ5Save` 已在 22:51:29 被本次运行覆盖为新地图状态；
   18:28 的原始 IGE1 副本仍保存在
   `BuildTemp/R4-runs/20261228-live-182835/source/IGE1.Civ5Save`。
-- R4.4 `server.exe` 待游戏退出后备份部署并核对哈希。
+- 22:56 游戏退出后已完成 R4.4 部署（备份并核对哈希）：
+  - 新 `server.exe`：`BB0A3C4FCE81207A055C3B0B03232AC15B0AAE8A6A545F9EB3F55D49B3F83B23`，
+    12811264 字节，22:55:01；
+  - 旧 R4.3 备份：`server.exe.bak_r4_20261228_225609`，
+    `34B9016EFC4F31A5F49B5C2FBF77033B18934AF5E2E4F457F02025293764A3B1`；
+  - core DLL 未变：`8B65E1B3B79A23CCCA7CF4129BAA0ECA0F270014EA2776329C983ABC3A854918`。
+- 用 R4.4e lab 回放 22:51 最新实机快照（`tag=5`、`meshTag=2697428689`）：
+  45/45 Great River 格有水面、`shared edges=8/8 docks`、
+  `shared bank edges=40 max generated area=19.11`、mode 0/1 `rc=0`、
+  ground pokes 0（最小净空 +0.0008）、负面积 0、最大面积 19.128。
