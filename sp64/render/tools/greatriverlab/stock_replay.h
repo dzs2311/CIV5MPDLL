@@ -1,5 +1,6 @@
 // Included by offline_lab.cpp after the renderer stubs.
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 
 static bool dualDockTest() {
@@ -115,8 +116,11 @@ static int replayStock(const char* file) {
     }
     if(!unified) SyncPlanSectionsFromMesh(plan,mesh);
     auto merged=Clock::now();
+    const bool wantStages=std::getenv("SP64_R4_STAGES")!=nullptr;
+    CarveStages stages;
     auto ground=g;
-    CarveChannel(plan,recs.data(),recs.size(),W,H,ground,unified?nullptr:&starts);
+    CarveChannel(plan,recs.data(),recs.size(),W,H,ground,unified?nullptr:&starts,nullptr,
+                 wantStages?&stages:nullptr);
     auto carved=Clock::now();
     if(unified) {
         LiftStockVertices(mesh,lift,ground);
@@ -224,6 +228,37 @@ static int replayStock(const char* file) {
                 }
             fclose(mf);
         }
+    }
+    // R4.4 diagnostics: raw / old-valley-restored / first-pass snapshots.
+    if (wantStages && stages.restoredH.size()==ground.h.size() && stages.passAH.size()==ground.h.size()) {
+        auto writeH=[&](const char* name,const std::vector<uint16_t>& v) {
+            if (FILE* f=fopen(name,"wb")) {
+                for (uint32_t r=0;r<ground.samplesY;++r)
+                    for (uint32_t c=0;c<ground.samplesX;++c) {
+                        const uint16_t x=v[ground.index(c,r)];
+                        fwrite(&x,2,1,f);
+                    }
+                fclose(f);
+            }
+        };
+        writeH("river-terrain-raw.bin",g.h);
+        writeH("river-terrain-restored.bin",stages.restoredH);
+        writeH("river-terrain-passA.bin",stages.passAH);
+        auto writeM=[&](const char* name,const std::vector<uint8_t>& v) {
+            if (v.size()!=ground.h.size()) return;
+            if (FILE* f=fopen(name,"wb")) {
+                for (uint32_t r=0;r<ground.samplesY;r+=2)
+                    for (uint32_t c=0;c<ground.samplesX;c+=2) {
+                        const uint8_t m=v[ground.index(c,r)];
+                        fwrite(&m,1,1,f);
+                    }
+                fclose(f);
+            }
+        };
+        writeM("river-material-raw.mat",g.mat);
+        writeM("river-material-restored.mat",stages.restoredMat);
+        writeM("river-material-passA.mat",stages.passAMat);
+        printf("R4.4 stages written: raw/restored/passA/final\n");
     }
     {
         c5r::decal::DecalSet ds;

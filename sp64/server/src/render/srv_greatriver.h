@@ -2719,10 +2719,18 @@ inline bool WriteRiverSnapshot(const SrvFeed::PlotRecord* recs, size_t n, uint32
 // Carve underneath the same cross sections as the ribbon. The submerged bed
 // is shallow; the visible shoulder rises from the ribbon edge to the original
 // terrain at the outer radius.
+// R4.4 diagnostics: optional per-stage copies of the carved field. Only the
+// offline lab passes this; the runtime keeps nullptr and pays nothing.
+struct CarveStages {
+	std::vector<uint16_t> restoredH, passAH;
+	std::vector<uint8_t> restoredMat, passAMat;
+};
+
 inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs, size_t n,
                          uint32_t w, uint32_t h, c5r::heightfield::HeightGrid& g,
                          const std::vector<int>* mainStarts = nullptr,
-                         std::unordered_map<size_t,uint32_t>* original = nullptr)
+                         std::unordered_map<size_t,uint32_t>* original = nullptr,
+                         CarveStages* stages = nullptr)
 {
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
 	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
@@ -3078,6 +3086,10 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 		}
 		if (cleaned) RNote("Great River: restored %zu adjacent valley samples",cleaned);
 	}
+	if (stages) {
+		stages->restoredH = g.h;
+		if (haveMat) stages->restoredMat = g.mat;
+	}
 	// List A establishes the profile once per covered sample. List B uses
 	// that completed surface, including at overlaps between different paths.
 	struct Vertex { float x,y,z,across,weight; };
@@ -3162,6 +3174,10 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 			strip(l,L,vertex(a,0),vertex(b,0));
 			strip(vertex(a,0),vertex(b,0),r,R);
 			if (pass) strip(r,R,vertex(a,-1,true),vertex(b,-1,true));
+		}
+		if (!pass && stages) {
+			stages->passAH = g.h;
+			if (haveMat) stages->passAMat = g.mat;
 		}
 	}
 	for (const auto& entry:touched) {
