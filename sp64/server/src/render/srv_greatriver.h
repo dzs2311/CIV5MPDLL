@@ -2083,11 +2083,12 @@ inline void BuildMeshFromPlan(RiverPlan& plan, c5r::water::Mesh& out,
 		}
 		if (rp.waterPriority == 0) {
 			const uint32_t start = uint32_t(out.vb.size() / 32);
-			// A fitted inlet gets opaque UVs only on the rim vertices actually
-			// made internal by the stitch. The old broad fade suppression also
-			// reached the exterior banks, exposing a painted-hard water edge.
-			const auto waterBanks=JunctionBankWeights(rp,sections,plan.paths,false);
-			AppendRibbon(out, coverage, rp, sections, &waterBanks, nullptr, false);
+			// Keep the authored alpha ramp through both ends of a fitted inlet.
+			// The stitch later pins only the rim vertices that actually became
+			// internal to 0.5. Dropping this weight made adjacent sections jump
+			// between alpha 12 (transparent) and 201 (opaque), drawing a dark
+			// trapezoid across the mouth even though the geometry did not overlap.
+			AppendRibbon(out, coverage, rp, sections, &plan.junctionBanks[pi], nullptr, false);
 			plan.stems.push_back({start, uint32_t(out.vb.size() / 32), rp.joinsStem});
 		} else {
 			AppendRibbon(out, coverage, rp, sections, nullptr, nullptr, false);

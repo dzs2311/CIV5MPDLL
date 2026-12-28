@@ -482,3 +482,23 @@ R4.4e lab 回放。诊断工具：`r4_junction_probe.py`。
   此处验证的是网格和 UV，游戏中的硬边还需同机位近景确认。
 - 游戏关闭时已部署 `junction-edge-server`，哈希 `BBD3144D…`，旧构建
   备份为 `server.exe.bak_edge_20261229_003437`（`66112C68…`）。
+
+## 15. 外岸透明度突跳的修正（第 14 节的回归）
+
+用户近景复验显示 `(87,51)` 出现比旧版更明显的深色梯形。不能把网格无重叠、
+无地面穿出当作着色验收通过。保存 00:40 实机快照后，用最终水面网格和
+`river_alpha_new.dds` 离线按 `uv1` 着色，在相同位置复现了该梯形：
+
+- 第 14 节错误地去掉了拟合接头的 alpha 权重，开口两侧外岸 `uv1.y=1.0`，
+  相邻内部接缝变成 `0.5`。实际 alpha 图中这两个坐标的采样约为
+  `12/255` 与 `201/255`，相邻截面从几乎透明跳到接近不透明，形成深色梯形。
+- 修正：恢复 `BuildMeshFromPlan` 使用 `plan.junctionBanks`，保留两端连续
+  透明度渐变；实际缝合仍为共边，内部开口和岸坡处理不变。圆角控制柄不改。
+- 离线比较图：`BuildTemp/R4-runs/junction-edge-diagnosis/compare_alpha.png`、
+  `compare_composite.png`。顺序为“第 13 节旧版 / 第 14 节错误版 / 修正版”；
+  修正版不再出现该处透明度突跳形成的梯形。这里只验证 UV/alpha，不把近似
+  地形着色当作最终实机画面。
+- `offline_lab` 的 `JunctionBankWeights` 测试保留拟合支流权重检查；原生
+  stock 源边与拟合支流的透明度规则不同，不把两者混写成统一的固定槽位
+  断言。最终验收另用上述真实 alpha 图检查。回归脚本及生产构建分别在
+  `junction-edge-alpha-regression-*`、`junction-edge-alpha-server/`。
