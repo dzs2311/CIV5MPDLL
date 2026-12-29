@@ -31,6 +31,9 @@ def channel(shape, dry):
     centre = .12*s(10*u + shape) + .062*ripple
     width = .30 + .055*s(17*u+shape) + .032*s(40*u) + .04*s(7*u)
     fade = smooth(u*13)*smooth((1-u)*13)
+    # Broad mouth under the water fade, narrowing to a soft inland tip.
+    width *= 1.24-.94*smooth((u-.16)/.82)
+    fade *= 1-smooth((u-.70)/.28)
     if shape == 1:
         centre += .28*s(7*u)*smooth(3*u)
         width *= 1-smooth((u-.24)/.55)
@@ -43,7 +46,7 @@ def channel(shape, dry):
         d = np.minimum(d, branch+smooth((u-.76)/.16))
     if shape == 3:
         # Split around an uneven spindle of exposed gravel.
-        delta = (u-.53)/.24
+        delta = (u-.43)/.18
         lens = np.sqrt(np.clip(1-delta**2, 0, 1))
         d = abs(abs(v-centre*.66)-.37*lens) - (width-.095*lens)
     d += noise*.013 + .018*s(133*u+11*v)
@@ -62,7 +65,59 @@ def channel(shape, dry):
     return Image.fromarray(np.clip(pixels, 0, 255).astype('uint8'), 'RGBA')
 
 
+def sediment(kind, dry):
+    """V runs from the wet margin to the landward edge of the shelf."""
+    rng = np.random.default_rng(8137 + kind)
+    s = np.sin
+    grain = rng.normal(size=u.shape)
+    ripple = .026*s(23*u + 2*v) + .014*s(77*u + 6*v) + .007*s(198*u)
+    ridge = v + ripple + .04*s(9*u) + grain*.009
+    lens = np.sqrt(np.clip(1-((u-.5)*2)**2, 0, 1))
+    wet = [122,100,74] if dry else [85,81,61]
+    sand = [218,183,125] if dry else [187,162,112]
+    pool = [124,140,127] if dry else [78,116,116]
+    if kind == 0:
+        # Laterally accreted scrolls with a pale, uneven high-water line.
+        inset = (ridge+.91)/(lens+.13)
+        bands = .10*s(19*inset+3*u)+.05*s(48*inset+4*u)
+        rgb = mix(wet, sand, np.clip(.23+smooth(inset*1.8)*.58+bands, 0, 1))
+        rgb = mix(rgb, pool, .46*(1-smooth(inset*4)))
+        alpha = .80*(1-smooth((inset-1.05)/.57))
+    elif kind == 1:
+        # A tapered point bar with a narrow backwater on its inland side.
+        axis = ridge + .31*s(3.14*u) - .03
+        width = (.50+.20*s(5*u))*lens
+        d = abs(axis)-width
+        rgb = mix(sand, wet, smooth((d+.27)/.32))
+        rgb = mix(rgb, pool, smooth((d+.03)/.09))
+        alpha = .91*(1-smooth((d-.06)/.18))
+    elif kind == 2:
+        axis = ridge + .16*s(8*u)
+        d = abs(axis)-(.33+.12*s(11*u))*lens
+        rgb = mix(wet, sand, smooth((d+.08)/.28))
+        if dry:
+            # Dry channel floor, scattered darker pockets.
+            rgb = mix(rgb, [179,144,97], 1-smooth((d+.20)/.17))
+        else:
+            rgb = mix(rgb, pool, 1-smooth((d+.06)/.13))
+            rgb = mix(rgb, [48,79,73], .73*(1-smooth((d+.33)/.29)))
+        alpha = .81*(1-smooth((d-.03)/.28))*smooth(lens*3)
+    else:
+        # Broken undercut lip above a narrow band of shadow.
+        d = ridge+.18+.055*s(45*u+v)
+        rgb = mix(np.array(wet)*.67, sand, smooth((d+.03)/.22))
+        alpha = (.66-.29*smooth(d/.25))*(1-smooth((abs(d)-.17)/.48))
+    stria = 3*s(37*ridge+6*u) + 2*s(81*ridge+17*u)
+    rgb += (stria + grain*8 + 17*(grain>1.72))[..., None]
+    alpha *= smooth(u*6)*smooth((1-u)*6)*smooth((.97-abs(v))/.22)
+    return Image.fromarray(np.clip(np.dstack((rgb, 255*alpha)), 0, 255).astype('uint8'), 'RGBA')
+
+
 if __name__ == "__main__":
+    for kind, suffix in enumerate(("fan", "shoal", "oxbow", "cut")):
+        for dry in (False, True):
+            name = "sp_silt_" + suffix + ("_dry" if dry else "") + "_d.dds"
+            write_dds_dxt5(sediment(kind, dry), str(OUT / name))
     for shape, suffix in enumerate(("", "_creek", "_fork", "_bar")):
         for dry in (False, True):
             name = "sp_rill" + suffix + ("_dry" if dry else "") + "_d.dds"

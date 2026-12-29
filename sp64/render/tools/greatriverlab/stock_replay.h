@@ -331,6 +331,16 @@ static int replayStock(const char* file) {
         c5r::decal::DecalSet ds;
         std::vector<MouthSample> openings;
         BuildBankDecals(plan, recs.data(), recs.size(), W, H, g, ds, &openings);
+        // A single inland lake must not get a distributary. A connected
+        // receiving sea is eligible, including across a wrapping edge.
+        std::vector<SrvFeed::PlotRecord> coast(32);
+        for (auto& plot:coast) plot.plotType=2;
+        coast[0].plotType=3;
+        if (DeltaOpenWater(coast.data(),8,4,true,0)) return 57;
+        for (int row=0;row<4;++row)
+            for (int col:{0,6,7}) coast[row*8+col].plotType=3;
+        if (!DeltaOpenWater(coast.data(),8,4,true,0) ||
+             DeltaOpenWater(coast.data(),8,4,false,0)) return 58;
         for (int test=0;test<3;++test) {
             auto blocked=recs;
             for (auto& plot:blocked) {
@@ -341,7 +351,10 @@ static int replayStock(const char* file) {
             c5r::decal::DecalSet check;
             BuildBankDecals(plan, blocked.data(), blocked.size(), W, H, g, check);
             for (const auto& d:check.decals)
-                if (check.textures[d.texture[0]].find("sp_rill_")==0) return 49;
+                if (check.textures[d.texture[0]].find("sp_rill_")==0 ||
+                    check.textures[d.texture[0]].find("sp_silt_")==0 ||
+                    check.textures[d.texture[0]].find("sp_fringe_")==0 ||
+                    check.textures[d.texture[0]].find("sp_delta_")==0) return 49;
         }
         if (FILE* f = fopen("river-decals.json", "w")) {
             fprintf(f, "{\"units\":\"world\",\"textures\":[");

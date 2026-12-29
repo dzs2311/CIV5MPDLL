@@ -711,6 +711,60 @@
     <Content Include="ART/Decals/sp_rill_bar_dry_d.dds">
       <ImportIntoVFS>True</ImportIntoVFS>
     </Content>
+    <Content Include="ART/Decals/sp_silt_fan_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_silt_fan_dry_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_silt_shoal_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_silt_shoal_dry_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_silt_oxbow_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_silt_oxbow_dry_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_silt_cut_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_silt_cut_dry_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_fringe_reed_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_fringe_sedge_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_fringe_gravel_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_fringe_scrub_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_fringe_shingle_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_fringe_sandstone_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_delta_reed_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_delta_sand_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_delta_fork_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_delta_fan_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
     <Content Include="ART/Decals/sp_bank_meadow_d.dds">
       <ImportIntoVFS>True</ImportIntoVFS>
     </Content>

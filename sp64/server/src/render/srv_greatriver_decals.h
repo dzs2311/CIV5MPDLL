@@ -39,6 +39,73 @@ static const float kBankStripWorldWidth =
 static const float kBankUvPerWorld =
     (kVWaterEdge - kVLandEdge) * kBankTextureHeight / (kBankTextureWidth * kBankStripWorldWidth);
 
+// Restrict delta fans to connected receiving waters. A tiny lake or pond
+// has the same plot type as the sea, but needs its existing plain banks.
+inline bool DeltaOpenWater(const SrvFeed::PlotRecord* recs, uint32_t w, uint32_t h,
+                           bool wrap, size_t receiver)
+{
+	if (!w || receiver>=size_t(w)*h || recs[receiver].plotType!=3) return false;
+	std::vector<size_t> wet{receiver};
+	for (size_t i=0;i<wet.size();++i) {
+		int row=int(wet[i]/w);
+		for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx) {
+			if (dy && dx==(row%2?-1:1)) continue;
+			int x=int(wet[i]%w)+dx,y=row+dy;
+			if (wrap) x=(x+int(w))%int(w);
+			if (x<0 || x>=int(w) || y<0 || y>=int(h)) continue;
+			size_t j=size_t(y)*w+x;
+			if (recs[j].plotType!=3 || std::find(wet.begin(),wet.end(),j)!=wet.end()) continue;
+			wet.push_back(j);
+			if (wet.size()>=10) return true;
+		}
+	}
+	return false;
+}
+
+struct DeltaFan {
+	size_t land;
+	float shore, length;
+	std::vector<GreatHex> clip;
+};
+
+// Measure from the actual pre-carve shoreline, not the receiving tile centre.
+// The mouth ribbon extends below sea level; leave its water and depth unchanged.
+inline bool PlanDeltaFan(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
+                         const c5r::heightfield::HeightGrid& g, const RiverPath& rp,
+                         const std::vector<BankSection>& sections, bool back, DeltaFan& fan)
+{
+	if (rp.waterPriority || rp.joinsStem || !(back?rp.backWater:rp.frontWater)) return false;
+	size_t water=back?rp.backReceiver:rp.frontReceiver;
+	if (size_t(w)*h!=n || water>=n || !DeltaOpenWater(recs,w,h,g.wrapX,water)) return false;
+	size_t i=back?sections.size()-1:0;
+	const float end=sections[i].along;
+	while (RiverTerrainZ(g,sections[i].centre)<g.waterZ) {
+		if (back?i==0:i+1==sections.size()) return false;
+		i=back?i-1:i+1;
+	}
+	fan.shore=sections[i].along;
+	const float inland=back?fan.shore-sections.front().along:sections.back().along-fan.shore;
+	if (inland<32.f || std::fabs(end-fan.shore)<3.f) return false;
+	fan.length=(std::min)(28.f,inland*.48f);
+	const float period=g.wrapX?c5r::arc::worldWidth(g):0.f;
+	float best=48.f*48.f;
+	fan.land=n;
+	const float target=fan.shore+(back?-1.f:1.f)*fan.length*.62f;
+	while (back?(i && sections[i].along>target):(i+1<sections.size() && sections[i].along<target))
+		i=back?i-1:i+1;
+	for (size_t j=0;j<n;++j) if (IsGreatRiver(recs[j])) {
+		float p[2];
+		c5r::arc::plotToWorldXY(g,int(j%w),int(j/w),p);
+		float dx=sections[i].centre.x-p[0],dy=sections[i].centre.y-p[1];
+		if (period>0) dx-=period*std::round(dx/period);
+		if (dx*dx+dy*dy<best) { best=dx*dx+dy*dy; fan.land=j; }
+	}
+	if (fan.land==n || !RillEligible(recs[fan.land])) return false;
+	const std::set<size_t> tiles{fan.land,water};
+	fan.clip=BuildGreatHexes(recs,w,h,g,true,&tiles);
+	return !fan.clip.empty();
+}
+
 using MouthSample = std::array<float, 3>; // world x, y, radius
 inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* recs, size_t n,
                             uint32_t w, uint32_t h, const c5r::heightfield::HeightGrid& g,
@@ -47,6 +114,15 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 {
 	if (mouths) mouths->clear();
 	out = c5r::decal::DecalSet();
+	// R5.0 diagnostic layer selection. Unset = production. K = bank strip,
+	// A = rills, B = sediment, C = fringe, D = deltas, 0 = bare water.
+	// Filter at emission so hiding a layer cannot change other placements.
+	const char* layers=std::getenv("SP_GR_LAYERS");
+	auto enabled=[&](char layer) {
+		if (!layers || !*layers) return true;
+		for (auto p=layers; *p; ++p) if (*p==layer) return true;
+		return false;
+	};
 	// 0: the lake-shore bank look (sand/soil texture, same alpha profile as
 	// riverbank_d.dds); 1-2: height/spec slots; 3-5: meadow, steppe and rock.
 	out.textures.push_back("sp_lakeshore_bank_d.dds");
@@ -64,7 +140,28 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 	out.textures.push_back("sp_rill_fork_dry_d.dds");
 	out.textures.push_back("sp_rill_bar_d.dds");
 	out.textures.push_back("sp_rill_bar_dry_d.dds");
-	struct Spot { P2 p; uint32_t seed; };
+	const uint32_t siltBase=uint32_t(out.textures.size());
+	out.textures.push_back("sp_silt_fan_d.dds");
+	out.textures.push_back("sp_silt_fan_dry_d.dds");
+	out.textures.push_back("sp_silt_shoal_d.dds");
+	out.textures.push_back("sp_silt_shoal_dry_d.dds");
+	out.textures.push_back("sp_silt_oxbow_d.dds");
+	out.textures.push_back("sp_silt_oxbow_dry_d.dds");
+	out.textures.push_back("sp_silt_cut_d.dds");
+	out.textures.push_back("sp_silt_cut_dry_d.dds");
+	const uint32_t fringeBase=uint32_t(out.textures.size());
+	out.textures.push_back("sp_fringe_reed_d.dds");
+	out.textures.push_back("sp_fringe_sedge_d.dds");
+	out.textures.push_back("sp_fringe_gravel_d.dds");
+	out.textures.push_back("sp_fringe_scrub_d.dds");
+	out.textures.push_back("sp_fringe_shingle_d.dds");
+	out.textures.push_back("sp_fringe_sandstone_d.dds");
+	const uint32_t deltaBase=uint32_t(out.textures.size());
+	out.textures.push_back("sp_delta_reed_d.dds");
+	out.textures.push_back("sp_delta_sand_d.dds");
+	out.textures.push_back("sp_delta_fork_d.dds");
+	out.textures.push_back("sp_delta_fan_d.dds");
+	struct Spot { P2 p; uint32_t seed; size_t tile; };
 	std::vector<Spot> spots;
 	std::vector<P2> placed;
 	const uint32_t texLake = 0;
@@ -96,7 +193,7 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 		if (IsGreatRiver(r) && RillEligible(r)) {
 			uint32_t seed=(uint32_t(i)+1u)*2654435761u;
 			seed ^= seed>>16;
-			if (seed%100<45) spots.push_back({{p[0],p[1]},seed});
+			spots.push_back({{p[0],p[1]},seed,i});
 		}
 	}
 	const float period = g.wrapX ? c5r::arc::worldWidth(g) : 0.0f;
@@ -160,6 +257,9 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 			}
 		}
 		const auto& joins=plan.junctionBanks[pi];
+		DeltaFan fans[2]={};
+		const bool hasFan[2]={PlanDeltaFan(recs,n,w,h,g,rp,sections,false,fans[0]),
+		                      PlanDeltaFan(recs,n,w,h,g,rp,sections,true,fans[1])};
 		for (int side = -1; side <= 1; side += 2) {
 			std::vector<uint32_t> material(np, texLake);
 			for (size_t i=0;i<np;++i) {
@@ -230,7 +330,18 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 				if (rp.joinsStem) reveal*=smooth01((totalAlong-cum[i])/17.f);
 				if (connector) reveal*=smooth01(cum[i]/14.f)*smooth01((totalAlong-cum[i])/15.f);
 				outerR=innerR+(outerR-innerR)*sediment*reveal;
-				innerV[i]=kVLandEdge+(innerV[i]-kVLandEdge)*reveal;
+				// Anchor the opaque soil to the water fade, independently of shelf width.
+				// Keep the existing material transition and junction fades multiplicative.
+				float wetV=kVWaterEdge;
+				if (rp.waterPriority==0 && !rp.joinsStem && !connector && material[i]!=5u) {
+					const float halfWidth=side>0?s.leftHalf():s.rightHalf();
+					const float span=outerR-innerR;
+					const float targetV=material[i]==texLake?.752f:.725f;
+					const float available=outerR-.93f*halfWidth;
+					if (available>0.f)
+						wetV=(std::min)(.96f,(std::max)(wetV,kVLandEdge+(targetV-kVLandEdge)*span/available));
+				}
+				innerV[i]=kVLandEdge+(innerV[i]-kVLandEdge)*reveal*(wetV-kVLandEdge)/(kVWaterEdge-kVLandEdge);
 				inner[i] = toSample({s.centre.x + nrm.x * innerR, s.centre.y + nrm.y * innerR});
 				outer[i] = toSample({s.centre.x + nrm.x * outerR, s.centre.y + nrm.y * outerR});
 			}
@@ -240,10 +351,12 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 			float runMinX = 1e30f, runMaxX = -1e30f, runMinY = 1e30f, runMaxY = -1e30f;
 			// Flush the accumulated run as one decal.
 			auto flush = [&]() {
-				if (!raw.empty() && runTex != 0xFFFFFFFFu && runMaxX > runMinX && runMaxY > runMinY) {
+				const char layer=runTex>=deltaBase?'D':runTex>=fringeBase?'C':
+				                 runTex>=siltBase?'B':runTex>=6?'A':'K';
+				if (enabled(layer) && !raw.empty() && runTex != 0xFFFFFFFFu && runMaxX > runMinX && runMaxY > runMinY) {
 					c5r::decal::Decal dec;
 					dec.rect[0] = runMinX; dec.rect[1] = runMinY; dec.rect[2] = runMaxX; dec.rect[3] = runMaxY;
-					dec.priority = runTex>=6 ? 0.45f : 0.4f;
+					dec.priority = runTex>=fringeBase ? 0.48f : runTex>=6 ? 0.45f : 0.4f;
 					dec.pass = 0;
 					dec.texture[0] = runTex; dec.texture[1] = 1; dec.texture[2] = 2;
 					dec.firstVertex = static_cast<uint32_t>(out.vertices.size());
@@ -299,17 +412,77 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 			}
 			flush();
 
+			std::set<size_t> reserved;
+			// A distributary opens from the fading edge of the main stem.
+			// U always increases seaward; V increases away from the channel.
+			for (int end=0;end<2;++end) {
+				if (!hasFan[end]) continue;
+				const auto& fan=fans[end];
+				const bool dry=recs[fan.land].terrain==2;
+				const bool broad=(side>0)==bool((uint32_t(fan.land)*2654435761u)>>31);
+				const float width=broad?17.f:11.f;
+				const float length=fan.length*(broad?1.f:.79f);
+				runTex=deltaBase+(broad?2u:0u)+unsigned(dry);
+				bool valid=true;
+				BankRawVertex prev[2]={};
+				bool havePrev=false;
+				for (size_t k=0;k<np;++k) {
+					const size_t j=end?k:np-1-k;
+					const float distance=(cum[j]-fan.shore)*(end?1.f:-1.f);
+					if (distance < -length-2.f || distance > 8.f) continue;
+					if (joins[j][0]>0 || joins[j][1]>0) { valid=false; break; }
+					const auto& s=sections[j];
+					const float u=smooth01((distance+length)/(length+6.f));
+					const float half=side>0?s.leftHalf():s.rightHalf();
+					const float innerR=(std::max)(.67f*half,4.8f);
+					BankRawVertex next[2];
+					for (int t=0;t<2;++t) {
+						const float r=side*(innerR+t*(5.f+width*u));
+						const P2 p=toSample({s.centre.x+s.normal.x*r,s.centre.y+s.normal.y*r});
+						next[t]={p.x,p.y,u,float(t)};
+					}
+					if (havePrev) {
+						const BankRawVertex tris[2][3]={{prev[0],prev[1],next[1]},{prev[0],next[1],next[0]}};
+						for (const auto& tri:tris) {
+							float v[3][4];
+							for (int t=0;t<3;++t) {
+								const auto& p=tri[t];
+								v[t][0]=p.x; v[t][1]=p.y; v[t][2]=p.u; v[t][3]=p.v;
+							}
+							const float area=(v[1][0]-v[0][0])*(v[2][1]-v[0][1])-
+							                 (v[1][1]-v[0][1])*(v[2][0]-v[0][0]);
+							if (area*side*(end?1:-1)>=0.f) { valid=false; break; }
+							EmitClippedTriangle<4>(v,fan.clip,[&](const float* a,const float* b,const float* c) {
+								for (auto p:{a,b,c}) {
+									runMinX=(std::min)(runMinX,p[0]); runMaxX=(std::max)(runMaxX,p[0]);
+									runMinY=(std::min)(runMinY,p[1]); runMaxY=(std::max)(runMaxY,p[1]);
+									raw.push_back({p[0],p[1],p[2],p[3]});
+								}
+							});
+						}
+					}
+					if (!valid) break;
+					prev[0]=next[0]; prev[1]=next[1]; havePrev=true;
+				}
+				if (!valid) raw.clear();
+				else if (!raw.empty()) reserved.insert(fan.land);
+				flush();
+			}
+
 			// Cosmetic side channels stay inside one undeveloped flat plot.
 			if (rp.waterPriority || rp.joinsStem || connector) continue;
 			for (const auto& site:spots) {
-				if (((site.seed>>9)&1u)!=unsigned(side>0)) continue;
+				if (reserved.count(site.tile)) continue;
+				const bool rill=site.seed%100<45;
+				const bool chosenSide=((site.seed>>9)&1u)==unsigned(side>0);
+				// The opposite bank of a side channel remains available for vegetation.
 				auto dist2=[&](P2 p) {
 					float x=p.x-site.p.x,y=p.y-site.p.y;
 					if (period>0) x-=period*std::round(x/period);
 					return x*x+y*y;
 				};
 				bool ok=true;
-				for (P2 p:placed) if (dist2(p)<85.f*85.f) ok=false;
+				if (rill && chosenSide) for (P2 p:placed) if (dist2(p)<85.f*85.f) ok=false;
 				if (!ok) continue;
 				size_t mid=np;
 				float best=256.f;
@@ -318,14 +491,72 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 					if (d<best) { mid=j; best=d; }
 				}
 				if (mid==np) continue;
-				float span=11.f+float((site.seed>>12)%5);
+				float span=rill ? 11.f+float((site.seed>>12)%5) : 9.f+float((site.seed>>12)%9);
 				size_t a=mid,b=mid;
 				while (a && cum[mid]-cum[a]<span) --a;
 				while (b+1<np && cum[b]-cum[mid]<span) ++b;
 				if (b-a<5 || cum[a]<mouthTaperStart+16 || cum[b]>mouthTaperEnd-16) continue;
 				const bool dry=material[mid]==texLake;
+				// World-aligned clusters keep the baked sunlight direction fixed.
+				// Give the channel side and detached oxbows a clear margin.
+				uint32_t salt=(site.seed^(side>0?0x874da93bu:0x34c681f5u))*0x85ebca6bu;
+				salt^=salt>>16;
+				const auto& station=sections[mid];
+				const float turnHere=station.bend*side;
+				const bool rocky=turnHere<-.16f || material[mid]==5u;
+				bool open=(!rill || !chosenSide) && (rocky || turnHere>.18f || !chosenSide);
+				for (size_t j=a;j<=b && open;++j)
+					if (joins[j][0]>0 || joins[j][1]>0) open=false;
+				if (open && salt%100<(dry && rocky?53u:78u)) {
+					const float size=3.6f+.22f*float((salt>>7)%10);
+					const float radius=station.ribbonHalf()+size+(rocky?1.9f:4.4f);
+					const float along=float((salt>>12)%11)-5.f;
+					const P2 pos{station.centre.x+side*radius*station.normal.x-along*station.normal.y,
+					             station.centre.y+side*radius*station.normal.y+along*station.normal.x};
+					// The visible cluster fits within 90% of its half-size.
+					// Check nearby sections too, particularly on tight inside bends.
+					for (size_t j=a;j<=b;++j) {
+						const auto& q=sections[j];
+						if (std::hypot(q.centre.x-pos.x,q.centre.y-pos.y)<q.ribbonHalf()+size*.92f)
+							open=false;
+					}
+					if (open && dist2(pos)<(31.f-1.42f*size)*(31.f-1.42f*size) &&
+					    RiverGroundZ(g,pos.x,pos.y)>g.waterZ) {
+						const bool stone=rocky || (!dry && ((salt>>5)%4)==0);
+						const uint32_t variant=dry?(stone?5u:3u):stone?(salt&1u?2u:4u):
+						                       material[mid]==4u?1u:((salt>>4)&1u);
+						runTex=fringeBase+variant;
+						P2 lo=toSample({pos.x-size,pos.y-size}),hi=toSample({pos.x+size,pos.y+size});
+						runMinX=lo.x; runMinY=lo.y; runMaxX=hi.x; runMaxY=hi.y;
+						BankRawVertex tl{lo.x,hi.y,0,0},tr{hi.x,hi.y,1,0},
+						              bl{lo.x,lo.y,0,1},br{hi.x,lo.y,1,1};
+						raw.insert(raw.end(),{tl,bl,br,tl,br,tr});
+						flush();
+					}
+				}
+				if (rill && !chosenSide) continue;
 				const uint32_t shape=(site.seed>>20)&3u;
-				runTex=6u+2*shape+unsigned(dry);
+				// Sediment lives on the exposed shelf. Do not paint into the
+				// navigation lane or change height samples used by ship placement.
+				enum BankDetail { Rill, Fan, Shoal, Oxbow, Cut };
+				BankDetail detail=Rill;
+				if (!rill) {
+					float turn=0.f, width=0.f;
+					for (size_t j=a;j<b;++j) {
+						const float wj=(cum[j+1]-cum[j])/(cum[b]-cum[a]);
+						turn+=wj*side*sections[j].bend;
+						width+=wj*sections[j].ribbonHalf();
+					}
+					if (width<5.5f) continue;
+					// Leave occasional unmarked banks between consecutive turns.
+					if (!chosenSide && ((site.seed>>24)%4)==0) continue;
+					if (turn>.18f) detail=Fan;
+					else if (turn<-.18f) detail=Cut;
+					else if (!chosenSide) continue;
+					else if (width>=7.6f && shape!=0) detail=Shoal;
+					else detail=Oxbow;
+				}
+				runTex=(rill?6u+2*shape:siltBase+2u*uint32_t(detail-Fan))+unsigned(dry);
 				float reach=(dry ? 6.f : 8.f)+float((site.seed>>16)%4);
 				BankRawVertex prev[2]={};
 				for (size_t j=a;j<=b && ok;++j) {
@@ -334,23 +565,50 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 					float u=(cum[j]-cum[a])/(cum[b]-cum[a]);
 					float wave=std::sin(3.141593f*u);
 					float half=side>0?s.leftHalf():s.rightHalf();
-					float offset=.6f*half+wave*(.4f*half+reach+1.4f*std::sin(6.283185f*u+side));
+					// A single submerged mouth. Keep sediment masks on the original U axis.
+					const float t=rill && (site.seed&1u) ? 1.f-u : u;
+					float offset=.62f*half+t*(.38f*half+reach)
+					             +wave*(1.15f*std::sin(6.283185f*t+float(shape))+.65f*side);
+					float extent=2.8f+1.25f*wave;
+					const float drift=.55f*std::sin(6.283185f*u+float(shape));
+					switch (detail) {
+					case Fan:   extent=4.f+2.f*wave; offset=half+extent-1.6f+drift; break;
+					case Shoal: extent=4.6f; offset=half+3.8f+drift; break;
+					case Oxbow: extent=3.8f; offset=half+6.f+5.f*wave+drift; break;
+					case Cut:
+						extent=2.7f;
+						// The dark lip sits ~0.18 extents inward of the decal centre.
+						// Sink that lip into the water fade on sand, leaving the pale rim exposed.
+						offset=dry ? .92f*half+.18f*extent+drift*.32f : half+1.6f+drift*.5f;
+						break;
+					default: break;
+					}
+					if (!rill) extent*=.80f+.03f*float((site.seed>>17)%11);
+					const float texU=(site.seed&1u) ? 1.f-u : u;
 					BankRawVertex next[2];
 					for (int k=0;k<2;++k) {
-						float radius=side*(offset+(2*k-1)*(2.8f+1.25f*wave));
+						float radius=side*(offset+(2*k-1)*extent);
 						P2 p{s.centre.x+radius*s.normal.x,s.centre.y+radius*s.normal.y};
 						if (dist2(p)>28.f*28.f || !inGreatWorld(p)) { ok=false; break; }
 						p=toSample(p);
-						next[k]={p.x,p.y,u,float(k)};
+						next[k]={p.x,p.y,texU,float(k)};
 						runMinX=(std::min)(runMinX,p.x); runMaxX=(std::max)(runMaxX,p.x);
 						runMinY=(std::min)(runMinY,p.y); runMaxY=(std::max)(runMaxY,p.y);
 					}
 					if (!ok) break;
-					if (j>a) raw.insert(raw.end(),{prev[0],prev[1],next[1],prev[0],next[1],next[0]});
+					if (j>a) {
+						// Reject a folded strip as a whole, never leave half a bar.
+						auto area=[](BankRawVertex p,BankRawVertex q,BankRawVertex r) {
+							return (q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
+						};
+						if (area(prev[0],prev[1],next[1])*side>=-1e-5f ||
+						    area(prev[0],next[1],next[0])*side>=-1e-5f) { ok=false; break; }
+						raw.insert(raw.end(),{prev[0],prev[1],next[1],prev[0],next[1],next[0]});
+					}
 					prev[0]=next[0]; prev[1]=next[1];
 				}
-				if (ok) placed.push_back(site.p);
-				else raw.clear();
+				if (!ok) raw.clear();
+				else if (rill) placed.push_back(site.p);
 				flush();
 			}
 		}
