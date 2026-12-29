@@ -347,13 +347,16 @@ ALTER TABLE Builds ADD CooldownPromotionType TEXT DEFAULT NULL;
 -- A unit of this class appears with the improvement, unless a unit bound to the improvement is already there.
 ALTER TABLE Builds ADD GarrisonUnitClassType TEXT DEFAULT NULL;
 
-
 -- SP64 Great River ship size (MPDLL server visual rule, option [Extras] GreatRiverShipScale):
--- unit types listed here keep their full size when standing on a Great River plot; every other ship
--- (sea domain, or an embarked land unit's transport boats) is drawn at the option's size in percent.
--- The table is optional and empty by default. Add a row by hand to exempt a unit type, e.g.:
---     INSERT INTO SP64_GreatRiverNoShrink (UnitType) VALUES ('UNIT_NAVAL_MILITIA');
-CREATE TABLE IF NOT EXISTS SP64_GreatRiverNoShrink (
+-- per-unit-type size of a ship standing on a Great River plot, in percent of its full size:
+--   100 = full size (no change), 50 = half size, 150 = 1.5 times. Valid: above 0 and at most 400.
+-- A type not listed here uses the global option [Extras] GreatRiverShipScale (its default size);
+-- UnitType is Units.Type (e.g. UNIT_TRIREME). The default row keeps the naval militia at full size.
+-- Add or change ratios by hand here (or with your own UPDATE / INSERT OR REPLACE rows), e.g.:
+--     INSERT OR REPLACE INTO SP64_GreatRiverShipScale (UnitType, Scale) VALUES ('UNIT_TRIREME', 60);
+CREATE TABLE IF NOT EXISTS SP64_GreatRiverShipScale (
     UnitType TEXT NOT NULL,
+    Scale REAL NOT NULL,
     PRIMARY KEY (UnitType)
 );
+INSERT OR IGNORE INTO SP64_GreatRiverShipScale (UnitType, Scale) VALUES ('UNIT_NAVAL_MILITIA', 100);

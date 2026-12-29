@@ -422,15 +422,16 @@ const Def kDefs[kCount] = {
 	 "  6 = a double track, 1.75 times.",
 	 kCatVisual, NULL,
 	 "City connection railroads"},
-	// id 46: Great River ship size (MPDLL): sea-domain ships and embarked land units' transport boats drawn
-	// smaller while their plot is a Great River tile; fixed size from the value; DB table SP64_GreatRiverNoShrink
-	// lists unit types kept at full size (empty by default)
-	{"Extras", "GreatRiverShipScale", kTypeInt, 0, 0, 99,
-	 "Draws ships on a Great River tile smaller, so they fit the river; they grow back when they leave it.\n"
+	// id 46: Great River ship size (MPDLL): sea-domain ships and embarked land units' transport boats drawn at a
+	// fixed size while their plot is a Great River tile; the option is the default size in percent; the DB table
+	// SP64_GreatRiverShipScale overrides it per unit type (its default row keeps UNIT_NAVAL_MILITIA at 100)
+	{"Extras", "GreatRiverShipScale", kTypeInt, 0, 0, 100,
+	 "Draws ships on a Great River tile at a fixed size, so they fit the river; they grow back when they leave it.\n"
 	 "Covers the sea domain and embarked land units (their transport boats). Needs ServerUnits = 1.\n"
-	 "  0 = off (default). 1..99 = the size in percent (e.g. 50 = half size; 90 = 90% of full size).\n"
-	 "  Also needs EnableVisualAdditions = 1. A unit type listed in the database table\n"
-	 "  SP64_GreatRiverNoShrink (column UnitType) keeps its full size.",
+	 "  0 = off (default). 1..100 = the default size in percent (50 = half size; 100 = full size).\n"
+	 "  Also needs EnableVisualAdditions = 1. Per unit type, the database table SP64_GreatRiverShipScale\n"
+	 "  (UnitType = Units.Type, Scale = percent of full size, > 0 and <= 400) overrides the default;\n"
+	 "  its default row keeps UNIT_NAVAL_MILITIA at 100 (full size).",
 	 kCatVisual, NULL,
 	 "Ships smaller on the Great River"},
 };

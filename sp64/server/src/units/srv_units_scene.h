@@ -21,7 +21,6 @@
 #include <stdint.h>
 #include <map>        // issue 4986 (H1): UnitExtrasFrame::airInterceptRange
 #include <memory>
-#include <set>        // SP64 GreatRiverShipScale: UnitExtrasFrame::greatRiverNoShrink
 #include <string>
 #include <vector>
 
@@ -365,9 +364,10 @@ struct UnitExtrasFrame
 	const std::vector<std::string>* airInterceptPromotions = nullptr;
 	// SP64 GreatRiverShipScale: Units ID -> Units.Type (Lookups::units), for the extra's exceptions table
 	const std::map<int32_t, std::string>* unitTypes = nullptr;
-	// SP64 GreatRiverShipScale: UnitType names from the optional DB table SP64_GreatRiverNoShrink (empty: every ship
-	// shrinks); never null when the scene has its lookups
-	const std::set<std::string>* greatRiverNoShrink = nullptr;
+	// SP64 GreatRiverShipScale: UnitType -> scale factor (percent / 100) from the optional DB table
+	// SP64_GreatRiverShipScale (a type not listed uses the extra's option default; may be empty); never null when the
+	// scene has its lookups
+	const std::map<std::string, float>* greatRiverShipScale = nullptr;
 };
 // One unit of the table as the scene would draw it this frame. The hook runs after the scene set the unit's own root and
 // heading (lead-0042's contract, extras-units.md 4981.1): they are inputs here.

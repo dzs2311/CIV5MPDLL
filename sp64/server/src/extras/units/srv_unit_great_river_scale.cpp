@@ -45,15 +45,17 @@ public:
 			why = "its option row is not GreatRiverShipScale";
 			return false;
 		}
-		// the value in force is the size in percent (read once; configure runs only while the extra is on)
+		// the option value is the default size in percent of full size (read once; configure runs only while the
+		// extra is on). 1..100: 100 = full size by default (only the database table's rows then change a unit's size).
 		const int pct = Sp64Opt::Extra(o, m_id).value;
-		if(pct <= 0 || pct >= 100)
+		if(pct <= 0 || pct > 100)
 		{
-			why = "GreatRiverShipScale = " + std::to_string(pct) + " is not a size in 1..99 percent";
+			why = "GreatRiverShipScale = " + std::to_string(pct) + " is not a size in 1..100 percent";
 			return false;
 		}
 		m_scale = static_cast<float>(pct) / 100.0f;
-		m_note = "ships on a Great River plot drawn at " + std::to_string(pct) + "% of their size";
+		m_note = "ships on a Great River plot: default size " + std::to_string(pct) +
+		         "% of full size (GreatRiverShipScale = " + std::to_string(pct) + "); per-type rows in SP64_GreatRiverShipScale override it";
 		return true;
 	}
 
@@ -95,7 +97,7 @@ public:
 			why = "the scene gives no unit table";
 			return false;
 		}
-		if(!f.unitTypes || !f.greatRiverNoShrink)
+		if(!f.unitTypes || !f.greatRiverShipScale)
 		{
 			why = "the scene gives no unit type table";
 			return false;
@@ -118,7 +120,7 @@ public:
 			m_states.clear();   // the frame clock went back (a new composite)
 		m_now = f.tMs;
 		m_unitTypes = f.unitTypes;
-		m_noShrink = f.greatRiverNoShrink;
+		m_typeScale = f.greatRiverShipScale;
 		m_haveTypes = true;
 		++m_frame;
 		// units not offered for two frames in a row are gone (removed, or not in the table): forget their easing
@@ -146,8 +148,8 @@ public:
 		float target = 1.0f;
 		const bool boat = r.domain == 0 /* DOMAIN_SEA */ || (r.flags & cu::kFlagEmbarked) != 0;
 		const bool alive = (r.flags & (cu::kFlagDead | cu::kFlagDelayedDeath)) == 0;
-		if(boat && alive && !Exempt(r) && OnGreatRiver(r))
-			target = m_scale;
+		if(boat && alive && OnGreatRiver(r))
+			target = ScaleFor(r);
 		if(firstSeen)
 		{
 			// first sight: start at the target (a ship loaded on the river is already small, no fade in from full size)
@@ -164,7 +166,7 @@ public:
 				st.since = -1.0;
 		}
 		const float cur = EvalAt(st, m_now);
-		if(cur < 0.9995f)
+		if(cur < 0.9995f || cur > 1.0005f)   // shrink or enlarge; near full size no override is needed
 		{
 			io.scale = cur;
 			m_c.scaled++;
@@ -208,13 +210,21 @@ private:
 		return s.from + (s.target - s.from) * f;
 	}
 
-	// A unit type listed in the database table SP64_GreatRiverNoShrink keeps its full size (manual rule).
-	bool Exempt(const SrvFeed::UnitRecord& r) const
+	// The target scale of a ship on the river: the option's default, overridden by a row of the database table
+	// SP64_GreatRiverShipScale for its unit type (Scale in percent of full size: 100 = full, 50 = half, 150 = 1.5x).
+	float ScaleFor(const SrvFeed::UnitRecord& r) const
 	{
-		if(!m_noShrink || m_noShrink->empty() || !m_unitTypes)
-			return false;
-		const auto it = m_unitTypes->find(r.unitType);
-		return it != m_unitTypes->end() && m_noShrink->count(it->second) != 0;
+		if(m_typeScale && !m_typeScale->empty() && m_unitTypes)
+		{
+			const auto t = m_unitTypes->find(r.unitType);
+			if(t != m_unitTypes->end())
+			{
+				const auto o = m_typeScale->find(t->second);
+				if(o != m_typeScale->end())
+					return o->second;
+			}
+		}
+		return m_scale;
 	}
 
 	// The recorded plot carries FEATURE_SP_GREAT_RIVER (the renderer's own test, IsGreatRiver).
@@ -233,7 +243,7 @@ private:
 	uint32_t m_plotGen = 0, m_plotW = 0, m_plotH = 0;
 	uint32_t m_tableGen = 0;
 	const std::map<int32_t, std::string>* m_unitTypes = nullptr;
-	const std::set<std::string>* m_noShrink = nullptr;
+	const std::map<std::string, float>* m_typeScale = nullptr;   // UnitType -> scale factor (percent / 100)
 	bool m_haveTypes = false;
 	double m_now = 0;
 	uint64_t m_frame = 0;
