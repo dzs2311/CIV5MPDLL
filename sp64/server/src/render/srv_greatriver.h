@@ -2083,11 +2083,8 @@ inline void BuildMeshFromPlan(RiverPlan& plan, c5r::water::Mesh& out,
 		}
 		if (rp.waterPriority == 0) {
 			const uint32_t start = uint32_t(out.vb.size() / 32);
-			// Keep the authored alpha ramp through both ends of a fitted inlet.
-			// The stitch later pins only the rim vertices that actually became
-			// internal to 0.5. Dropping this weight made adjacent sections jump
-			// between alpha 12 (transparent) and 201 (opaque), drawing a dark
-			// trapezoid across the mouth even though the geometry did not overlap.
+			// Keep the provisional ramp for unfitted junctions. A successful
+			// weld replaces it using the final opening, including its shoulders.
 			AppendRibbon(out, coverage, rp, sections, &plan.junctionBanks[pi], nullptr, false);
 			plan.stems.push_back({start, uint32_t(out.vb.size() / 32), rp.joinsStem});
 		} else {
@@ -2205,6 +2202,7 @@ struct SeamStats {
 // Planar stitching is frozen before the terrain carve; after the carve only
 // the original stock vertices that need lifting are raised (Z only).
 struct StockLift {
+	std::vector<std::pair<uint32_t,uint32_t>> splitParents;
 	uint32_t base=0;
 	size_t vertices=0;
 	std::vector<float> influence;
@@ -2475,6 +2473,7 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 	// cross section. Keep all trunk triangles and discard the old inlet tip.
 	std::vector<std::pair<size_t,size_t>> cuts;
 	std::vector<uint32_t> fans;
+	std::set<uint32_t> cap;
 	auto areaXY=[&](uint32_t a,uint32_t b,uint32_t c) {
 		const float* x=gv+8*a; const float* y=gv+8*b; const float* z=gv+8*c;
 		return (y[0]-x[0])*(z[1]-x[1])-(y[1]-x[1])*(z[0]-x[0]);
@@ -2553,7 +2552,59 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 					                      readId(j),readId(j+7),readId(j+6)};
 					std::memcpy(mesh.ib.data()+4*j,ids,sizeof(ids));
 				}
-				for (size_t j=1;j+1<rim.size();++j) gv[8*rim[j]+6]=0.5f;
+				// The old centre-based ramp extended past the opening, leaving
+				// opaque water on exposed edges. Measure from both curved banks
+				// instead. Limit the fade to half the opening on narrow inlets.
+				// Winding can swap the two ribbon slots. Read the opposite bank.
+				const auto opposite=readId(q+1-side);
+				const float outer=opposite<base && gv[8*opposite+6]<0.5f?1.f:0.f;
+				const float fade=(std::min)(5.f,0.5f*std::sqrt(length2(rim.front(),rim.back())));
+				auto bankDistance2=[&](uint32_t v,uint32_t a,uint32_t b) {
+					const float dx=gv[8*b]-gv[8*a],dy=gv[8*b+1]-gv[8*a+1];
+					const float x=gv[8*v]-gv[8*a],y=gv[8*v+1]-gv[8*a+1];
+					const float t=(std::max)(0.f,(std::min)(1.f,(x*dx+y*dy)/(std::max)(0.00001f,dx*dx+dy*dy)));
+					return (x-t*dx)*(x-t*dx)+(y-t*dy)*(y-t*dy);
+				};
+				for (auto v:rim) {
+					float d2=fade*fade;
+					for (size_t i=0;i<2;++i) {
+						uint32_t prev=i?rim.front():rim.back();
+						for (size_t j=tip;;j-=6) {
+							const auto id=readId(j+i);
+							d2=(std::min)(d2,bankDistance2(v,prev,id));
+							prev=id;
+							if (j==cut) break;
+						}
+					}
+					gv[8*v+6]=outer+(0.5f-outer)*BankSmooth(std::sqrt(d2)/(std::max)(fade,0.001f));
+				}
+				// Where opposite atlas edges meet, interpolation crosses the
+				// opaque centre. Route this short edge through the transparent cap.
+				for (size_t i=0;i<2;++i) {
+					const auto a=i?rim.front():rim.back(),b=readId(tip+i);
+					if (std::fabs(gv[8*b+6]-outer)>0.5f) {
+						cap.insert(a);
+						cap.insert(b);
+					}
+				}
+				// Restore only the contiguous exterior shoulder, stopping at
+				// another opening or the unmodified bank.
+				for (int dir:{-1,1}) {
+					size_t j=dir<0?q:hi;
+					for (int k=0;k<10;++k) {
+						if (dir<0?j<=*(boundary-1):j+6>=*boundary) break;
+						j=dir<0?j-6:j+6;
+						const auto id=readId(j+side);
+						if (id>=base) break;
+						float& v=gv[8*id+6];
+						if (v==outer || std::fabs(v-0.5f)<0.001f) break;
+						v=outer;
+						// Unwelded quads still have independent copies of the bank.
+						const size_t start=*(boundary-1);
+						for (size_t m=j>start?j-6:j;m<j+6;++m)
+							if (samePoint(m,id)) gv[8*m+6]=outer;
+					}
+				}
 				if (lift && ribbonStarts) {
 					const auto trunkStart=*(boundary-1);
 					const auto trunkPath=std::find(ribbonStarts->begin(),ribbonStarts->end(),trunkStart);
@@ -2570,6 +2621,13 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 					}
 				}
 				cuts.push_back({cut,end});
+				const auto mid=rim[rim.size()/2];
+				const auto first=readId(cut),second=readId(cut+1);
+				const float ax=0.5f*(gv[8*first]+gv[8*second])-gv[8*mid];
+				const float ay=0.5f*(gv[8*first+1]+gv[8*second+1])-gv[8*mid+1];
+				const float norm=(std::max)(0.001f,std::hypot(ax,ay));
+				mesh.inlets.push_back({gv[8*mid],gv[8*mid+1],ax/norm,ay/norm,
+				                       0.5f*std::sqrt(length2(first,second))});
 				++counts.patches;
 				fans.insert(fans.end(),patch.begin(),patch.end());
 				break;
@@ -2589,6 +2647,51 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		next+=base-src;
 		mesh.ib.resize(4*(next+fans.size()));
 		std::memcpy(mesh.ib.data()+4*next,fans.data(),4*fans.size());
+	}
+	// Isolate the transparent tip from long triangles crossing the trunk.
+	// Split both incident faces at the same point, preserving XYZ and ripples.
+	if (!cap.empty()) {
+		std::map<std::pair<uint32_t,uint32_t>,uint32_t> splits;
+		std::vector<std::array<float,8>> extra;
+		std::vector<uint32_t> indices;
+		auto splitEdge=[&](uint32_t a,uint32_t b) {
+			auto& id=splits[{a,b}];
+			if (id) return id;
+			id=base+uint32_t(nV+extra.size());
+			const float *x=gv+8*a,*y=gv+8*b;
+			const float len=std::hypot(x[0]-y[0],x[1]-y[1]);
+			const float t=1.0f/(1.5f+len);
+			std::array<float,8> v{};
+			for (int k=0;k<7;++k) v[k]=x[k]+t*(y[k]-x[k]);
+			extra.push_back(v);
+			return id;
+		};
+		for (size_t j=0;j<mesh.ib.size()/4;j+=3) {
+			uint32_t a=readId(j),b=readId(j+1),c=readId(j+2);
+			const int count=int(cap.count(a)+cap.count(b)+cap.count(c));
+			if (!count || count==3 || a>=base || b>=base || c>=base) {
+				indices.insert(indices.end(),{a,b,c});
+				continue;
+			}
+			while (bool(cap.count(a))!=(count==1)) {
+				const auto tmp=a; a=b; b=c; c=tmp;
+			}
+			const auto u=count==1?splitEdge(a,b):splitEdge(b,a);
+			const auto v=count==1?splitEdge(a,c):splitEdge(c,a);
+			indices.insert(indices.end(),{a,u,v,u,b,c,u,c,v});
+		}
+		for (auto id:cap) gv[8*id+5]=0.055f;
+		if (lift) {
+			lift->splitParents.resize(extra.size());
+			for (const auto& e:splits) lift->splitParents[e.second-base-nV]=e.first;
+		}
+		// Insert the new vertices before the stock block used by the lift pass.
+		for (auto& id:indices) if (id>=base)
+			id=id<base+nV?id+uint32_t(extra.size()):id-uint32_t(nV);
+		mesh.vb.resize((base+extra.size())*32);
+		if (!extra.empty()) std::memcpy(mesh.vb.data()+32*base,extra.data(),32*extra.size());
+		mesh.ib.resize(indices.size()*4);
+		std::memcpy(mesh.ib.data(),indices.data(),mesh.ib.size());
 	}
 	const uint32_t baseVertex = static_cast<uint32_t>(mesh.vb.size() / 32);
 	if (lift) { lift->base=baseVertex; lift->vertices=nV; lift->influence=influence; }

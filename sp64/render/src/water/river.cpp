@@ -10,6 +10,7 @@
 // Rivers ColorKey of style Generic. Stock states [L, 3601's capture]: blend SRC_ALPHA / INV_SRC_ALPHA (alpha ONE / ONE),
 // depth LESS_EQUAL with write, cull BACK with FrontCounterClockwise; samplers linear, clamp on t5, t6, t8, t11, t12.
 #include "c5r/water/water.h"
+#include "c5r/water/inlet_atlas.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -189,11 +190,14 @@ struct RiverRenderer::Impl {
     ID3D11ShaderResourceView* given[14] = {};
     ID3D11ShaderResourceView* colorKey[5] = {};
     ID3D11ShaderResourceView* givenColorKey = nullptr;
+    inlet::Art inletArt;
+    ID3D11ShaderResourceView* inletViews[2] = {};
     ID3D11RasterizerState* rs = nullptr;
     ID3D11DepthStencilState* dss = nullptr;
     ID3D11BlendState* bs = nullptr;
 
     void dropMesh() {
+        for (auto& view:inletViews) rel(view);
         rel(vb);
         rel(ib);
         draws.clear();
@@ -288,6 +292,15 @@ Status RiverRenderer::init(ID3D11Device* dev, const std::wstring& exePath, const
         }
         C5R_TRY(ddsTexture(dev, art.alphaDds, "river_alpha_new.dds", false, &p->mine[5]));
         C5R_TRY(ddsTexture(dev, art.diffuseDds, "river_diffuse_new.dds", true, &p->mine[6]));
+        gamefs::DdsImage mask, color;
+        if (gamefs::parseDds(art.alphaDds.data(),art.alphaDds.size(),mask).ok() &&
+            gamefs::parseDds(art.diffuseDds.data(),art.diffuseDds.size(),color).ok() &&
+            mask.format==DXGI_FORMAT_BC3_UNORM && mask.width==128 && mask.height==32 &&
+            color.width==64 && color.height==16 &&
+            (color.format==DXGI_FORMAT_B8G8R8A8_UNORM || color.format==DXGI_FORMAT_R8G8B8A8_UNORM))
+            p->inletArt.unpack(mask.pixels()+mask.subresources.front().offset,
+                               color.pixels()+color.subresources.front().offset,
+                               color.format==DXGI_FORMAT_B8G8R8A8_UNORM);
         for (uint32_t s = 0; s < 5; ++s) C5R_TRY(volume(dev, art.colorKey[s], &p->colorKey[s]));
     } else {
         const uint16_t lean[4] = {0, 0, 0x8000, 0x8000};
@@ -358,6 +371,24 @@ Status RiverRenderer::setMesh(const Mesh& m) {
         uint32_t ix = 0;
         std::memcpy(&ix, m.ib.data() + i * isz, isz);
         if (ix >= vertices) return Status::fail(Err::BadLayout, "river setMesh: index " + std::to_string(i) + " past the vertex buffer");
+    }
+    if (!m.inlets.empty()) {
+        inlet::Atlas atlas;
+        if (atlas.bake(m,p_->inletArt)) {
+            ID3D11ShaderResourceView *mask=nullptr,*color=nullptr;
+            // The upload mesh has no inlet metadata. Reuse normal validation
+            // and atomic buffer replacement, falling back on any GPU failure.
+            if (tex2d(p_->dev,DXGI_FORMAT_R8G8B8A8_UNORM,atlas.width,atlas.height,
+                      atlas.opacity.data(),atlas.width*4,&mask).ok() &&
+                tex2d(p_->dev,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,atlas.width,atlas.height,
+                      atlas.color.data(),atlas.width*4,&color).ok() && setMesh(atlas.mesh).ok()) {
+                p_->inletViews[0]=mask;
+                p_->inletViews[1]=color;
+                return Status::Ok();
+            }
+            rel(mask);
+            rel(color);
+        }
     }
     ID3D11Buffer* vb = nullptr;
     ID3D11Buffer* ib = nullptr;
@@ -458,6 +489,7 @@ Status RiverRenderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv
     uint32_t n = 0;
     int used = -1;
     for (const Mesh::Draw& d : p.draws) {
+        if (n==1 && p.inletViews[0]) ctx->PSSetShaderResources(5,2,p.inletViews);
         const int dp = pass >= 0 ? pass : (d.pass == 1 ? 1 : 4);
         ctx->PSSetShader(p.ps[dp], nullptr, 0);
         ctx->DrawIndexed(d.indexCount, d.startIndex, d.baseVertex);

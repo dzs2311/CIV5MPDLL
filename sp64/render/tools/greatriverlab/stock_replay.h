@@ -96,7 +96,7 @@ static int replayStock(const char* file) {
     RiverPlan plan;
     BuildRiverPlan(recs.data(),recs.size(),W,H,g,plan,false);
     BuildMeshFromPlan(plan,mesh,&docks,&stations,&links,&stems,&ribbons);
-    const size_t base=mesh.vb.size()/32;
+    size_t base=mesh.vb.size()/32;
     auto built=Clock::now();
     const bool unified=UnifiedRiversEnabled();
     std::vector<RiverConnector> connections;
@@ -110,6 +110,8 @@ static int replayStock(const char* file) {
         // Freeze the planar stock seam before the terrain carve, exactly as
         // the runtime does. Height correction follows after applying ground.
         if(!AppendStockThinRiverMesh(mesh,stock,g,docks,&stats,&ribbons,&lift,false)) return 23;
+        base=lift.base; // Inlet subdivision adds generated vertices before stock.
+        if (base+stock.vb.size()/32!=mesh.vb.size()/32) return 43;
         ClipWideJoins(mesh,stems);
         SyncPlanSectionsFromMesh(plan,mesh,&lift.inletPatches);
         if (plan.inletPatches.size()!=stats.patches) return 40;
@@ -173,6 +175,11 @@ static int replayStock(const char* file) {
         std::set<std::pair<uint32_t,uint32_t>> stockEdges, seamEdges;
         std::map<std::pair<uint32_t,uint32_t>,std::pair<int,int>> bankEdges;
         const size_t stemEnd=stems.empty()?0:stems.back().end;
+        auto isStem=[&](size_t id) {
+            if(id<base-lift.splitParents.size() || id>=base) return id<stemEnd;
+            const auto edge=lift.splitParents[id-(base-lift.splitParents.size())];
+            return edge.first<stemEnd && edge.second<stemEnd;
+        };
         float maxArea=0;
         for(size_t i=0;i<mesh.ib.size();i+=12) {
             uint32_t tri[3]; memcpy(tri,mesh.ib.data()+i,12);
@@ -191,9 +198,9 @@ static int replayStock(const char* file) {
                 auto l=tri[j],r=tri[(j+1)%3];
                 // Every trunk edge borrowed by an inlet must still
                 // have exactly one face on the other side.
-                if(l<stemEnd && r<stemEnd && tri[(j+2)%3]<base) {
+                if(isStem(l) && isStem(r) && tri[(j+2)%3]<base) {
                     auto& count=bankEdges[std::minmax(l,r)];
-                    if(tri[(j+2)%3]<stemEnd) ++count.first;
+                    if(isStem(tri[(j+2)%3])) ++count.first;
                     else ++count.second;
                 }
                 if(isStock(l) && isStock(r)) (n==3?stockEdges:seamEdges).insert(std::minmax(l,r));
@@ -209,6 +216,33 @@ static int replayStock(const char* file) {
         }
         printf("shared bank edges=%zu max generated area=%.2f\n",shared,maxArea);
         if(shared<stats.patches*2) return 34;
+    }
+    // Optional local stock DDS fixture; emit exactly the upload-time mask.
+    if (const char* dir=std::getenv("SP_RIVER_ATLAS_ART")) {
+        if (unified && stats.patches) {
+            namespace field=c5r::water::inlet;
+            auto read=[&](const char* name, std::vector<uint8_t>& bytes) {
+                FILE* f=fopen((std::string(dir)+"/"+name).c_str(),"rb");
+                if (!f) return false;
+                bool ok=fread(bytes.data(),1,bytes.size(),f)==bytes.size();
+                fclose(f);
+                return ok;
+            };
+            std::vector<uint8_t> mask(128+4096),color(128+4096);
+            if (!read("river_alpha_new.dds",mask) || !read("river_diffuse_new.dds",color) ||
+                memcmp(mask.data()+84,"DXT5",4)) return 44;
+            field::Art art;
+            art.unpack(mask.data()+128,color.data()+128,true);
+            field::Atlas atlas;
+            if (mesh.inlets.size()!=stats.patches || !atlas.bake(mesh,art) ||
+                atlas.mesh.ib.size()!=mesh.ib.size() || atlas.mesh.draws.size()!=2) return 45;
+            FILE* out=fopen("inlet-alpha.pgm","wb");
+            if (!out) return 46;
+            fprintf(out,"P5\n%u %u\n255\n",atlas.width,atlas.height);
+            for (size_t i=3;i<atlas.opacity.size();i+=4) fputc(atlas.opacity[i],out);
+            if (fclose(out)) return 47;
+            printf("inlet charts=%zu local triangles=%u\n",mesh.inlets.size(),atlas.mesh.draws[1].indexCount/3);
+        }
     }
     // R4.0: export the atlas metadata (paths, stock vertex range, stem range)
     // into the current run directory. This replaces the old temporary

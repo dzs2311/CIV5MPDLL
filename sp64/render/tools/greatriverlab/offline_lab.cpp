@@ -34,6 +34,7 @@ int StripMaterials::find(uint32_t id) const { for (size_t k = 0; k < rowId.size(
 uint8_t StripMaterials::resolveBand(int code) const { if (code == -1) return kNoMaterial; int r = find(0x110000u | unsigned(code)); if (r < 0) r = find(0x100000u | unsigned(code)); return (r < 0 || r > 0xFE) ? kNoMaterial : (uint8_t)r; }
 }}
 #include "render/srv_greatriver_decals.h"
+#include "c5r/water/inlet_atlas.h"
 namespace c5r { namespace bake {
 uint16_t floatToHalf(float f) {
     uint32_t u; std::memcpy(&u, &f, 4);
