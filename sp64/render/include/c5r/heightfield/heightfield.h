@@ -85,6 +85,10 @@ struct HeightGrid {
         float waterWidth=0;   // left+right half widths at the nearest main-river section
         bool valid=false;
     };
+    // Runtime only: the main-river centreline sampled by RiverPlan sections, used
+    // by the ship extra to project a walking ship's stock root onto the channel.
+    struct RiverCorridorPoint { float x=0, y=0, yaw=0, width=0; };
+    std::vector<std::vector<RiverCorridorPoint>> riverCorridors;
     std::vector<RiverAnchor> riverAnchors;
     size_t index(uint32_t x, uint32_t y) const { return static_cast<size_t>(y) * samplesX + x; }
 };

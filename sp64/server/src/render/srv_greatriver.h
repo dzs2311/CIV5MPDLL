@@ -2994,6 +2994,7 @@ inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w
                              size_t generatedVertices,const RiverPlan& plan)
 {
 	g.riverAnchors.clear();
+	g.riverCorridors.clear();
 	if (!w || !generatedVertices || generatedVertices>mesh.vb.size()/32 || mesh.stride!=32 || mesh.ib.size()%12) return;
 	const float period=g.wrapX?c5r::arc::worldWidth(g):0.f;
 	struct Site { size_t tile; float x,y; };
@@ -3018,10 +3019,13 @@ inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w
 	std::vector<ShipSite> sites;
 	for (size_t pi=0; pi<plan.sections.size() && pi<plan.paths.size(); ++pi) {
 		if (plan.paths[pi].waterPriority != 0) continue;
+		std::vector<c5r::heightfield::HeightGrid::RiverCorridorPoint> corridor;
 		for (const BankSection& s : plan.sections[pi]) {
 			const float yaw = std::atan2(-s.normal.x, s.normal.y) + 1.5707963267948966f;
 			sites.push_back({s.centre.x, s.centre.y, yaw, s.leftHalf() + s.rightHalf()});
+			corridor.push_back({s.centre.x, s.centre.y, yaw, s.leftHalf() + s.rightHalf()});
 		}
+		if (corridor.size() >= 2) g.riverCorridors.push_back(std::move(corridor));
 	}
 	g.riverAnchors.resize(n);
 	std::vector<float> best(n,1e9f);

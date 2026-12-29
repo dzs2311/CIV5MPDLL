@@ -306,6 +306,13 @@ def render_ships(snap, tris, grid, center, radius, out, title_text, ship=None):
         if t["kind"] == "stock":
             continue
         dr.polygon([pos(p[0], p[1]) for p in t["pts"]], fill=(48, 118, 150, 120))
+    # 5B corridor: the main-stem centreline the moving-ship projection uses.
+    for p in snap.get("paths", []):
+        if p.get("prio", 0) != 0:
+            continue
+        pts = [pos(q[0], q[1]) for q in p["pts"]]
+        if len(pts) > 1:
+            dr.line(pts, fill=(120, 220, 255, 170), width=1)
     anchors = compute_anchors(snap, tris, grid)
     for (tx, ty), (dx, dy, dz) in anchors.items():
         tile = next((p for p in snap["plots"] if p[0] == tx and p[1] == ty), None)
@@ -337,7 +344,7 @@ def render_ships(snap, tris, grid, center, radius, out, title_text, ship=None):
             pts = [pos(wx + hx * c - hy * s, wy + hx * s + hy * c) for hx, hy in hull]
             dr.polygon(pts, fill=(235, 190, 100, 150), outline=(255, 225, 160, 255))
             dr.text((px + 8, py + 8), f"{ship[5]} L={length:g} B={beam:g}", fill=(255, 240, 200), font=font(13))
-    title(dr, title_text + " | yellow dot=anchor, arrow=river tangent, blue bar=available water width, hull=schematic")
+    title(dr, title_text + " | yellow dot=anchor, arrow=tangent, blue bar=water width, cyan=corridor centreline, hull=schematic")
     im.convert("RGB").save(out)
 
 

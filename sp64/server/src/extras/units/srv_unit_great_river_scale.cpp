@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "c5r/heightfield/heightfield.h"
+#include "c5r/units/placement.h"
 #include "c5r/units/unit_scene.h"
 #include "render/srv_liveterrain_features.h"
 
@@ -23,6 +25,46 @@ namespace {
 
 const float kEaseMs = 300.0f;              // entering or leaving the river: ease over 0.3 s
 const char* const kGreatRiverFeature = "FEATURE_SP_GREAT_RIVER";
+
+// Nearest point on the main-river corridor. The corridor is the sampled
+// centreline stored by BuildShipAnchors; a moving ship's stock root is
+// projected onto it (5B A: no movement-timeline changes).
+struct CorridorHit
+{
+	bool valid = false;
+	float x = 0, y = 0, yaw = 0, width = 0, dist = 0;
+};
+
+CorridorHit NearestCorridor(const c5r::heightfield::HeightGrid& g, float px, float py)
+{
+	CorridorHit best;
+	for(const auto& path : g.riverCorridors)
+	{
+		for(size_t i = 0; i + 1 < path.size(); ++i)
+		{
+			const auto& a = path[i];
+			const auto& b = path[i + 1];
+			const float dx = b.x - a.x, dy = b.y - a.y;
+			const float len2 = dx * dx + dy * dy;
+			if(len2 < 1e-9f)
+				continue;
+			float t = ((px - a.x) * dx + (py - a.y) * dy) / len2;
+			t = (std::max)(0.0f, (std::min)(1.0f, t));
+			const float qx = a.x + dx * t, qy = a.y + dy * t;
+			const float d = std::hypot(px - qx, py - qy);
+			if(!best.valid || d < best.dist)
+			{
+				best.valid = true;
+				best.x = qx;
+				best.y = qy;
+				best.yaw = std::atan2(dy, dx) + 1.5707963267948966f;
+				best.width = a.width + (b.width - a.width) * t;
+				best.dist = d;
+			}
+		}
+	}
+	return best;
+}
 
 inline int64_t KeyOf(int32_t owner, int32_t id)
 {
@@ -120,6 +162,7 @@ public:
 		if(f.tMs < m_now)
 			m_states.clear();   // the frame clock went back (a new composite)
 		m_now = f.tMs;
+		m_grid = f.grid;
 		m_unitTypes = f.unitTypes;
 		m_typeScale = f.greatRiverShipScale;
 		m_typeSize = f.greatRiverShipSize;
@@ -150,7 +193,39 @@ public:
 		float target = 1.0f;
 		const bool boat = r.domain == 0 /* DOMAIN_SEA */ || (r.flags & cu::kFlagEmbarked) != 0;
 		const bool alive = (r.flags & (cu::kFlagDead | cu::kFlagDelayedDeath)) == 0;
-		if(boat && alive && OnGreatRiver(r))
+		const bool onRiver = OnGreatRiver(r);
+		// 5B A: for a walking ship, project its stock root onto the river
+		// corridor. The blend fades out as the root leaves the corridor, so
+		// entering/leaving the river does not snap.
+		bool nearRiver = false;
+		float blend = 0.0f;
+		CorridorHit hit;
+		if(boat && alive && u.hasRoot && m_grid && !m_grid->riverCorridors.empty())
+		{
+			hit = NearestCorridor(*m_grid, u.rootX, u.rootY);
+			if(hit.valid)
+			{
+				const float half = hit.width * 0.5f;
+				const float margin = onRiver ? 24.0f : 10.0f;
+				if(hit.dist <= half + margin)
+				{
+					const float t = (std::max)(0.0f, (std::min)(1.0f, (hit.dist - half) / margin));
+					blend = 1.0f - t * t * (3.0f - 2.0f * t);
+					nearRiver = blend > 0.0f;
+				}
+			}
+		}
+		if(blend > 0.0f)
+		{
+			io.root = true;
+			io.rootX = u.rootX + (hit.x - u.rootX) * blend;
+			io.rootY = u.rootY + (hit.y - u.rootY) * blend;
+			const float stockYaw = cu::facingYaw(u.facing);
+			const float delta = std::remainder(hit.yaw - stockYaw, 6.28318530717958647692f);
+			io.heading = true;
+			io.yaw = stockYaw + delta * blend;
+		}
+		if(boat && alive && (onRiver || nearRiver))
 			target = ScaleFor(r);
 		if(firstSeen)
 		{
@@ -270,6 +345,7 @@ private:
 	const std::map<std::string, float>* m_typeScale = nullptr;   // UnitType -> scale factor (percent / 100)
 	const std::map<std::string, std::pair<float, float>>* m_typeSize = nullptr;   // UnitType -> (Length, Beam)
 	std::map<std::string, float> m_autoScale;   // UnitType -> one-time auto scale
+	const c5r::heightfield::HeightGrid* m_grid = nullptr;
 	bool m_haveTypes = false;
 	double m_now = 0;
 	uint64_t m_frame = 0;
