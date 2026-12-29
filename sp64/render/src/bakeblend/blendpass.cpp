@@ -2,6 +2,7 @@
 // states and targets as captured (research/05-graphics-composition/terrain-bake-blend.md 2.5 and 4), and the layer
 // textures by name through c5r::gamefs (issue 3402).
 #include "c5r/bake/blend.h"
+#include "c5r/bake/bank_texture.h"
 
 #include <d3d11.h>
 #include <algorithm>
@@ -379,7 +380,7 @@ Status BlendTextureCache::bind(ID3D11Device* dev, const gamefs::GameFiles& fs, c
             return std::chrono::duration<double, std::milli>(b - a).count();
         };
         const Clock::time_point r0 = Clock::now();
-        if (!fs.exists(name) && p_->rule == MissingTexture::AsHandle0) {
+        if (!fs.exists(layerSource(name)) && p_->rule == MissingTexture::AsHandle0) {
             // The EXE's loader leaves handle 0 for a name it cannot find; the binder gives that slot no view, which
             // samples as 0 like the dummy (blend.h). Recorded once per name.
             std::string key = name;
@@ -396,7 +397,7 @@ Status BlendTextureCache::bind(ID3D11Device* dev, const gamefs::GameFiles& fs, c
             return Status::Ok();
         }
         std::vector<uint8_t> bytes;
-        Status st = fs.read(name, bytes);
+        Status st = readLayerTexture(fs, name, bytes);
         if (!st.ok()) return Status::fail(Err::NotFound, "texture " + name + " not in the install (" + st.str() + ")");
         const Clock::time_point r1 = Clock::now();
         gamefs::DdsImage img;

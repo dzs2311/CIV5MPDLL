@@ -2,6 +2,7 @@
 // passes -> t0 / t8. Own code, written from research/05-graphics-composition/terrain-bake-records.md, terrain-bake-
 // blend.md and terrain-bake-passes.md (D83). See c5r/bake/pipeline.h.
 #include "c5r/bake/pipeline.h"
+#include "c5r/bake/bank_texture.h"
 
 #include <d3d11.h>
 #include <algorithm>
@@ -703,12 +704,12 @@ struct Loader {
                     d.created = st.ok();
                     d.files = StyleFiles();
                 }
-            } else if (!L->fs->exists(job.name)) {
+            } else if (!L->fs->exists(layerSource(job.name))) {
                 r1 = C::now();
                 d.missing = true;   // the caller records it as bind does (handle 0), or lets a bake fail as before
             } else {
                 std::vector<uint8_t> bytes;
-                st = L->fs->read(job.name, bytes);
+                st = readLayerTexture(*L->fs, job.name, bytes);
                 r1 = C::now();
                 d.load.bytes = bytes.size();
                 if (st.ok()) {

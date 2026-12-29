@@ -2,6 +2,7 @@
 // The calls follow shell/server/shell_server.cpp (TerrainInit's residency part, ApplyField's onField, TerrainFrame's
 // beforeDraw, TerrainPump) at this repository's commit 9a2a63e; that file is unchanged (team 3400 owns it).
 #include "srv_residency_source.h"
+#include "srv_greatriver_material.h"
 #include "srv_scene_sources.h"   // epic 0301, issue 3903: FeedSource, SettleResult
 #include "c5r/bake/pipeline.h"
 #include "c5r/bake/heightpage.h"   // issue 4305: tileStyle
@@ -517,6 +518,14 @@ c5r::Status ResidencySource::init(ID3D11Device* dev, ID3D11DeviceContext* ctx)
 			st = m_fs.open(m_cfg.install);
 		if(st.ok())
 			st = c5r::bake::loadTerrainDef(m_fs, m_tables);
+		if(st.ok())
+			m_bankMaterial = greatriver::AppendBankMaterial(m_tables);
+		if(st.ok())
+		{
+			m_rockMaterial = greatriver::AppendBankMaterial(m_tables, greatriver::BankKind::Rock);
+			m_siltMaterial = greatriver::AppendBankMaterial(m_tables, greatriver::BankKind::Silt);
+			m_sandMaterial = greatriver::AppendBankMaterial(m_tables, greatriver::BankKind::Sand);
+		}
 		if(st.ok())
 			st = m_shaders.open(m_cfg.exe);
 		if(st.ok())

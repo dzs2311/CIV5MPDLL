@@ -314,6 +314,10 @@ public:
 	// the .cpp: not fog, owner, the city bit, a first layout); plotsFiltered: the rest
 	int64_t plotsChanged = 0, plotsPassed = 0, plotsFiltered = 0, fieldsRefused = 0;
 	bool fieldReady() const { return m_ok && m_field; }
+	uint8_t greatRiverBankMaterial() const { return m_bankMaterial; }
+	uint8_t greatRiverRockMaterial() const { return m_rockMaterial; }
+	uint8_t greatRiverSiltMaterial() const { return m_siltMaterial; }
+	uint8_t greatRiverSandMaterial() const { return m_sandMaterial; }
 	// epic 0465, ticket 4907 (live terrain): the plot table as the bake last took it (baseline or changed plots), its
 	// generation and size; read on the render thread by Scene::liveTerrainStep
 	const std::vector<SrvFeed::PlotRecord>& plotRecords(uint32_t& gen, uint32_t& w, uint32_t& h) const
@@ -629,6 +633,9 @@ private:
 	c5r::gamefs::GameFiles m_fs;
 	c5r::shaders::ShaderSection m_shaders;
 	c5r::bake::LayerTables m_tables;
+	uint8_t m_bankMaterial = 255;
+	uint8_t m_rockMaterial = 255;
+	uint8_t m_siltMaterial = 255, m_sandMaterial = 255;
 	std::unique_ptr<c5r::bake::TileBaker> m_baker;
 	c5r::bake::StandinBaker* m_standin = nullptr;
 	c5r::bake::Residency m_res;

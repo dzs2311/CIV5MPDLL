@@ -3194,7 +3194,8 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
                          uint32_t w, uint32_t h, c5r::heightfield::HeightGrid& g,
                          const std::vector<int>* mainStarts = nullptr,
                          std::unordered_map<size_t,uint32_t>* original = nullptr,
-                         CarveStages* stages = nullptr)
+                         CarveStages* stages = nullptr, uint8_t shoreMat = 255, uint8_t rockMat = 255,
+                         uint8_t siltMat = 255, uint8_t sandMat = 255)
 {
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
 	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
@@ -3241,6 +3242,7 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 		BankSection a, b;
 		bool mouth;
 		std::array<float,2> outerA{15.f,15.f}, outerB{15.f,15.f};
+		std::array<float,2> beachA{}, beachB{};
 	};
 	std::set<size_t> receivers;
 	for (const auto& path : paths) {
@@ -3294,6 +3296,25 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 			const bool mouth = (rp.frontWater && std::hypot(a.x - sections.front().centre.x, a.y - sections.front().centre.y) < kMouthFlareLen) ||
 			                   (rp.backWater && std::hypot(b.x - sections.back().centre.x, b.y - sections.back().centre.y) < kMouthFlareLen);
 			segs.push_back({sections[i], sections[i + 1], mouth,outer(i),outer(i+1)});
+			if (shoreMat == 255 || rp.waterPriority > 1 || mouth) continue;
+			auto beach = [&](size_t j, int side) {
+				const auto& s = sections[j];
+				const auto* cell = ContainingGreatTile(cells,s.centre.x,s.centre.y);
+				if (!cell) return 0.f;
+				const int biome = terrains[cell-cells.data()];
+				const float base = biome==2 ? 3.6f : biome==1 ? 2.4f : biome==0 ? 1.8f : 1.1f;
+				float open = 0.f;
+				if (pi<plan.junctionBanks.size() && j<plan.junctionBanks[pi].size())
+					open = plan.junctionBanks[pi][j][side];
+				if (pi<plan.openingBanks.size() && j<plan.openingBanks[pi].size())
+					open = (std::max)(open,plan.openingBanks[pi][j][side]);
+				const float bend = (std::max)(-1.f,(std::min)(1.f,side ? -s.bend : s.bend));
+				return base*(1.f+.7f*bend)*(1.f-open);
+			};
+			for (int side=0;side<2;++side) {
+				segs.back().beachA[side]=beach(i,side);
+				segs.back().beachB[side]=beach(i+1,side);
+			}
 		}
 	}
 	if (segs.empty()) return false;
@@ -3585,8 +3606,8 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	}
 	// List A establishes the profile once per covered sample. List B uses
 	// that completed surface, including at overlaps between different paths.
-	struct Vertex { float x,y,z,across,weight,bend; };
-	struct Sample { uint16_t original, target; bool core; };
+	struct Vertex { float x,y,z,across,weight,bend; float beach=0.f, distance=0.f; };
+	struct Sample { uint16_t original, target; bool core; bool submerged=false; uint8_t bank=255; float nearest=1e6f; };
 	std::unordered_map<size_t,Sample> touched;
 	const float units=255.0f/g.sz;
 	auto packed=[](float v) {return uint16_t((std::max)(0.f,(std::min)(65535.f,v)));};
@@ -3619,6 +3640,7 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					float u=((x-a.x)*cy-(y-a.y)*cx)/det;
 					float v=(bx*(y-a.y)-by*(x-a.x))/det;
 					float t=1-u-v;
+					const bool interior=(std::min)({u,v,t})>=0.f;
 					if ((std::min)({u,v,t})< -1e-5f) {
 						if (!dilate) continue;
 						// Closest point on the triangle in the world metric.
@@ -3665,6 +3687,31 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					remember(idx);
 					auto it=touched.emplace(idx,Sample{h,h,false}).first;
 					auto& sample=it->second;
+					// Core triangles are dilated for terrain clearance. Only their
+					// actual interior blocks beach paint from overlapping banks.
+					if (shoreMat!=255 && haveMat) {
+						if (!pass && interior) sample.submerged=true;
+						if (pass && !dilate && in && !receiver && t*a.beach+u*b.beach+v*c.beach>0.f) {
+							const float distance=t*a.distance+u*b.distance+v*c.distance;
+							if (distance<sample.nearest) {
+								sample.nearest=distance;
+								sample.bank=shoreMat;
+								const int biome=terrains[owner-cells.data()];
+								const float turn=a.across*(t*a.bend+u*b.bend+v*c.bend);
+								// Broad, world-anchored patches. Leave the landward
+								// margin in the common grass material on both sides.
+								const float patch=.6f*std::sin(.12f*px+.083f*py)
+								                 +.4f*std::sin(.17f*py-.06f*px);
+								const float margin=t*a.beach+u*b.beach+v*c.beach;
+								if (biome!=2 && rockMat!=255 && turn<-.12f &&
+								    (biome!=0 || (patch>-.45f && margin>.22f)))
+									sample.bank=rockMat;
+								if (biome==0 && siltMat!=255 && turn>.06f &&
+								    margin>.48f+.26f*patch && patch>-.76f)
+									sample.bank=(sandMat!=255 && patch>.34f && distance>.6f) ? sandMat : siltMat;
+							}
+						}
+					}
 					if (!pass) {
 						if (sample.core) continue;
 						sample.core=true;
@@ -3697,10 +3744,21 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 			const auto& a=seg.a; const auto& b=seg.b;
 			const auto l=vertex(a,1),L=vertex(b,1),r=vertex(a,-1),R=vertex(b,-1);
 			// Keep identical core triangles and edge ownership in both passes.
-			if (pass) strip(vertex(a,1,true,seg.outerA[0]),vertex(b,1,true,seg.outerB[0]),l,L,false);
+			// Interpolate remaining beach width in world units on the same
+			// triangles as the slope. Keep heights and the water mesh untouched.
+			auto beachStrip=[&](int side,Vertex p,Vertex q) {
+				const int k=side>0?0:1;
+				auto x=vertex(a,side,true,seg.outerA[k]),y=vertex(b,side,true,seg.outerB[k]);
+				p.beach=seg.beachA[k]; q.beach=seg.beachB[k];
+				x.beach=p.beach-seg.outerA[k]; y.beach=q.beach-seg.outerB[k];
+				x.distance=seg.outerA[k]; y.distance=seg.outerB[k];
+				if (side>0) strip(x,y,p,q,false);
+				else strip(p,q,x,y,false);
+			};
+			if (pass) beachStrip(1,l,L);
 			strip(l,L,vertex(a,0),vertex(b,0),true);
 			strip(vertex(a,0),vertex(b,0),r,R,true);
-			if (pass) strip(r,R,vertex(a,-1,true,seg.outerA[1]),vertex(b,-1,true,seg.outerB[1]),false);
+			if (pass) beachStrip(-1,r,R);
 		}
 		if (!pass && stages) {
 			stages->passAH = g.h;
@@ -3709,6 +3767,11 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	}
 	for (const auto& entry:touched) {
 		g.h[entry.first]=entry.second.target;
+		const uint8_t material=entry.second.bank;
+		if (material!=255 && !entry.second.submerged && g.mat[entry.first]!=material) {
+			g.mat[entry.first]=material;
+			changed=true;
+		}
 		changed |= entry.second.original!=entry.second.target;
 	}
 	return changed;

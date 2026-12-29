@@ -134,8 +134,14 @@ static int replayStock(const char* file) {
     const bool wantStages=std::getenv("SP64_R4_STAGES")!=nullptr;
     CarveStages stages;
     auto ground=g;
+    // Offline snapshots lack the install's layer table. Use a marker byte
+    // to verify the beach footprint independently of terrain row ordering.
+    const bool lakeBanks=std::getenv("SP64_R5_LAKE_TEST")!=nullptr;
+    const uint8_t beach=lakeBanks?254:255;
+    const uint8_t rock=lakeBanks && std::getenv("SP64_R5_ROCK_TEST")?253:255;
+    const uint8_t silt=rock==253?252:255, sand=rock==253?251:255;
     CarveChannel(plan,recs.data(),recs.size(),W,H,ground,unified?nullptr:&starts,nullptr,
-                 wantStages?&stages:nullptr);
+                 wantStages?&stages:nullptr,beach,rock,silt,sand);
     const size_t edgeCleared=LowerWaterEdgePokes(mesh,unified?base:mesh.vb.size()/32,ground);
     if(edgeCleared) printf("water-edge clearance: %zu ground samples lowered\n",edgeCleared);
     auto carved=Clock::now();
@@ -336,7 +342,8 @@ static int replayStock(const char* file) {
     {
         c5r::decal::DecalSet ds;
         std::vector<MouthSample> openings;
-        BuildBankDecals(plan, recs.data(), recs.size(), W, H, g, ds, &openings);
+        BuildBankDecals(plan, recs.data(), recs.size(), W, H, g, ds, &openings,lakeBanks);
+        if (lakeBanks && !ds.decals.empty()) return 61;
         // A single inland lake must not get a distributary. A connected
         // receiving sea is eligible, including across a wrapping edge.
         std::vector<SrvFeed::PlotRecord> coast(32);
@@ -418,7 +425,8 @@ static int replayStock(const char* file) {
             auto restored=g;
             std::unordered_map<size_t,uint32_t> original;
             for (int pass=0;pass<10;++pass) {
-                CarveChannel(plan,recs.data(),recs.size(),W,H,restored,nullptr,&original);
+                CarveChannel(plan,recs.data(),recs.size(),W,H,restored,nullptr,&original,nullptr,beach,rock,silt,sand);
+                LowerWaterEdgePokes(mesh,base,restored,&original);
                 if (restored.h!=ground.h || restored.mat!=ground.mat) return 51;
                 for (const auto& sample:original) {
                     restored.h[sample.first]=uint16_t(sample.second);

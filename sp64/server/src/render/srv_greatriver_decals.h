@@ -110,7 +110,7 @@ using MouthSample = std::array<float, 3>; // world x, y, radius
 inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* recs, size_t n,
                             uint32_t w, uint32_t h, const c5r::heightfield::HeightGrid& g,
                             c5r::decal::DecalSet& out,
-                            std::vector<MouthSample>* mouths = nullptr)
+                            std::vector<MouthSample>* mouths = nullptr, bool mouthsOnly = false)
 {
 	if (mouths) mouths->clear();
 	out = c5r::decal::DecalSet();
@@ -244,6 +244,7 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 				if (mouths) mouths->push_back({s.centre.x, s.centre.y, 0.85f * (std::min)(s.leftHalf(), s.rightHalf())});
 			}
 		}
+		if (mouthsOnly) continue;
 		// Along-coordinate where the main stem leaves the Great River plots.
 		float mouthTaperStart = 0.0f, mouthTaperEnd = totalAlong;
 		if (rp.frontWater) {
