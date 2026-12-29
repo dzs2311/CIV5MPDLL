@@ -3035,6 +3035,7 @@ inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w
 		const bool haveStem = pi < plan.stemPoints.size() && plan.stemPoints[pi].size() == secs.size();
 		const auto& stem = haveStem ? plan.stemPoints[pi] : plan.paths[pi].pts;
 		std::vector<c5r::heightfield::HeightGrid::RiverCorridorPoint> corridor;
+		float along = 0.0f;
 		for (size_t k=0; k<secs.size(); ++k) {
 			const BankSection& s = secs[k];
 			float yaw = std::atan2(-s.normal.x, s.normal.y) + 1.5707963267948966f;
@@ -3046,7 +3047,10 @@ inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w
 			}
 			const float width = s.leftHalf() + s.rightHalf();
 			sites.push_back({s.centre.x, s.centre.y, yaw, width});
-			if (k < stem.size()) corridor.push_back({stem[k].x, stem[k].y, s.surfaceZ, yaw, width});
+			if (k < stem.size()) {
+				if (k > 0) along += std::hypot(stem[k].x - stem[k - 1].x, stem[k].y - stem[k - 1].y);
+				corridor.push_back({stem[k].x, stem[k].y, s.surfaceZ, yaw, width, along});
+			}
 		}
 		if (corridor.size() >= 2) g.riverCorridors.push_back(std::move(corridor));
 	}
