@@ -398,7 +398,7 @@ static int replayStock(const char* file) {
         }
     }
     if (unified) {
-        BuildShipAnchors(recs.data(),recs.size(),W,g,mesh,base);
+        BuildShipAnchors(recs.data(),recs.size(),W,g,mesh,base,plan);
         size_t ships=0, missing=0;
         for (size_t i=0;i<recs.size();++i) if (IsGreatRiver(recs[i])) {
             ++ships;
@@ -408,6 +408,11 @@ static int replayStock(const char* file) {
             }
         }
         printf("river ship anchors %zu/%zu\n",ships-missing,ships);
+        for (size_t i=0;i<recs.size();++i) if (IsGreatRiver(recs[i]) && i<g.riverAnchors.size() && g.riverAnchors[i].valid) {
+            const auto& a=g.riverAnchors[i];
+            printf("ship anchor %zu,%zu dx=%.2f dy=%.2f z=%.2f yaw=%.3f width=%.2f\n",
+                   i%W,i/W,a.dx,a.dy,a.z,a.yaw,a.waterWidth);
+        }
         if (missing) return 50;
         if (std::getenv("SP64_R4_REFRESH")) {
             auto restored=g;
@@ -434,7 +439,7 @@ static int replayStock(const char* file) {
                 if (GreatRiverMaskHash(changed.data(),changed.size(),W,g.wrapX)==signature) return 55;
                 break;
             }
-            BuildShipAnchors(recs.data(),recs.size(),W,g,mesh,0);
+            BuildShipAnchors(recs.data(),recs.size(),W,g,mesh,0,plan);
             if (!g.riverAnchors.empty()) return 56;
             printf("10 carve/restore cycles and invalidation checks passed\n");
         }

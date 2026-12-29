@@ -79,7 +79,12 @@ struct HeightGrid {
     std::vector<uint16_t> h;              // samplesX*samplesY heights
     std::vector<uint8_t> mat;             // samplesX*samplesY byte layer, empty if not tapped
     // Runtime only. Offsets from DLL plot centres and local water elevations.
-    struct RiverAnchor { float dx=0, dy=0, z=0; bool valid=false; };
+    struct RiverAnchor {
+        float dx=0, dy=0, z=0;
+        float yaw=0;          // placement yaw along the river tangent (radians about +z; front along local -y)
+        float waterWidth=0;   // left+right half widths at the nearest main-river section
+        bool valid=false;
+    };
     std::vector<RiverAnchor> riverAnchors;
     size_t index(uint32_t x, uint32_t y) const { return static_cast<size_t>(y) * samplesX + x; }
 };

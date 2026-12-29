@@ -620,6 +620,11 @@
         <Type>UpdateDatabase</Type>
         <FileName>DB/TRAITS/CombatBonusFromReligion.sql</FileName>
       </Action>
+      <Action>
+        <Set>OnModActivated</Set>
+        <Type>UpdateDatabase</Type>
+        <FileName>DB/GreatRiver/SP_GreatRiver_ArtDefines.xml</FileName>
+      </Action>
     </ModActions>
     <ModReferences />
     <ModBlockers>
@@ -1333,6 +1338,10 @@
     <Content Include="UI\InGame\CorruptionUIUtils.lua">
       <SubType>Lua</SubType>
       <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="DB/GreatRiver/SP_GreatRiver_ArtDefines.xml">
+      <SubType>Lua</SubType>
+      <ImportIntoVFS>False</ImportIntoVFS>
     </Content>
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath)\Firaxis\ModBuddy\Civ5Mod.targets" />

@@ -271,6 +271,76 @@ def compute_anchors(snap, tris, grid):
     return out
 
 
+def nearest_main_section(snap, x, y):
+    """Nearest main-stem section: (distance, yaw, waterWidth, point)."""
+    best = None
+    for p in snap.get("paths", []):
+        if p.get("prio", 0) != 0:
+            continue
+        pts = p["pts"]
+        for k, q in enumerate(pts):
+            d = math.hypot(q[0] - x, q[1] - y)
+            if best is None or d < best[0]:
+                prev = pts[max(0, k - 1)]
+                nxt = pts[min(len(pts) - 1, k + 1)]
+                tx, ty = nxt[0] - prev[0], nxt[1] - prev[1]
+                if abs(tx) + abs(ty) < 1e-9:
+                    tx, ty = 1.0, 0.0
+                yaw = math.atan2(ty, tx) + math.pi / 2.0
+                best = (d, yaw, q[8] + q[9], q)
+    return best
+
+
+def render_ships(snap, tris, grid, center, radius, out, title_text, ship=None):
+    """Stage 5A preview: per-tile anchor, river tangent, available width and
+    the schematic full-hull footprint. The real ship scale/placement lives in
+    the server extra; this panel is a geometry diagnostic."""
+    W, H = 1500, 1050
+    pos, scale = view_from_center(center, radius)
+    cx, cy = center
+    im = Image.new("RGBA", (W, H), (18, 24, 26, 255))
+    dr = ImageDraw.Draw(im, "RGBA")
+    hex_grid(dr, snap, pos, cx, cy, radius)
+    local = tris_in_box(tris, grid, cx - radius, cy - radius, cx + radius, cy + radius)
+    for t in local:
+        if t["kind"] == "stock":
+            continue
+        dr.polygon([pos(p[0], p[1]) for p in t["pts"]], fill=(48, 118, 150, 120))
+    anchors = compute_anchors(snap, tris, grid)
+    for (tx, ty), (dx, dy, dz) in anchors.items():
+        tile = next((p for p in snap["plots"] if p[0] == tx and p[1] == ty), None)
+        if tile is None:
+            continue
+        wx, wy = tile[5] + dx, tile[6] + dy
+        sec = nearest_main_section(snap, wx, wy)
+        if sec is None:
+            continue
+        _, yaw, width, _ = sec
+        px, py = pos(wx, wy)
+        txv, tyv = math.cos(yaw - math.pi / 2.0), math.sin(yaw - math.pi / 2.0)
+        # tangent arrow (world tangent is heading; placement yaw = heading + 90 deg)
+        ax, ay = pos(wx + txv * 13.0, wy + tyv * 13.0)
+        dr.line([(px, py), (ax, ay)], fill=(255, 235, 120, 235), width=2)
+        dr.ellipse([px - 4, py - 4, px + 4, py + 4], fill=(255, 235, 120, 255))
+        # available width bar across the channel (normal to the tangent)
+        nx, ny = -tyv, txv
+        x0, y0 = pos(wx - nx * width / 2.0, wy - ny * width / 2.0)
+        x1, y1 = pos(wx + nx * width / 2.0, wy + ny * width / 2.0)
+        dr.line([(x0, y0), (x1, y1)], fill=(160, 220, 255, 220), width=2)
+        if ship and tx == ship[0] and ty == ship[1]:
+            length, beam = ship[2], ship[3]
+            heading = yaw - math.pi / 2.0
+            c, s = math.cos(heading), math.sin(heading)
+            hull = [(length / 2.0, 0.0), (length * 0.15, beam / 2.0),
+                    (-length / 2.0, beam / 2.0), (-length * 0.42, 0.0),
+                    (-length / 2.0, -beam / 2.0), (length * 0.15, -beam / 2.0)]
+            pts = [pos(wx + hx * c - hy * s, wy + hx * s + hy * c) for hx, hy in hull]
+            dr.polygon(pts, fill=(235, 190, 100, 150), outline=(255, 225, 160, 255))
+            dr.text((px + 8, py + 8), f"{ship[5]} L={length:g} B={beam:g}", fill=(255, 240, 200), font=font(13))
+    title(dr, title_text + " | yellow dot=anchor, arrow=river tangent, blue bar=available water width, hull=schematic")
+    im.convert("RGB").save(out)
+
+
 def view_from_center(center, radius, W=1500, H=1050):
     cx, cy = center
     scale = min(W / (2 * radius), H / (2 * radius))
@@ -937,6 +1007,7 @@ def main():
             render_bed_depth(run, snap, tris, grid, center, radius, str(prefix) + "_bed_depth.png", f"R5 stage0 {name}")
             render_bank_distance(snap, tris, grid, center, radius, str(prefix) + "_bank_distance.png", f"R5 stage2B {name}")
             render_bank_profile(run, snap, tris, grid, center, radius, str(prefix) + "_bank_profile.png", f"R5 stage2B {name} 岸坡剖面")
+            render_ships(snap, tris, grid, center, radius, str(prefix) + "_ships.png", f"R5 stage5A {name} 船舶锚点", ship=ship)
             if Path(args.alpha_dds).exists():
                 render_alpha(run, snap, tris, grid, center, radius, str(prefix) + "_alpha.png",
                              f"R5 stage0 {name}", args.alpha_dds)

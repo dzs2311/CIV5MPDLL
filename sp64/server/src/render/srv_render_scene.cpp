@@ -1220,7 +1220,7 @@ void Scene::updateGreatRiver()
 		} else {
 			RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 		}
-		greatriver::BuildShipAnchors(p,n,m_fow.tableWidth(),m_grid,mesh,unifiedRivers?generatedVertices:0);
+		greatriver::BuildShipAnchors(p,n,m_fow.tableWidth(),m_grid,mesh,unifiedRivers?generatedVertices:0,plan);
 		if (snapshot && !greatriver::WriteFinalRiverMesh(meshTag,mesh))
 			RNote("Great River: final mesh snapshot failed");
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());

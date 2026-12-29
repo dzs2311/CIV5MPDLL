@@ -368,6 +368,8 @@ struct UnitExtrasFrame
 	// SP64_GreatRiverShipScale (a type not listed uses the extra's option default; may be empty); never null when the
 	// scene has its lookups
 	const std::map<std::string, float>* greatRiverShipScale = nullptr;
+	// SP64 GreatRiverShipSize: UnitType -> (Length, Beam) in world units; may be empty.
+	const std::map<std::string, std::pair<float, float>>* greatRiverShipSize = nullptr;
 };
 // One unit of the table as the scene would draw it this frame. The hook runs after the scene set the unit's own root and
 // heading (lead-0042's contract, extras-units.md 4981.1): they are inputs here.

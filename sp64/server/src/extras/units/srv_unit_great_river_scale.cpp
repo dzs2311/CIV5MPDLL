@@ -74,6 +74,7 @@ public:
 		{
 			m_tableGen = b.unitTableGen;
 			m_states.clear();   // a load or a reset: the per-unit easing starts over
+			m_autoScale.clear();   // the per-type auto size is computed once per table generation
 		}
 		if(m_plots.empty() || b.snapshotGen != m_plotGen || !b.changedPlots.empty())
 		{
@@ -121,6 +122,7 @@ public:
 		m_now = f.tMs;
 		m_unitTypes = f.unitTypes;
 		m_typeScale = f.greatRiverShipScale;
+		m_typeSize = f.greatRiverShipSize;
 		m_haveTypes = true;
 		++m_frame;
 		// units not offered for two frames in a row are gone (removed, or not in the table): forget their easing
@@ -212,7 +214,7 @@ private:
 
 	// The target scale of a ship on the river: the option's default, overridden by a row of the database table
 	// SP64_GreatRiverShipScale for its unit type (Scale in percent of full size: 100 = full, 50 = half, 150 = 1.5x).
-	float ScaleFor(const SrvFeed::UnitRecord& r) const
+	float ScaleFor(const SrvFeed::UnitRecord& r)
 	{
 		if(m_typeScale && !m_typeScale->empty() && m_unitTypes)
 		{
@@ -222,6 +224,28 @@ private:
 				const auto o = m_typeScale->find(t->second);
 				if(o != m_typeScale->end())
 					return o->second;
+			}
+		}
+		// Auto size once per type from the model-derived hull beam: target beam
+		// 16 world units, never enlarging. A manual SP64_GreatRiverShipScale
+		// row above still wins; without a size row the option default is kept.
+		if(m_unitTypes)
+		{
+			const auto t = m_unitTypes->find(r.unitType);
+			if(t != m_unitTypes->end())
+			{
+				const auto cached = m_autoScale.find(t->second);
+				if(cached != m_autoScale.end())
+					return cached->second;
+				float value = m_scale;
+				if(m_typeSize && !m_typeSize->empty())
+				{
+					const auto o = m_typeSize->find(t->second);
+					if(o != m_typeSize->end() && o->second.second > 0.0f)
+						value = (std::min)(m_scale, 16.0f / o->second.second);
+				}
+				m_autoScale[t->second] = value;
+				return value;
 			}
 		}
 		return m_scale;
@@ -244,6 +268,8 @@ private:
 	uint32_t m_tableGen = 0;
 	const std::map<int32_t, std::string>* m_unitTypes = nullptr;
 	const std::map<std::string, float>* m_typeScale = nullptr;   // UnitType -> scale factor (percent / 100)
+	const std::map<std::string, std::pair<float, float>>* m_typeSize = nullptr;   // UnitType -> (Length, Beam)
+	std::map<std::string, float> m_autoScale;   // UnitType -> one-time auto scale
 	bool m_haveTypes = false;
 	double m_now = 0;
 	uint64_t m_frame = 0;

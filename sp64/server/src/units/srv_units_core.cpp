@@ -203,6 +203,24 @@ bool Lookups::load(c5m::TableSource& db, std::string& why)
 				greatRiverShipScale[r[0].text] = static_cast<float>(pct / 100.0);
 			}
 	}
+	// SP64 GreatRiverShipSize: optional per-type hull envelope (Length, Beam in world units). Missing table or
+	// invalid rows are ignored; the ship extra then falls back to the manual scale / option default.
+	greatRiverShipSize.clear();
+	{
+		std::vector<c5m::DbRow> rows;
+		c5m::Error e;
+		if(db.rows("SP64_GreatRiverShipSize", {"UnitType", "Length", "Beam"}, rows, &e))
+			for(const c5m::DbRow& r : rows)
+			{
+				if(r.size() != 3 || r[0].null || r[1].null || r[2].null || r[0].text.empty())
+					continue;
+				const double length = atof(r[1].text.c_str());
+				const double beam = atof(r[2].text.c_str());
+				if(!(length > 0.0) || !(beam > 0.0))
+					continue;
+				greatRiverShipSize[r[0].text] = {static_cast<float>(length), static_cast<float>(beam)};
+			}
+	}
 	return true;
 }
 
@@ -1418,6 +1436,7 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		xf.airInterceptPromotions = m_look.airInterceptPromotionsWhy.empty() ? &m_look.airInterceptPromotions : nullptr;   // MC #11389
 		xf.unitTypes = &m_look.units;                        // SP64 GreatRiverShipScale
 		xf.greatRiverShipScale = &m_look.greatRiverShipScale;  // SP64 GreatRiverShipScale
+		xf.greatRiverShipSize = &m_look.greatRiverShipSize;    // SP64 GreatRiverShipSize
 		m_extras->beginFrame(xf);
 	}
 	for(const SrvFeed::UnitRecord& u : m_units)
@@ -1517,6 +1536,7 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		// Only dock stationary ships. Keep walking, combat and explicit roots
 		// under their existing controllers. The logical plot never changes.
 		bool riverShip=false;
+		float riverYaw=0.f;
 		if(grid && !hasRoot && (u.domain==0 || (u.flags & cu::kFlagEmbarked)) &&
 		   !(u.flags & (cu::kFlagDead | cu::kFlagDelayedDeath)) && !heldInFight(u.owner,u.id) &&
 		   size_t(u.plot)<grid->riverAnchors.size() && c5r::heightfield::gridFitsMap(*grid,m_width,m_height) &&
@@ -1529,6 +1549,7 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 				rx+=anchor.dx;
 				ry+=anchor.dy;
 				rz=anchor.z;
+				riverYaw=anchor.yaw;
 				hasRoot=riverShip=true;
 			}
 		}
@@ -1561,6 +1582,24 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		ui.unit_type = t->second;
 		ui.art_row = embRow;   // "": the module resolves it from the owner's era and style (note 3.2; premise A2);
 		                       // issue 4469: an embarked unit's embarked row
+		// SP64 Great River: an embarked transport on a Great River plot shows
+		// one ship, not the stock two-member GALLEY/GALLEON art row. Use the
+		// plot's anchor (also valid while the unit walks) rather than only the
+		// stationary riverShip flag.
+		const bool greatPlot = grid && size_t(u.plot)<grid->riverAnchors.size() && grid->riverAnchors[u.plot].valid;
+		if(greatPlot && (u.flags & cu::kFlagEmbarked))
+		{
+			if(ui.art_row == "ART_DEF_UNIT_GALLEY")
+				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEY";
+			else if(ui.art_row == "ART_DEF_UNIT_GALLEON")
+				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEON";
+			else if(ui.art_row == "ART_DEF_UNIT_TRANSPORT")
+				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_TRANSPORT";
+			else if(ui.art_row == "ART_DEF_UNIT_U_POLYNESIAN_WAR_CANOE")
+				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_WAR_CANOE";
+			else if(ui.art_row == "ART_DEF_UNIT_U_DANISH_LONGBOAT")
+				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_LONGBOAT";
+		}
 		ui.plot_x = px;
 		ui.plot_y = py;
 		ui.has_root = hasRoot;   // position source own (decision 5): false; exe (issue 4755): the newest position record
@@ -1599,6 +1638,15 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 				x.scale = ov.scale;
 				x.lift = ov.lift;   // issue 4986 (H2)
 			}
+		}
+		// The river tangent applies to every docked river ship, even when no
+		// unit extra is enabled: the logical plot stays the same, only the
+		// drawn heading follows the channel.
+		if(riverShip)
+		{
+			UnitXform& x = out.xforms[key];
+			x.heading = true;
+			x.yaw = riverYaw;
 		}
 	}
 	for(int c = 0; c < 3; ++c)

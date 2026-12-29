@@ -2991,7 +2991,7 @@ inline bool WriteFinalRiverSurface(const c5r::heightfield::HeightGrid& g)
 // Narrow terminal corners can only accommodate a point nearer the bank.
 inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w,
                              c5r::heightfield::HeightGrid& g,const c5r::water::Mesh& mesh,
-                             size_t generatedVertices)
+                             size_t generatedVertices,const RiverPlan& plan)
 {
 	g.riverAnchors.clear();
 	if (!w || !generatedVertices || generatedVertices>mesh.vb.size()/32 || mesh.stride!=32 || mesh.ib.size()%12) return;
@@ -3010,6 +3010,19 @@ inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w
 		}
 	}
 	if (bins.empty()) return;
+	// Main-river sections near the anchors: their tangent gives the ship's
+	// heading and their width is the local navigable water width. The yaw is
+	// the placement convention (front along local -y, yaw = heading + 90 deg),
+	// matching ShipsMoored's MooredSlot.
+	struct ShipSite { float x, y, yaw, width; };
+	std::vector<ShipSite> sites;
+	for (size_t pi=0; pi<plan.sections.size() && pi<plan.paths.size(); ++pi) {
+		if (plan.paths[pi].waterPriority != 0) continue;
+		for (const BankSection& s : plan.sections[pi]) {
+			const float yaw = std::atan2(-s.normal.x, s.normal.y) + 1.5707963267948966f;
+			sites.push_back({s.centre.x, s.centre.y, yaw, s.leftHalf() + s.rightHalf()});
+		}
+	}
 	g.riverAnchors.resize(n);
 	std::vector<float> best(n,1e9f);
 	const float* vb=reinterpret_cast<const float*>(mesh.vb.data());
@@ -3036,7 +3049,14 @@ inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w
 				float score=x*x+y*y+1500.f*std::fabs(t-.46f);
 				if (score>=best[s.tile]) continue;
 				best[s.tile]=score;
-				g.riverAnchors[s.tile]={x,y,p[2],true};
+				float yaw=0.f, waterWidth=0.f;
+				float nearest=1e30f;
+				for (const ShipSite& site : sites) {
+					const float sx=p[0]-site.x, sy=p[1]-site.y;
+					const float d2=sx*sx+sy*sy;
+					if (d2<nearest) { nearest=d2; yaw=site.yaw; waterWidth=site.width; }
+				}
+				g.riverAnchors[s.tile]={x,y,p[2],yaw,waterWidth,true};
 			}
 		}
 	}

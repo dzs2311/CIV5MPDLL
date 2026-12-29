@@ -96,6 +96,11 @@ struct Lookups
 	// SP64_GreatRiverShipScale (UnitType = Units.Type, Scale = percent of full size in (0, 400]); read by load, never a
 	// failure there. Empty (or a type not listed): the extra uses its option's default size.
 	std::map<std::string, float> greatRiverShipScale;
+	// SP64 GreatRiverShipSize: optional model-derived hull envelope per unit type
+	// (UnitType = Units.Type, Length, Beam in world units). Used by the ship
+	// extra to compute a default scale once from the target beam (16); a manual
+	// SP64_GreatRiverShipScale row still wins.
+	std::map<std::string, std::pair<float, float>> greatRiverShipSize;
 	bool load(c5m::TableSource& db, std::string& why);
 	// Issue 4469: the embarked art tables (called by load; optional there: a failure leaves embarkWhy set, load succeeds).
 	bool loadEmbark(c5m::TableSource& db, std::string& why);
