@@ -32,7 +32,7 @@ const char* const kGreatRiverFeature = "FEATURE_SP_GREAT_RIVER";
 struct CorridorHit
 {
 	bool valid = false;
-	float x = 0, y = 0, yaw = 0, width = 0, dist = 0;
+	float x = 0, y = 0, z = 0, yaw = 0, width = 0, dist = 0;
 };
 
 CorridorHit NearestCorridor(const c5r::heightfield::HeightGrid& g, float px, float py)
@@ -57,6 +57,7 @@ CorridorHit NearestCorridor(const c5r::heightfield::HeightGrid& g, float px, flo
 				best.valid = true;
 				best.x = qx;
 				best.y = qy;
+				best.z = a.z + (b.z - a.z) * t;
 				best.yaw = std::atan2(dy, dx) + 1.5707963267948966f;
 				best.width = a.width + (b.width - a.width) * t;
 				best.dist = d;
@@ -220,6 +221,8 @@ public:
 			io.root = true;
 			io.rootX = u.rootX + (hit.x - u.rootX) * blend;
 			io.rootY = u.rootY + (hit.y - u.rootY) * blend;
+			io.rootZ = hit.z;
+			io.riverWater = true;
 			const float stockYaw = cu::facingYaw(u.facing);
 			const float delta = std::remainder(hit.yaw - stockYaw, 6.28318530717958647692f);
 			io.heading = true;

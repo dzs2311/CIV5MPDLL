@@ -3023,7 +3023,7 @@ inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w
 		for (const BankSection& s : plan.sections[pi]) {
 			const float yaw = std::atan2(-s.normal.x, s.normal.y) + 1.5707963267948966f;
 			sites.push_back({s.centre.x, s.centre.y, yaw, s.leftHalf() + s.rightHalf()});
-			corridor.push_back({s.centre.x, s.centre.y, yaw, s.leftHalf() + s.rightHalf()});
+			corridor.push_back({s.centre.x, s.centre.y, s.surfaceZ, yaw, s.leftHalf() + s.rightHalf()});
 		}
 		if (corridor.size() >= 2) g.riverCorridors.push_back(std::move(corridor));
 	}

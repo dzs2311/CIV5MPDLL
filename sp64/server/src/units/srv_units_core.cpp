@@ -1531,7 +1531,7 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 			hasRoot = true;
 			rx = ov.rootX;
 			ry = ov.rootY;
-			rz = 0;   // not read by the placement (heights sampled at the slots)
+			rz = ov.rootZ;   // 0 unless a moving river ship sets its local water surface
 		}
 		// Only dock stationary ships. Keep walking, combat and explicit roots
 		// under their existing controllers. The logical plot never changes.
@@ -1606,7 +1606,7 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		ui.root_x = rx;
 		ui.root_y = ry;
 		ui.root_z = rz;
-		ui.river_ship = riverShip;
+		ui.river_ship = riverShip || ov.riverWater;
 		ui.foot_radius = ov.footRadius;   // issue 4982 (FixUnitPlacement); 0 without an extra
 		ui.facing = u.facing;
 		ui.formation_seed = seed;

@@ -15,7 +15,7 @@
 
 - `sp64/render/include/c5r/heightfield/heightfield.h`：
   - `HeightGrid` 增加运行时数据 `riverCorridors`；
-  - `RiverCorridorPoint { x, y, yaw, width }`。
+  - `RiverCorridorPoint { x, y, z, yaw, width }`（`z` 为断面水面高度，供移动船设置局部吃水线）。
 - `sp64/server/src/render/srv_greatriver.h`：
   - `BuildShipAnchors` 清空并重建 `g.riverCorridors`；
   - 对 `plan.paths[pi].waterPriority == 0` 的主河段，把每个 `BankSection` 的 `centre`、`yaw`（与锚点相同的 placement 约定）、`leftHalf+rightHalf` 写入 corridor；
@@ -32,6 +32,7 @@
     - `OnGreatRiver(r)` 时 margin=24 世界单位（进入大河时从海面平滑拉入）；
     - 不在大河格时 margin=10 世界单位（离开大河时平滑放回 stock 路径）；
   - `blend > 0` 时覆盖 `io.root/rootX/rootY`，并用 `facingYaw(u.facing)` 与走廊切线做角度混合设置 `io.heading/yaw`；
+  - 同时设置 `io.rootZ = hit.z`、`io.riverWater = true`，让 `ui.river_ship` 生效、船体吃水线跟随投影点的河面高度；
   - 缩放目标：`OnGreatRiver(r) || nearRiver` 时用 `ScaleFor(r)`，否则回 1.0；仍走原有 0.3s 缓动；
 - 停泊船（`u.hasRoot == false`）不投影，仍由 5A 的锚点/yaw 处理；
 - 战斗中被 held 的船跳过（沿用原规则）。
@@ -43,14 +44,14 @@
 
 ## 3. 验证
 
-- lab 回放（`BuildTemp/RiverScene/stage5b/replay/mode1/`）：
+- lab 回放（`BuildTemp/RiverScene/stage5b2/replay/mode1/`）：
   - `river ship anchors 26/26`；
   - 水边净空 356 个采样；
   - 共享边 7/7 docks，共享岸边 34，最大生成面积 30.56；
   - 与 5A/阶段 2C 的几何结果一致（5B 不改水面/地形）。
-- release server 构建：
+- release server 构建（含 `rootZ`/`riverWater` 修正）：
   - `BuildTemp/RiverScene/stage5b-server/bin/server.exe`；
-  - SHA-256 `ADFB6E28CC8FFF5CAA04B185615FD149BDB9B2CCE34C718C11835000BD87203B`；
+  - SHA-256 `F73D969C81E61CFEBF45E5C5D3FAA1F6DFAF60938F0E2758E562424AB3DDCB14`；
   - 构建成功；未部署。
 - 单独编译通过：`srv_unit_great_river_scale.cpp`（5B 投影代码）。
 - 5A 的 A/B 回归结果仍适用（5B 不改水面/地形/锚点计算）；5B 后未重新跑 A/B 全量回归。

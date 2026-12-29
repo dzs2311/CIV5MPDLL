@@ -391,6 +391,8 @@ struct UnitOverride
 	                              // unit of another team; the residency, seed and fog rules stay (extras-units.md 4981.3)
 	bool root = false;            // the root at (rootX, rootY): the module's placement puts the slots around it and samples
 	float rootX = 0, rootY = 0;   // the heights there (UnitInput::has_root)
+	float rootZ = 0;              // root water height when riverWater is set (moving river ship)
+	bool riverWater = false;      // runtime: rootZ is the local river water surface (moving ship)
 	bool heading = false;         // the unit turned about its root to yaw (radians about +z, the placement's yaw:
 	float yaw = 0;                // 150 - 60 facing degrees for the facings) after prepare
 	float scale = 1;              // uniform, about the root, after prepare; (0, kMaxUnitExtraScale]
