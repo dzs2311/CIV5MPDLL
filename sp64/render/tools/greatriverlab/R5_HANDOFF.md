@@ -307,12 +307,19 @@ python sp64/server/build_server.py --src sp64/interfaces `
 
 ## 10. 阶段 5 工作分支（2026-12-29 晚）
 
-阶段 5A/5B 在独立 worktree `D:\Civ5Projects\SP\MPDLL\.agents\worktrees\r5-stage5-ships`
-（分支 `r5-stage5-ships`）里实现，主工作区未动：
+阶段 5A/5B 最初在独立 worktree `D:\Civ5Projects\SP\MPDLL\.agents\worktrees\r5-stage5-ships`
+（分支 `r5-stage5-ships`）里实现，2026-12-29 晚已 **fast-forward 合入 `feat/great-river-network`**
+（仓库没有独立的 `net` 分支）：
 
 - `d9ce70fb`：5A 锚点 yaw/可用宽度、停泊朝向、运输船单成员 art row、`SP64_GreatRiverShipSize` 自动缩放表；
 - `ecfae04a`：5B 主河走廊 + A 投影移动；
 - `0fa180af`：5B 移动船局部水面高度（`rootZ`/`riverWater`）；
+- `e6d41ee1`：本交接说明；
 - 报告：`R5_STAGE5A_REPORT.md`、`R5_STAGE5B_REPORT.md`；
 - 构建：`BuildTemp/RiverScene/stage5b-server/bin/server.exe`（`F73D969C…`，**未部署**）。
-- 合并时注意：主工作区的 `srv_greatriver.h`、`srv_render_scene.cpp`、`stock_replay.h` 有另一个 agent 的未提交改动，需要手工整合；`SP_GreatRiver_ArtDefines.xml` 需要进入部署包 `.modinfo` 的 UpdateDatabase 列表。
+- 合并时另一个 agent 的未提交改动（`srv_greatriver.h`、`srv_greatriver_decals.h`、`srv_render_scene.cpp`、
+  `srv_residency_source.cpp/.h`、`stock_replay.h` 及未跟踪的 `srv_greatriver_material.h`、`dsh-image-gen/`）
+  已先备份到 `BuildTemp/RiverScene/merge-stage5-backup/`、临时 stash，合并后原样 pop 恢复，未提交；
+  git 自动合并了 `stock_replay.h`、`srv_greatriver.h`、`srv_render_scene.cpp`，无冲突标记。
+- 主分支合并后**尚未重新构建**（主工作区同时含另一个 agent 的未提交阶段 3/4 改动）；
+  部署包 `.modinfo` 的 UpdateDatabase 还需加入 `DB/GreatRiver/SP_GreatRiver_ArtDefines.xml`。
