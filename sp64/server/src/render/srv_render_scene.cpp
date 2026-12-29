@@ -1185,7 +1185,10 @@ void Scene::updateGreatRiver()
 		greatriver::BuildBankDecals(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank, &m_greatRiverMouths);
 		// 2) restore the old thin-river valley + carve the Great River channel, then
 		//    re-apply the terrain field; the weld below reads this FINAL terrain.
-		if (greatriver::CarveChannel(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal) || restored)
+		const bool carved = greatriver::CarveChannel(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal);
+		const size_t edgeCleared = greatriver::LowerWaterEdgePokes(mesh, unifiedRivers ? generatedVertices : mesh.vb.size() / 32, m_grid, &m_riverOriginal);
+		if (edgeCleared) RNote("Great River: water-edge clearance lowered %zu ground samples", edgeCleared);
+		if (carved || restored || edgeCleared)
 		{
 			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
 			if (m_fieldTilePlots) applyField(m_fieldTilePlots);

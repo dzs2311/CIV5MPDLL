@@ -136,6 +136,8 @@ static int replayStock(const char* file) {
     auto ground=g;
     CarveChannel(plan,recs.data(),recs.size(),W,H,ground,unified?nullptr:&starts,nullptr,
                  wantStages?&stages:nullptr);
+    const size_t edgeCleared=LowerWaterEdgePokes(mesh,unified?base:mesh.vb.size()/32,ground);
+    if(edgeCleared) printf("water-edge clearance: %zu ground samples lowered\n",edgeCleared);
     auto carved=Clock::now();
     if(unified) {
         LiftStockVertices(mesh,lift,ground);

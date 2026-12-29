@@ -3540,6 +3540,69 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	return changed;
 }
 
+// Stage-2 water-edge clearance. CarveChannel works from the plan sections;
+// after ClipWideJoins the final generated mesh can contain a thin edge
+// triangle whose water surface is slightly lower than the plan sample. Lower
+// only the ground samples still above that final water surface, so a faded
+// outer strip cannot expose an uncarved neighbour bank. Water geometry is
+// never changed here.
+inline size_t LowerWaterEdgePokes(const c5r::water::Mesh& mesh, size_t generatedVertices,
+                                  c5r::heightfield::HeightGrid& g,
+                                  std::unordered_map<size_t,uint32_t>* original = nullptr)
+{
+	if (mesh.stride != 32 || mesh.ib.size() % 12 || g.h.empty() || g.samplesX == 0 || g.samplesY == 0)
+		return 0;
+	const float units = 255.0f / g.sz;
+	auto packed = [](float v) { return uint16_t((std::max)(0.f, (std::min)(65535.f, v))); };
+	const float safeZ = std::ceil((g.waterZ + kCarveFloorLift) / g.sz) * g.sz;
+	const float* vb = reinterpret_cast<const float*>(mesh.vb.data());
+	size_t changed = 0;
+	for (size_t off = 0; off + 12 <= mesh.ib.size(); off += 12) {
+		uint32_t id[3];
+		std::memcpy(id, mesh.ib.data() + off, 12);
+		bool generated = false;
+		for (int k = 0; k < 3; ++k)
+			if (id[k] < generatedVertices) generated = true;
+		if (!generated || id[0] >= mesh.vb.size() / 32 || id[1] >= mesh.vb.size() / 32 || id[2] >= mesh.vb.size() / 32)
+			continue;
+		const float* v[3] = {vb + 8 * id[0], vb + 8 * id[1], vb + 8 * id[2]};
+		const float minx = (std::min)({v[0][0], v[1][0], v[2][0]});
+		const float maxx = (std::max)({v[0][0], v[1][0], v[2][0]});
+		const float miny = (std::min)({v[0][1], v[1][1], v[2][1]});
+		const float maxy = (std::max)({v[0][1], v[1][1], v[2][1]});
+		const int x0 = int(std::ceil((minx + g.ox) / g.sx));
+		const int x1 = int(std::floor((maxx + g.ox) / g.sx));
+		const int y0 = (std::max)(0, int(std::ceil((miny + g.oy) / g.sy)));
+		const int y1 = (std::min)(int(g.samplesY) - 1, int(std::floor((maxy + g.oy) / g.sy)));
+		const float bx = v[1][0] - v[0][0], by = v[1][1] - v[0][1];
+		const float cx = v[2][0] - v[0][0], cy = v[2][1] - v[0][1];
+		const float det = bx * cy - by * cx;
+		if (std::fabs(det) < 1e-7f) continue;
+		for (int y = y0; y <= y1; ++y) {
+			for (int x = x0; x <= x1; ++x) {
+				int col = x;
+				if (g.wrapX) { int period = int(g.samplesX); col = (x % period + period) % period; }
+				if (col < 0 || col >= int(g.samplesX)) continue;
+				const float px = col * g.sx - g.ox, py = y * g.sy - g.oy;
+				const float u = ((px - v[0][0]) * cy - (py - v[0][1]) * cx) / det;
+				const float w = (bx * (py - v[0][1]) - by * (px - v[0][0])) / det;
+				const float t = 1.0f - u - w;
+				if ((std::min)({u, w, t}) < -1e-5f) continue;
+				const float z = t * v[0][2] + u * v[1][2] + w * v[2][2];
+				const size_t idx = size_t(y) * g.samplesX + size_t(col);
+				const uint16_t old = g.h[idx];
+				const float oldZ = old / units;
+				const float targetZ = (std::max)(safeZ, z - (kCarveUnderSurface + 0.04f));
+				if (oldZ <= targetZ + 1e-4f) continue;
+				if (original) original->emplace(idx, old);
+				g.h[idx] = packed(targetZ * units);
+				++changed;
+			}
+		}
+	}
+	return changed;
+}
+
 // Compatibility entry point for callers without a shared plan.
 inline bool CarveChannel(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                          c5r::heightfield::HeightGrid& g, const std::vector<int>* mainStarts = nullptr,
