@@ -220,6 +220,7 @@ public:
 	// The procedural Great River ribbon (empty: clear). It is kept across tap images and device re-inits.
 	void setGreatRiverMesh(const c5r::water::Mesh& m, const std::vector<RiverDock>& stockDocks = {}, bool replacesStock = false);
 	// the EXE's tapped thin-river mesh of the current load (vertex pairs = stations)
+	uint32_t stockRiverRevision() const { return m_stockRiverRevision; }
 	const c5r::water::Mesh& stockRiverRaw() const { return m_stockRiverRaw; }
 
 private:
@@ -261,6 +262,7 @@ private:
 	c5r::water::FrameStats m_lastStats;   // the newest successful draw's (the per-second line)
 	c5r::water::Mesh m_greatRiver;
 	std::vector<RiverDock> m_greatRiverDocks;
+	uint32_t m_stockRiverRevision = 0;
 	c5r::water::Mesh m_stockRiverRaw;     // the tapped stock river mesh before the flare clip
 	bool m_greatRiverReplacesStock = false;   // the scene's river mesh draws the whole network (thin rivers included)
 	// the coast waves (issue 3609)

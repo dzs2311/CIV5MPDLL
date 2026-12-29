@@ -111,11 +111,34 @@ inline bool IsGreatRiver(const SrvFeed::PlotRecord& r)
 	return r.feature >= 0 && LiveTerrainFeatureType(r.feature) == kFeatureType;
 }
 
-inline uint32_t GreatRiverMaskHash(const SrvFeed::PlotRecord* recs, size_t n)
+inline bool RillEligible(const SrvFeed::PlotRecord& r)
+{
+	// No real rivers, wonders, cities, roads or improvements.
+	return r.known && r.plotType==2 && r.terrain>=0 && r.terrain<=2 &&
+	       !(r.flags & (1|8|16)) && !r.riverEdges && r.route<0 && r.improvement<0;
+}
+
+inline uint32_t GreatRiverMaskHash(const SrvFeed::PlotRecord* recs, size_t n, uint32_t width, bool wrap)
 {
 	uint32_t h = 2166136261u;
 	for (size_t i = 0; i < n; ++i)
-		if (IsGreatRiver(recs[i])) { h ^= static_cast<uint32_t>(i); h *= 16777619u; }
+		if (IsGreatRiver(recs[i])) {
+			h ^= static_cast<uint32_t>(i);
+			if (RillEligible(recs[i])) h ^= 0x80000000u;
+			h *= 16777619u;
+			// Local stock edges, bank material and receiving water can all
+			// change while the set of Great River features stays identical.
+			if (!width) continue;
+			for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx) {
+				int x=int(i%width)+dx, y=int(i/width)+dy;
+				if (wrap) x=(x+int(width))%int(width);
+				if (x<0 || x>=int(width) || y<0 || size_t(y)*width+x>=n) continue;
+				const auto& r=recs[size_t(y)*width+x];
+				h ^= uint32_t(uint8_t(r.terrain)) | (uint32_t(uint8_t(r.plotType))<<8) |
+				     (uint32_t(r.riverEdges)<<16) | (uint32_t(r.known & 4)<<24);
+				h *= 16777619u;
+			}
+		}
 	return h;
 }
 
@@ -2627,7 +2650,7 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 				const float ay=0.5f*(gv[8*first+1]+gv[8*second+1])-gv[8*mid+1];
 				const float norm=(std::max)(0.001f,std::hypot(ax,ay));
 				mesh.inlets.push_back({gv[8*mid],gv[8*mid+1],ax/norm,ay/norm,
-				                       0.5f*std::sqrt(length2(first,second))});
+				                       0.5f*std::sqrt(length2(first,second)),gv[8*mid+5]});
 				++counts.patches;
 				fans.insert(fans.end(),patch.begin(),patch.end());
 				break;
@@ -2815,6 +2838,62 @@ inline bool WriteFinalRiverSurface(const c5r::heightfield::HeightGrid& g)
 	if (mf) fclose(mf);
 	fclose(hf);
 	return true;
+}
+
+// Cache one ship origin per Great River plot from the FINAL triangles.
+// A point near the middle of a ribbon diagonal stays inside both banks.
+// Narrow terminal corners can only accommodate a point nearer the bank.
+inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w,
+                             c5r::heightfield::HeightGrid& g,const c5r::water::Mesh& mesh,
+                             size_t generatedVertices)
+{
+	g.riverAnchors.clear();
+	if (!w || !generatedVertices || generatedVertices>mesh.vb.size()/32 || mesh.stride!=32 || mesh.ib.size()%12) return;
+	const float period=g.wrapX?c5r::arc::worldWidth(g):0.f;
+	struct Site { size_t tile; float x,y; };
+	std::map<std::pair<int,int>,std::vector<Site>> bins;
+	auto bin=[](float x){ return int(std::floor(x/64.f)); };
+	for (size_t i=0;i<n;++i) if (IsGreatRiver(recs[i])) {
+		float p[2];
+		c5r::arc::plotToWorldXY(g,int(i%w),int(i/w),p);
+		for (int k=period?-1:0;k<=(period?1:0);++k) {
+			float x=p[0]+k*period;
+			for (int u=bin(x-37);u<=bin(x+37);++u)
+				for (int v=bin(p[1]-37);v<=bin(p[1]+37);++v)
+					bins[{u,v}].push_back({i,x,p[1]});
+		}
+	}
+	if (bins.empty()) return;
+	g.riverAnchors.resize(n);
+	std::vector<float> best(n,1e9f);
+	const float* vb=reinterpret_cast<const float*>(mesh.vb.data());
+	for (size_t i=0;i<mesh.ib.size();i+=12) {
+		uint32_t id[3]; memcpy(id,mesh.ib.data()+i,12);
+		if (id[0]>=generatedVertices || id[1]>=generatedVertices || id[2]>=generatedVertices) continue;
+		const float* v[3]={vb+8*id[0],vb+8*id[1],vb+8*id[2]};
+		int edge=0;
+		float length2=0;
+		for (int j=0;j<3;++j) {
+			float x=v[j][0]-v[(j+1)%3][0], y=v[j][1]-v[(j+1)%3][1];
+			if (x*x+y*y>length2) { edge=j; length2=x*x+y*y; }
+		}
+		const auto a=v[edge], b=v[(edge+1)%3], c=v[(edge+2)%3];
+		if (length2<1 || length2>1600 || std::fabs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))<1e-5f) continue;
+		for (float t:{.46f,.24f,.68f,.12f,.80f}) {
+			float p[3];
+			for (int j=0;j<3;++j) p[j]=t*a[j]+(.92f-t)*b[j]+.08f*c[j];
+			auto it=bins.find({bin(p[0]),bin(p[1])});
+			if (it==bins.end()) continue;
+			for (const Site& s:it->second) {
+				float x=p[0]-s.x,y=p[1]-s.y;
+				if (std::fabs(x)>31.9f || .5f*std::fabs(x)+.8660254f*std::fabs(y)>31.9f) continue;
+				float score=x*x+y*y+1500.f*std::fabs(t-.46f);
+				if (score>=best[s.tile]) continue;
+				best[s.tile]=score;
+				g.riverAnchors[s.tile]={x,y,p[2],true};
+			}
+		}
+	}
 }
 
 inline bool WriteRiverSnapshot(const RiverPlan& plan, const SrvFeed::PlotRecord* recs, size_t n,

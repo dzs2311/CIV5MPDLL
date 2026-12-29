@@ -55,6 +55,11 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 	out.textures.push_back("sp_bank_meadow_d.dds");
 	out.textures.push_back("sp_bank_steppe_d.dds");
 	out.textures.push_back("sp_bank_rock_d.dds");
+	out.textures.push_back("sp_rill_d.dds");
+	out.textures.push_back("sp_rill_dry_d.dds");
+	struct Spot { P2 p; uint32_t seed; };
+	std::vector<Spot> spots;
+	std::vector<P2> placed;
 	const uint32_t texLake = 0;
 	const auto& paths = plan.paths;
 	if (paths.empty()) return;
@@ -80,6 +85,12 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 		const uint32_t tex = recs[i].plotType <= 1 || t == 3 || t == 4 ? 5u :
 		                     t == 0 ? 3u : t == 1 ? 4u : texLake;
 		sites.push_back({{p[0], p[1]}, tex});
+		const auto& r=recs[i];
+		if (IsGreatRiver(r) && RillEligible(r)) {
+			uint32_t seed=(uint32_t(i)+1u)*2654435761u;
+			seed ^= seed>>16;
+			if (seed%100<45) spots.push_back({{p[0],p[1]},seed});
+		}
 	}
 	const float period = g.wrapX ? c5r::arc::worldWidth(g) : 0.0f;
 	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, true);
@@ -194,6 +205,20 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 				// Vary exposed sediment by curvature and substrate. Keep
 				// dark texels underwater and avoid stacking soil at a merge.
 				const float sediment=material[i]==5u?0.64f:material[i]==texLake?1.12f:0.91f;
+				// Vary the exposed shelf on main stems only. World-space
+				// variation stays put if the upstream path gets re-sampled.
+				// Keep the original taper near mouths, forks and tributaries.
+				if (rp.waterPriority==0 && !rp.joinsStem && !connector) {
+					const float alongBank=s.centre.x*.081f+s.centre.y*.053f+side*2.4f;
+					const float pocket=smooth01(.45f+.36f*std::sin(alongBank)
+					                            +.23f*std::sin(s.centre.y*.17f-s.centre.x*.12f+side));
+					const float inside=smooth01(.5f+.5f*side*s.bend);
+					const float room=smooth01((cum[i]-mouthTaperStart-8.f)/12.f)
+					                *smooth01((mouthTaperEnd-cum[i]-8.f)/12.f);
+					const float soil=material[i]==5u?.25f:material[i]==texLake?1.f:.72f;
+					const float shelf=soil*(3.2f*pocket*inside-.45f)-.65f*(1.f-inside);
+					outerR=(std::max)(innerR+1.f,outerR+room*shelf*s.scale*f);
+				}
 				float reveal=1-joins[i][side>0?0:1];
 				if (rp.joinsStem) reveal*=smooth01((totalAlong-cum[i])/17.f);
 				if (connector) reveal*=smooth01(cum[i]/14.f)*smooth01((totalAlong-cum[i])/15.f);
@@ -208,11 +233,10 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 			float runMinX = 1e30f, runMaxX = -1e30f, runMinY = 1e30f, runMaxY = -1e30f;
 			// Flush the accumulated run as one decal.
 			auto flush = [&]() {
-				if (raw.empty() || runTex == 0xFFFFFFFFu) { raw.clear(); return; }
-				if (runMaxX > runMinX && runMaxY > runMinY) {
+				if (!raw.empty() && runTex != 0xFFFFFFFFu && runMaxX > runMinX && runMaxY > runMinY) {
 					c5r::decal::Decal dec;
 					dec.rect[0] = runMinX; dec.rect[1] = runMinY; dec.rect[2] = runMaxX; dec.rect[3] = runMaxY;
-					dec.priority = 0.4f;
+					dec.priority = runTex>=6 ? 0.45f : 0.4f;
 					dec.pass = 0;
 					dec.texture[0] = runTex; dec.texture[1] = 1; dec.texture[2] = 2;
 					dec.firstVertex = static_cast<uint32_t>(out.vertices.size());
@@ -267,6 +291,59 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 				}
 			}
 			flush();
+
+			// Cosmetic side channels stay inside one undeveloped flat plot.
+			if (rp.waterPriority || rp.joinsStem || connector) continue;
+			for (const auto& site:spots) {
+				if (((site.seed>>9)&1u)!=unsigned(side>0)) continue;
+				auto dist2=[&](P2 p) {
+					float x=p.x-site.p.x,y=p.y-site.p.y;
+					if (period>0) x-=period*std::round(x/period);
+					return x*x+y*y;
+				};
+				bool ok=true;
+				for (P2 p:placed) if (dist2(p)<85.f*85.f) ok=false;
+				if (!ok) continue;
+				size_t mid=np;
+				float best=256.f;
+				for (size_t j=0;j<np;++j) {
+					float d=dist2(sections[j].centre);
+					if (d<best) { mid=j; best=d; }
+				}
+				if (mid==np) continue;
+				float span=11.f+float((site.seed>>12)%5);
+				size_t a=mid,b=mid;
+				while (a && cum[mid]-cum[a]<span) --a;
+				while (b+1<np && cum[b]-cum[mid]<span) ++b;
+				if (b-a<5 || cum[a]<mouthTaperStart+16 || cum[b]>mouthTaperEnd-16) continue;
+				runTex=material[mid]==texLake ? 7u : 6u;
+				float reach=(runTex==7 ? 6.f : 8.f)+float((site.seed>>16)%4);
+				BankRawVertex prev[2]={};
+				for (size_t j=a;j<=b && ok;++j) {
+					if (material[j]==5 || joins[j][0]>0 || joins[j][1]>0) { ok=false; break; }
+					const auto& s=sections[j];
+					float u=(cum[j]-cum[a])/(cum[b]-cum[a]);
+					float wave=std::sin(3.141593f*u);
+					float half=side>0?s.leftHalf():s.rightHalf();
+					float offset=.6f*half+wave*(.4f*half+reach+1.4f*std::sin(6.283185f*u+side));
+					BankRawVertex next[2];
+					for (int k=0;k<2;++k) {
+						float radius=side*(offset+(2*k-1)*(1.9f+.45f*wave));
+						P2 p{s.centre.x+radius*s.normal.x,s.centre.y+radius*s.normal.y};
+						if (dist2(p)>26.f*26.f || !inGreatWorld(p)) { ok=false; break; }
+						p=toSample(p);
+						next[k]={p.x,p.y,u,float(k)};
+						runMinX=(std::min)(runMinX,p.x); runMaxX=(std::max)(runMaxX,p.x);
+						runMinY=(std::min)(runMinY,p.y); runMaxY=(std::max)(runMaxY,p.y);
+					}
+					if (!ok) break;
+					if (j>a) raw.insert(raw.end(),{prev[0],prev[1],next[1],prev[0],next[1],next[0]});
+					prev[0]=next[0]; prev[1]=next[1];
+				}
+				if (ok) placed.push_back(site.p);
+				else raw.clear();
+				flush();
+			}
 		}
 	}
 }

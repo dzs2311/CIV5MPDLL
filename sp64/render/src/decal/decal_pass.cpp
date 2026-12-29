@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -32,6 +33,35 @@ using Microsoft::WRL::ComPtr;
 namespace c5r { namespace decal {
 
 namespace {
+
+// Original BGRA strip, generated once per texture cache load. Both axes
+// have transparent borders for the terrain pass's wrapping sampler.
+bool makeRill(const std::string& name, std::vector<uint8_t>& data) {
+    const bool dry = name == "sp_rill_dry_d.dds";
+    if (!dry && name != "sp_rill_d.dds") return false;
+    uint32_t header[32] = {0x20534444, 124, 0x100f, 32, 128, 512};
+    header[19] = 32; header[20] = 0x41; header[22] = 32;
+    header[23] = 0xff0000; header[24] = 0xff00; header[25] = 255;
+    header[26] = 0xff000000; header[27] = 0x1000;
+    data.resize(sizeof(header) + 128*32*4);
+    std::memcpy(data.data(), header, sizeof(header));
+    auto fade = [](float x) {
+        x = (std::max)(0.f, (std::min)(1.f, x));
+        return x*x*(3.f-2.f*x);
+    };
+    auto* dst = data.data()+sizeof(header);
+    for (int y=0; y<32; ++y) for (int x=0; x<128; ++x) {
+        float t = float(x)/127.f;
+        float d = std::fabs((y-15.5f)/15.5f + .075f*std::sin(17*t)+.035f*std::sin(51*t));
+        float wet = fade((.54f+.07f*std::sin(23*t)-d)*6.f);
+        float grain = 6.f*std::sin(x*2.1f+y*5.7f);
+        *dst++ = uint8_t(72+grain+wet*(dry?22:36));
+        *dst++ = uint8_t(99+grain+wet*5);
+        *dst++ = uint8_t(121+grain-wet*(dry?34:55));
+        *dst++ = uint8_t((dry?155:205)*fade((.88f-d)*2.f)*fade(t*9)*fade((1-t)*9));
+    }
+    return true;
+}
 
 constexpr uint32_t kTarget = 512;            // the blend and macro-shadow targets are always 512 x 512
 constexpr uint32_t kIdentity = 0xFFFF;       // the EXE's identity index buffer: indices 0..0xFFFE
@@ -258,7 +288,7 @@ struct DecalPass::Impl {
             L.load.name = job.second;
             const std::chrono::steady_clock::time_point r0 = std::chrono::steady_clock::now();
             std::vector<uint8_t> bytes;
-            Status st = p->files->exists(job.second)
+            Status st = makeRill(job.second, bytes) ? Status::Ok() : p->files->exists(job.second)
                             ? p->files->read(job.second, bytes)
                             : Status::fail(Err::NotFound, "decal texture " + job.first + " not in the install");
             const std::chrono::steady_clock::time_point r1 = std::chrono::steady_clock::now();
@@ -609,12 +639,14 @@ Status DecalPass::draw(ID3D11DeviceContext* ctx, int originX, int originY, const
                 std::string bare = key;
                 const size_t slash = bare.find_last_of("/\\");
                 if (slash != std::string::npos) bare = bare.substr(slash + 1);
-                if (!p.files->exists(bare)) {
-                    ++counters_.missingTextures;
-                    return Status::fail(Err::NotFound, "decal texture " + set.textures[ti] + " not in the install");
-                }
                 std::vector<uint8_t> bytes;
-                C5R_TRY(p.files->read(bare, bytes));
+                if (!makeRill(bare, bytes)) {
+                    if (!p.files->exists(bare)) {
+                        ++counters_.missingTextures;
+                        return Status::fail(Err::NotFound, "decal texture " + set.textures[ti] + " not in the install");
+                    }
+                    C5R_TRY(p.files->read(bare, bytes));
+                }
                 const std::chrono::steady_clock::time_point r1 = std::chrono::steady_clock::now();
                 gamefs::DdsImage img;
                 C5R_TRY(gamefs::parseDds(bytes.data(), bytes.size(), img));

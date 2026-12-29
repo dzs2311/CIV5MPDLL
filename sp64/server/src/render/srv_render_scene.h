@@ -957,6 +957,7 @@ private:
 	WaterScene m_water;   // issue 3607: the tap reader and the water module
 	void updateGreatRiver();   // procedural Great River ribbon from the plot table
 	uint32_t m_greatRiverKey = 0xFFFFFFFFu, m_greatRiverFieldSeq = 0xFFFFFFFFu;
+	uint32_t m_greatRiverStockRevision = 0;
 	uint32_t m_greatRiverMask = 0xFFFFFFFFu;
 	// The live-terrain step overwrites the height field's material layer around a
 	// changed plot (city founding, feature change...). That wipes the lake-shore bank

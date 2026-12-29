@@ -1514,6 +1514,24 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 			ry = ov.rootY;
 			rz = 0;   // not read by the placement (heights sampled at the slots)
 		}
+		// Only dock stationary ships. Keep walking, combat and explicit roots
+		// under their existing controllers. The logical plot never changes.
+		bool riverShip=false;
+		if(grid && !hasRoot && (u.domain==0 || (u.flags & cu::kFlagEmbarked)) &&
+		   !(u.flags & (cu::kFlagDead | cu::kFlagDelayedDeath)) && !heldInFight(u.owner,u.id) &&
+		   size_t(u.plot)<grid->riverAnchors.size() && c5r::heightfield::gridFitsMap(*grid,m_width,m_height) &&
+		   px==u.plot%int32_t(m_width) && py==u.plot/int32_t(m_width))
+		{
+			const auto& anchor=grid->riverAnchors[u.plot];
+			const auto pos=m_pos.find(key);
+			if(anchor.valid && (pos==m_pos.end() || !pos->second.walking) && cu::plotCentre(*grid,px,py,rx,ry).ok())
+			{
+				rx+=anchor.dx;
+				ry+=anchor.dy;
+				rz=anchor.z;
+				hasRoot=riverShip=true;
+			}
+		}
 		const float grow = ov.scale > 1 ? ov.scale : 1.0f;   // issue 4981: a scaled unit's cull box grows with it
 		bool inCopy[3] = {false, !cull, false};
 		if(cull)
@@ -1549,6 +1567,7 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		ui.root_x = rx;
 		ui.root_y = ry;
 		ui.root_z = rz;
+		ui.river_ship = riverShip;
 		ui.foot_radius = ov.footRadius;   // issue 4982 (FixUnitPlacement); 0 without an extra
 		ui.facing = u.facing;
 		ui.formation_seed = seed;

@@ -42,6 +42,7 @@ struct UnitInput {
     int32_t plot_x = 0, plot_y = 0;
     bool has_root = false;        // true: root_* given (position source exe); false: the plot centre (source own)
     float root_x = 0, root_y = 0, root_z = 0;
+    bool river_ship = false;      // runtime only: root_z is the local river water level
     float foot_radius = 0;        // issue 4982 (FixUnitPlacement): PlacementInput::footRadius; 0 = the EXE's rule. Not in
                                   // the .c5units file (set by the server's unit extras each frame)
     int8_t facing = 0;           // DirectionTypes 0..5; yaw = 150 - 60 * facing degrees. -1..7 in the .c5units file

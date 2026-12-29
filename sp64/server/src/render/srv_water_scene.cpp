@@ -623,6 +623,8 @@ void WaterScene::useImage()
 		{
 			// Keep the raw stock river mesh (to re-clip when the Great River's docks
 			// change) and clip its dead-end flare near those docks.
+			if (m_stockRiverRaw.vb!=m.vb || m_stockRiverRaw.ib!=m.ib || m_stockRiverRaw.stride!=m.stride)
+				++m_stockRiverRevision;
 			m_stockRiverRaw = m;
 			DumpStockRiver(m_stockRiverRaw, m_imageLoad);
 			if(m_greatRiverReplacesStock)

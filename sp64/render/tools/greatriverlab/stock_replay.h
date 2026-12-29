@@ -65,6 +65,8 @@ static int replayStock(const char* file) {
     for(auto& r:recs) {
         int row[5]; read(row,sizeof(row));
         if(!input) return 21;
+        // Infrastructure is absent in legacy captures.
+        r.route=-1; r.improvement=-1;
         r.feature=row[0]?7:-1;r.riverEdges=row[1];r.terrain=row[2];r.plotType=row[3];r.known=row[4];
     }
     g.h.resize(size_t(g.samplesX)*g.samplesY);
@@ -241,6 +243,26 @@ static int replayStock(const char* file) {
             fprintf(out,"P5\n%u %u\n255\n",atlas.width,atlas.height);
             for (size_t i=3;i<atlas.opacity.size();i+=4) fputc(atlas.opacity[i],out);
             if (fclose(out)) return 47;
+            // Measure jumps in the opaque core, excluding the stock transition.
+            // Compare the same texels before and after remapping diffuse UVs.
+            for (size_t i=0;i<mesh.inlets.size();++i) {
+                const size_t cols=atlas.width/field::Atlas::tile;
+                const size_t x0=(i%cols)*field::Atlas::tile+field::Atlas::tile/2;
+                const size_t y0=(i/cols)*field::Atlas::tile+field::Atlas::tile/2;
+                int maxStep=0, samples=0;
+                for(int y=-24;y<=24;++y) for(int x=-24;x<=24;++x) {
+                    if(x*x+y*y>24*24) continue;
+                    const size_t k=4*((y0+y)*atlas.width+x0+x);
+                    for(size_t step:{size_t(4),size_t(4)*atlas.width}) {
+                        if(atlas.opacity[k+3]<180 || atlas.opacity[k+step+3]<180) continue;
+                        for(int c=0;c<3;++c) maxStep=(std::max)(maxStep,
+                            std::abs(int(atlas.color[k+c])-int(atlas.color[k+step+c])));
+                        ++samples;
+                    }
+                }
+                printf("inlet %zu core samples=%d max RGB step=%d\n",i,samples,maxStep);
+                if (!samples) return 48;
+            }
             printf("inlet charts=%zu local triangles=%u\n",mesh.inlets.size(),atlas.mesh.draws[1].indexCount/3);
         }
     }
@@ -309,6 +331,18 @@ static int replayStock(const char* file) {
         c5r::decal::DecalSet ds;
         std::vector<MouthSample> openings;
         BuildBankDecals(plan, recs.data(), recs.size(), W, H, g, ds, &openings);
+        for (int test=0;test<3;++test) {
+            auto blocked=recs;
+            for (auto& plot:blocked) {
+                if (test==0) plot.route=0;
+                if (test==1) plot.improvement=0;
+                if (test==2) plot.flags|=16;
+            }
+            c5r::decal::DecalSet check;
+            BuildBankDecals(plan, blocked.data(), blocked.size(), W, H, g, check);
+            for (const auto& d:check.decals)
+                if (check.textures[d.texture[0]].find("sp_rill_")==0) return 49;
+        }
         if (FILE* f = fopen("river-decals.json", "w")) {
             fprintf(f, "{\"units\":\"world\",\"textures\":[");
             for (size_t k = 0; k < ds.textures.size(); ++k)
@@ -342,6 +376,48 @@ static int replayStock(const char* file) {
             }
             fprintf(f, "]}\n");
             fclose(f);
+        }
+    }
+    if (unified) {
+        BuildShipAnchors(recs.data(),recs.size(),W,g,mesh,base);
+        size_t ships=0, missing=0;
+        for (size_t i=0;i<recs.size();++i) if (IsGreatRiver(recs[i])) {
+            ++ships;
+            if (i>=g.riverAnchors.size() || !g.riverAnchors[i].valid) {
+                printf("no ship anchor %zu,%zu\n",i%W,i/W);
+                ++missing;
+            }
+        }
+        printf("river ship anchors %zu/%zu\n",ships-missing,ships);
+        if (missing) return 50;
+        if (std::getenv("SP64_R4_REFRESH")) {
+            auto restored=g;
+            std::unordered_map<size_t,uint32_t> original;
+            for (int pass=0;pass<10;++pass) {
+                CarveChannel(plan,recs.data(),recs.size(),W,H,restored,nullptr,&original);
+                if (restored.h!=ground.h || restored.mat!=ground.mat) return 51;
+                for (const auto& sample:original) {
+                    restored.h[sample.first]=uint16_t(sample.second);
+                    if (sample.first<restored.mat.size()) restored.mat[sample.first]=uint8_t(sample.second>>16);
+                }
+                if (restored.h!=g.h || restored.mat!=g.mat) return 52;
+                original.clear();
+            }
+            const auto signature=GreatRiverMaskHash(recs.data(),recs.size(),W,g.wrapX);
+            auto changed=recs;
+            for (auto& r:changed) if (IsGreatRiver(r)) {
+                const auto old=r;
+                r.riverEdges^=1;
+                if (GreatRiverMaskHash(changed.data(),changed.size(),W,g.wrapX)==signature) return 53;
+                r=old; r.plotType=3;
+                if (GreatRiverMaskHash(changed.data(),changed.size(),W,g.wrapX)==signature) return 54;
+                r=old; r.feature=-1;
+                if (GreatRiverMaskHash(changed.data(),changed.size(),W,g.wrapX)==signature) return 55;
+                break;
+            }
+            BuildShipAnchors(recs.data(),recs.size(),W,g,mesh,0);
+            if (!g.riverAnchors.empty()) return 56;
+            printf("10 carve/restore cycles and invalidation checks passed\n");
         }
     }
     return WriteRiverSnapshot(plan,recs.data(),recs.size(),W,H,g,1,&mesh)?0:29;

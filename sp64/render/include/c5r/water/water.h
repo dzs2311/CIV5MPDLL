@@ -254,7 +254,7 @@ struct Mesh {
     };
     std::vector<Draw> draws;
     // Optional world-space centres of welded tributaries (not part of the tap).
-    struct Inlet { float x, y, outwardX, outwardY, branchHalf; };
+    struct Inlet { float x, y, outwardX, outwardY, branchHalf, trunkU; };
     std::vector<Inlet> inlets;
     std::vector<uint8_t> ownConstants;   // e.g. the river own buffer (0x80, "river World") when static
 };

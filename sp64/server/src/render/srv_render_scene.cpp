@@ -1113,10 +1113,12 @@ void Scene::updateGreatRiver()
 	uint32_t key = 0;
 	const SrvFeed::PlotRecord* p = m_fow.plotTable(n, key);
 	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX) return;
-	const uint32_t mask = greatriver::GreatRiverMaskHash(p, n);
+	const uint32_t stockRevision=m_water.stockRiverRevision();
+	const uint32_t mask = greatriver::GreatRiverMaskHash(p, n, m_fow.tableWidth(), m_grid.wrapX);
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
 	const bool maskChanged = mask != m_greatRiverMask;
-	if (!newLoad && !maskChanged && !m_greatRiverShoreDirty) return;
+	if (!newLoad && !maskChanged && !m_greatRiverShoreDirty && stockRevision==m_greatRiverStockRevision) return;
+	m_greatRiverStockRevision=stockRevision;
 	// Live windows already dropped their stale originals. Undo only
 	// surviving cuts so the water profile never samples its own bed.
 	if (m_res) m_res->prepJoin();
@@ -1146,6 +1148,7 @@ void Scene::updateGreatRiver()
 		greatriver::RiverPlan plan;
 		greatriver::BuildRiverPlan(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, plan, false);
 		greatriver::BuildMeshFromPlan(plan, mesh, &stockDocks, &mainStations, &connectors, &stems, &ribbonStarts);
+		const size_t generatedVertices=mesh.vb.size()/32;
 		// Append thin strips only after the old valley has been restored.
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
 		// 1) plan the weld once to learn each main's kept start station (mcut).
@@ -1214,6 +1217,7 @@ void Scene::updateGreatRiver()
 		} else {
 			RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 		}
+		greatriver::BuildShipAnchors(p,n,m_fow.tableWidth(),m_grid,mesh,unifiedRivers?generatedVertices:0);
 		if (snapshot && !greatriver::WriteFinalRiverMesh(meshTag,mesh))
 			RNote("Great River: final mesh snapshot failed");
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());

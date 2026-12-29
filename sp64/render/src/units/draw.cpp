@@ -354,7 +354,7 @@ Status UnitRenderer::prepare(const UnitScene& scene, const heightfield::HeightGr
         pr.unit = &u;
         pr.art = &art;
         pr.grid = hf;
-        pr.water_level = scene.water_level;
+        pr.water_level = u.river_ship ? u.root_z : scene.water_level;
         up.status = place->place(pr, up.placement);
         if (!up.status.ok()) {
             if (up.status.code != UnitCode::PlacementFailed)

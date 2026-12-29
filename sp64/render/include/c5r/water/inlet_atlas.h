@@ -156,7 +156,22 @@ struct Atlas {
                     const size_t idx=((oy+y)*width+(ox+x))*4;
                     opacity[idx]=opacity[idx+1]=opacity[idx+2]=255;
                     opacity[idx+3]=uint8_t(.5f+original*(1-mix)+205.f*mask*mix);
-                    for (int k=0;k<4;++k) color[idx+k]=uint8_t(.5f+sample<64,16,4>(art.rgba,u,v,k));
+                    // Use one continuous diffuse profile across the weld. The
+                    // two ribbons can run in opposite UV directions, so average
+                    // the two shores at equal depth, retaining local variation
+                    // along the trunk. Preserve stock material alpha and LEAN.
+                    const float cross=py*centre.outwardX-px*centre.outwardY;
+                    const float waterU=limit(centre.trunkU,.20f,.80f)+cross*.003f;
+                    const float shoreV=.05f+.45f*mask;
+                    for (int k=0;k<4;++k) {
+                        float value=sample<64,16,4>(art.rgba,u,v,k);
+                        if (k<3 && mix>0) {
+                            const float paired=.5f*(sample<64,16,4>(art.rgba,waterU,shoreV,k)
+                                +sample<64,16,4>(art.rgba,waterU,1.f-shoreV,k));
+                            value+=mix*(paired-value);
+                        }
+                        color[idx+k]=uint8_t(.5f+value);
+                    }
                 }
             }
         }
