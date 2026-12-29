@@ -119,3 +119,53 @@ path 2 的弯更多、更连续，自适应求解器选了 ω=180°/s（直道 1
 6. 再离线跑一遍模拟确认，再构建/部署实机验证。
 
 **尚未实现、尚未部署**：当前部署仍是 B 模型 `8B5ECB0B…`。
+
+## 6. 真实实机 trace 复现（2026-12-29 23:21）
+
+离线模拟器之前用的是理想匀速六边形链，位置和转向都太顺，**没有复现实机的跳帧**。
+后来用临时 trace 版本 server（`B214648F…`）抓了一次真实长距离移动：
+`BuildTemp/RiverScene/stage5-trace-view/river-ship-trace.csv`（6791 帧，单位 0/122893，
+embarked 运输船，flags=8，走 corridor path 2，s 范围 55..1063）。
+
+### 6.1 真实数据里的现象
+
+- **位置记录本身是跳变的**：4972 帧 `stepDist=0`（root 不动），1787 帧有位移；
+  跳变中位数 0.94 单位、最大 **7.37 单位**；相邻位置更新间隔中位数 8.8 ms。
+  当前 B 的输出 root 跟着这些台阶走，`outStep` 最大 **8.75 单位**；on-river 段 `outStep>3` 有 78 帧，
+  off-river 段 14 帧。这是“跳帧”的直接来源。
+- **off-river 仍在投影**：4927/6791 帧在 plot 5358（`onRiver=0`，不是 Great River 地块），
+  但 root 离走廊只有 20–38 单位（`half+10` 范围内），所以仍被拉到走廊上。
+  例如 t≈16.4 s 时 `corridorS` 从 453.8 重新锁定到 587.2，船被拉到另一段河道并偏转约 120°，
+  随后又慢慢退回 stock root。
+- **on-river 段大部分是 partial blend**：在 plot 4711（`onRiver=1`）上，root 经常离 stem 14–33 单位，
+  而半宽只有 10–13；`blend<1` 有 4637/6759 帧。yaw 目标把 stock facing 和走廊切线按 `blend` 混合，
+  船头最多偏离河道切线 **约 120°**；同时 root 离曲线较远时最近点/`corridorS` 会跳
+  （如 −16、−11、−10.8 单位），输出 root 也跟着跳。
+- **方向反转**：on-river 段首尾各一次方向翻转；`corridorDir` 翻转后 yaw 目标差 180°，
+  12 rad/s 限速让船在约 0.26 s 内原地掉头，trace 中 `targetYaw - yawCur` 一度到 176°/173°。
+
+### 6.2 真实 trace 视图（current 的真实行为，已复现跳帧）
+
+- 静态图（时间序列 + 船头/船尾/中心轨迹；黑圈标 `outStep>3`）：
+  - `BuildTemp/RiverScene/stage5-trace-view/trace_current_onriver.png`（on-river 段，t=-0.5..17.0s）
+  - `BuildTemp/RiverScene/stage5-trace-view/trace_current_offriver.png`（off-river 重锁定窗口，t=16.4..18.0s）
+- 动图：
+  - `BuildTemp/RiverScene/stage5-trace-view/trace_current_onriver.gif`（10 fps，171 帧）
+  - `BuildTemp/RiverScene/stage5-trace-view/trace_current_offriver.gif`（25 fps，42 帧）
+- 图里可以看到：root step 与 outStep 的尖峰（最大 8.7）、blend 长期 <1、`hitDist/half` 在 1–3.7 之间摆动、
+  yaw 目标与船头在反转/partial blend 时大幅偏离。
+
+### 6.3 据此要改的点
+
+1. **只在 onRiver（或移动路径确实沿大河）时投影**；off-river 不拉走廊，直接用 stock root/facing。
+   这能消掉 16.4 s 那种“突然跳到另一段河道并偏转 120°”的跳变。
+2. **on-river 时船头用走廊切线，不用 `blend` 混 stock facing**；进出大河用短时间（约 0.2–0.3 s）的
+   **时间 blend**，而不是按 root 到 stem 的距离 blend。
+3. **平滑弧长/位置进度**：用限速或 EMA 跟随 `s_target`，吸收位置记录的台阶（最大 7.37 单位），
+   使输出步长连续；off-river 段也对 root 做同样的短时间平滑，避免跟着 stock 台阶跳。
+4. **掉头**：在移动开始/方向翻转时初始化船头或把 180° 转向放慢（例如 0.6–1 s），避免 0.26 s 原地甩头。
+5. 在 3 的基础上保留 E 的曲率限速/时间扭曲（弯道减速、直道追回），用 `kUnitMoved` 路径取本次终点，
+   路径不沿主河走廊时回退。
+
+下一步按这 5 点改 `GreatRiverShipScale`，并用这份真实 trace 做离线回放对比（输出步长、yaw 偏差、blend、
+是否还在 off-river 投影），再构建部署。
