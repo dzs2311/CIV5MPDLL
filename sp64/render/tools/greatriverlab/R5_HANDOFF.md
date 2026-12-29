@@ -337,3 +337,27 @@ python sp64/server/build_server.py --src sp64/interfaces `
 - 合并后的 lab 回放（`BuildTemp/RiverScene/stage5-merged/replay/mode1/`）：`river ship anchors 26/26`、水边净空 356、共享边 7/7、共享岸边 34、最大生成面积 30.56，与 5A/2C 一致。
 - **尚未游戏内验收**：5A/5B 的 yaw、单成员运输船、自动缩放、移动投影/进出大河混合，以及对方阶段 3/4 的岸滩/岩石材质、岸线贴花开关，都需要实机截图确认。
 - 对方改动仍未提交；本分支领先 origin 6 个提交（含本部署记录），未推送。
+
+### 2026-12-29 22:41 阶段 5 修复部署（缩放/船头/直线之字）
+
+实机反馈：船缩得太小、船头固定方向不跟行进方向、直线走之字形。修复提交 `fc759d45`：
+
+- **缩放**：`SP64_GreatRiverShipSize` 有行时 `auto = min(1, 16 / Beam)`，不再被
+  `GreatRiverShipScale` 选项的 50% 压住；手动 `SP64_GreatRiverShipScale` 行仍优先；无 size 行的类型才
+  回落到选项。运输船（embarked 陆军）按 stock embarked art row 查尺寸；新增
+  `ART_DEF_UNIT_GALLEY`、`_GALLEON`、`_TRANSPORT`、`_U_POLYNESIAN_WAR_CANOE`、`_U_DANISH_LONGBOAT`
+  5 行实测尺寸。用户 `SP64Options.ini` 的 `GreatRiverShipScale` 由 50 改为 100（fallback）。
+- **船头方向**：移动船按 stock root 位移方向（其次 `facing`）选择走廊切线正/反，并做 300 ms 最短弧
+  缓动；停泊船锚点 yaw 也按 `u.facing` 半平面翻转。
+- **直线之字**：`RiverPlan::stemPoints` 在 `SyncPlanSectionsFromMesh` 之前保存平滑 stem；
+  `BuildShipAnchors` 的走廊位置/yaw 改用 stem（不再用带岸线摆动的 mesh 中点）；`NearestCorridor`
+  插值走廊自带 yaw。lab 调试 dump：path 1 直线段横向偏移 0.00、船头稳定 -60.0°（原 ±15° 摆动）。
+- 报告：`R5_STAGE5_FIX_REPORT.md`。
+- 构建/部署：`BuildTemp/RiverScene/stage5-fix-server/bin/server.exe`，SHA-256
+  `593FFA9A0C5103E29CE5B14408D250BF561D8395478D4D9663AC16AE991D47D5`；已替换部署的 `server.exe`
+  （旧 `64D3F59F…` 备份 `server.exe.bak_before_stage5fix_20261229_224117`）；部署 `NewTableChanges.sql`
+  （新 md5 `DE9A2D335F905DF6E4B9134516F09A91`，modinfo 已同步）；`SP64Options.ini` 备份
+  `SP64Options.ini.bak_before_stage5fix_20261229_224117`。本次构建包含对方截至 22:40 的未提交改动
+  （含 `pipeline.cpp`/`blendpass.cpp`/`bank_texture.h`）。
+- lab 回放：`river ship anchors 26/26`、水边净空 356、共享边 7/7、共享岸边 34、最大生成面积 30.56，与修复前一致。
+- **仍待游戏内验收**：缩放观感、船头正反/掉头缓动、直线稳定性；以及对方阶段 3/4 的岸滩/岩石材质等。
