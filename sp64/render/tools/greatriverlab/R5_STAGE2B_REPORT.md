@@ -179,4 +179,4 @@ reachR = baseR * (1 - 0.35 * bend)
 ### 5.2 待部署：随河宽缩放外坡的最终版本
 
 `BuildTemp/RiverScene/stage2b-proportional-server/bin/server.exe`，SHA-256 `065DD8446D4666BC77CFE71B9A4ADD86E89A4F5A1737ED6BEA8242A1404AE718`。  
-构建成功；因 `CivilizationV_DX11` 正在运行（20:20:45 启动），按约定未覆盖部署。待游戏退出后再部署并核对哈希。
+构建成功但未部署；该构建已被阶段 2C 河宽策略（`R5_STAGE2C_REPORT.md`，`7DB210CA…`）取代。

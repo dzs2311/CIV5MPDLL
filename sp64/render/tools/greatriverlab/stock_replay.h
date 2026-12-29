@@ -195,7 +195,11 @@ static int replayStock(const char* file) {
                 auto v=reinterpret_cast<const float*>(mesh.vb.data());
                 auto a=v+8*tri[0], b=v+8*tri[1], c=v+8*tri[2];
                 const float area=0.5f*((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]));
-                if(!(area>0)) return 30;
+                if(!(area>0)) {
+                    printf("NEG area=%.4f tri=%zu pts=(%.2f,%.2f)(%.2f,%.2f)(%.2f,%.2f)\n",
+                           area,i,a[0],a[1],b[0],b[1],c[0],c[1]);
+                    return 30;
+                }
                 maxArea=(std::max)(maxArea,area);
             }
             for(int j=0;j<3;++j) {

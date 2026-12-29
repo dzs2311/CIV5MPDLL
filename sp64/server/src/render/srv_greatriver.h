@@ -72,6 +72,26 @@ static const float kBankBendSlope = 0.35f;
 // shallower. The modifier is applied to the centre bump only, so the waterline
 // and the bank edge stay untouched.
 static const float kBedBendAsym = 0.45f;
+// Stage 2C navigable river width: widen the interior of each main stem to a
+// navigable band. The target is a multiple of the stock nominal width, clamped
+// to [18, 28] world units (a 64-unit tile is 28%-44% wide). Stock joins, mouth
+// flares and end tapers keep their original width; the change blends over
+// kNavEndBlend units.
+static const float kNavWidthScale = 1.45f;
+static const float kNavMinWidth = 19.0f;
+static const float kNavMaxWidth = 28.0f;
+static const float kNavEndBlend = 20.0f;
+static const float kNavStockKeep = 24.0f;
+static const float kNavMouthKeep = 34.0f;
+static const float kNavTaperKeep = 16.0f;
+// A 20-28 unit river needs a bend radius larger than its half-width. Smooth
+// the centreline with a Gaussian low-pass over arc length before applying the
+// width, so the inner bank does not fold at the old 11-13 unit bends. The
+// Gaussian is blended back to the original line at the chain ends so stock
+// docks, mouth flares and tapers keep their authored positions.
+static const float kNavBendSmoothSigma = 12.0f;
+static const float kNavBendBlendFront = 30.0f;
+static const float kNavBendBlendBack = 40.0f;
 // Stage 2B terrain profile: TerrainTypes 0=grass, 1=plains, 2=desert.
 // Grass holds a wider, gentler bank; desert is steeper. The factor multiplies
 // the outer-slope reach (a longer reach produces a gentler slope).
@@ -1616,6 +1636,38 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				}
 			}
 		}
+		// Stage 2C bend-radius pass: smooth the centreline with a Gaussian over
+		// arc length, then blend back to the original path at the ends. This
+		// widens the tight bends (without a kink at a threshold) so the inner
+		// bank can carry the navigable width. Ends/docks stay authored.
+		if (UnifiedRiversEnabled() && mainPath.pts.size() > 3) {
+			auto& q = mainPath.pts;
+			const size_t nq = q.size();
+			std::vector<float> arc(nq, 0.0f);
+			for (size_t k = 1; k < nq; ++k)
+				arc[k] = arc[k - 1] + std::hypot(q[k].x - q[k - 1].x, q[k].y - q[k - 1].y);
+			const float total = arc.back();
+			std::vector<P2> smoothQ(nq);
+			const float cutoff = 3.0f * kNavBendSmoothSigma;
+			for (size_t k = 0; k < nq; ++k) {
+				float sx = 0.0f, sy = 0.0f, sw = 0.0f;
+				for (size_t j = 0; j < nq; ++j) {
+					const float ds = std::fabs(arc[j] - arc[k]);
+					if (ds > cutoff) continue;
+					const float w = std::exp(-0.5f * (ds / kNavBendSmoothSigma) * (ds / kNavBendSmoothSigma));
+					sx += w * q[j].x;
+					sy += w * q[j].y;
+					sw += w;
+				}
+				smoothQ[k] = sw > 0.0f ? P2{sx / sw, sy / sw} : q[k];
+			}
+			for (size_t k = 1; k + 1 < nq; ++k) {
+				const float w = BankSmooth(arc[k] / kNavBendBlendFront) *
+				                BankSmooth((total - arc[k]) / kNavBendBlendBack);
+				q[k].x += w * (smoothQ[k].x - q[k].x);
+				q[k].y += w * (smoothQ[k].y - q[k].y);
+			}
+		}
 		mainPath.frontWater = frontWet;
 		mainPath.joinsStem = join!=nullptr;
 		mainPath.backWater = backWet;
@@ -1718,6 +1770,33 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				// Keep the flat end of a tributary inside the receiving
 				// channel even when the crossing is nearly tangential.
 				mainPath.scale[k]*=0.18f+0.82f*BankSmooth(d/13.f);
+			}
+		}
+		// Stage 2C navigable width: widen the interior of the main stem only.
+		// Keep stock joins, mouth flares and end tapers at their original
+		// width, then blend to the navigable band so junctions stay smooth.
+		if (UnifiedRiversEnabled() && mainPath.pts.size() > 2) {
+			const size_t np = mainPath.pts.size();
+			std::vector<float> arc(np, 0.0f);
+			for (size_t k = 1; k < np; ++k) {
+				const float dx = wrapDelta(mainPath.pts[k].x - mainPath.pts[k - 1].x);
+				const float dy = mainPath.pts[k].y - mainPath.pts[k - 1].y;
+				arc[k] = arc[k - 1] + std::sqrt(dx * dx + dy * dy);
+			}
+			const float total = arc.back();
+			const float frontKeep = frontStock ? kNavStockKeep : (frontWet ? kNavMouthKeep : kNavTaperKeep);
+			const float backKeep = backStock ? kNavStockKeep : (backWet ? kNavMouthKeep : kNavTaperKeep);
+			for (size_t k = 0; k < np; ++k) {
+				const float dFront = arc[k] - frontKeep;
+				const float dBack = total - arc[k] - backKeep;
+				float w = 1.0f;
+				if (dFront < kNavEndBlend) w = (std::min)(w, BankSmooth(dFront / kNavEndBlend));
+				if (dBack < kNavEndBlend) w = (std::min)(w, BankSmooth(dBack / kNavEndBlend));
+				if (w <= 0.0f) continue;
+				const float nominal = kRibbonWidth * mainPath.scale[k];
+				const float target = (std::max)(kNavMinWidth, (std::min)(kNavMaxWidth, kNavWidthScale * nominal));
+				const float targetScale = target / kRibbonWidth;
+				mainPath.scale[k] += (targetScale - mainPath.scale[k]) * w;
 			}
 		}
 		// Reconnect surviving thin rivers that end at a vertex of the chain:
