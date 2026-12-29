@@ -64,6 +64,7 @@
 阶段 2 图：
 
 - `BuildTemp/RiverScene/stage2-clearance/poke_92_40_before_after.png`：`(92,40)` 原穿出点的局部放大前后对照；红圈为阶段 1 的 3 个穿出点，绿圈为阶段 2 同位置（无穿出）。
+- `BuildTemp/RiverScene/stage2-clearance/out/scene_<case>_bed_depth.png`：左图为地面高度云图 + 0.5 世界单位等高线，右图为最终水面下的河床深度/净空云图（`waterZ - ground`）+ 0.25 等高线；带数值色标和水深中位数。`(92,40)` 的水深中位数约 0.89，`(87,55)` 也可用同图检查河床/岸坡过渡。
 - `BuildTemp/RiverScene/stage2-clearance/out/scene_87_55_*`
 - `BuildTemp/RiverScene/stage2-clearance/out/scene_87_51_*`
 - `BuildTemp/RiverScene/stage2-clearance/out/scene_91_33_*`

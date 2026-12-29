@@ -393,6 +393,147 @@ def render_terrain(run, snap, center, radius, out, title_text):
     sheet.save(out)
 
 
+def _lerp_color(v, stops):
+    v = max(0.0, min(1.0, float(v)))
+    for i in range(len(stops) - 1):
+        x0, c0 = stops[i]
+        x1, c1 = stops[i + 1]
+        if v <= x1:
+            t = (v - x0) / max(x1 - x0, 1e-9)
+            return tuple(int(c0[k] + (c1[k] - c0[k]) * t) for k in range(3))
+    return stops[-1][1]
+
+
+TERRAIN_STOPS = [(0.0, (25, 42, 72)), (0.18, (36, 78, 76)), (0.38, (66, 108, 60)),
+                 (0.58, (128, 128, 72)), (0.78, (184, 156, 98)), (1.0, (238, 224, 190))]
+DEPTH_STOPS = [(0.0, (185, 225, 214)), (0.22, (112, 198, 205)), (0.48, (48, 150, 190)),
+               (0.72, (28, 88, 148)), (1.0, (10, 24, 68))]
+
+
+def render_bed_depth(run, snap, tris, grid, center, radius, out, title_text):
+    """Ground-height contours + final water depth (waterZ - ground) heatmap."""
+    from skimage.measure import find_contours
+    W, H = 1500, 1050
+    pos, scale = view_from_center(center, radius)
+    pw, ph = 700, 900
+    px0, py0 = 22, 78
+    # world coordinates of the two plot panels
+    gx = np.linspace(center[0] - (pw / 2) / scale, center[0] + (pw / 2) / scale, pw)
+    gy = np.linspace(center[1] + (ph / 2) / scale, center[1] - (ph / 2) / scale, ph)
+    X, Y = np.meshgrid(gx, gy)
+    sx, sy = snap["samplesX"], snap["samplesY"]
+    fx = (X + snap["ox"]) / snap["sx"]
+    fy = (Y + snap["oy"]) / snap["sy"]
+    c0 = np.clip(np.floor(fx).astype(np.int32), 0, sx - 2)
+    r0 = np.clip(np.floor(fy).astype(np.int32), 0, sy - 2)
+    tx = fx - c0
+    ty = fy - r0
+    fpath = run / "river-terrain-final.bin"
+    if not fpath.exists():
+        return
+    ground = np.memmap(fpath, dtype="<u2", mode="r", shape=(sy, sx)).astype(np.float32) * (snap["sz"] / 256.0)
+    z = ((1 - ty) * ((1 - tx) * ground[r0, c0] + tx * ground[r0, c0 + 1]) +
+         ty * ((1 - tx) * ground[r0 + 1, c0] + tx * ground[r0 + 1, c0 + 1]))
+    # final water z map (top-most triangle) for this view
+    wz = np.full((ph, pw), -np.inf, dtype=np.float32)
+    for t in tris_in_box(tris, grid, center[0] - radius, center[1] - radius,
+                         center[0] + radius, center[1] + radius):
+        v = t["pts"]
+        sx0 = (min(p[0] for p in v) - center[0]) * scale + pw / 2
+        sx1 = (max(p[0] for p in v) - center[0]) * scale + pw / 2
+        sy0 = (center[1] - max(p[1] for p in v)) * scale + ph / 2
+        sy1 = (center[1] - min(p[1] for p in v)) * scale + ph / 2
+        j0 = max(0, int(math.floor(sx0))); j1 = min(pw - 1, int(math.ceil(sx1)))
+        i0 = max(0, int(math.floor(sy0))); i1 = min(ph - 1, int(math.ceil(sy1)))
+        if j1 < j0 or i1 < i0:
+            continue
+        yy, xx = np.mgrid[i0:i1 + 1, j0:j1 + 1]
+        wx = center[0] + (xx - pw / 2) / scale
+        wy = center[1] - (yy - ph / 2) / scale
+        a, b, c = v
+        det = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if abs(det) < 1e-9:
+            continue
+        u = ((wx - a[0]) * (c[1] - a[1]) - (wy - a[1]) * (c[0] - a[0])) / det
+        vv = ((b[0] - a[0]) * (wy - a[1]) - (b[1] - a[1]) * (wx - a[0])) / det
+        inside = (u >= -1e-5) & (vv >= -1e-5) & (u + vv <= 1 + 1e-5)
+        if inside.any():
+            zz = (1 - u - vv) * a[2] + u * b[2] + vv * c[2]
+            sub = wz[i0:i1 + 1, j0:j1 + 1]
+            sub[inside] = np.maximum(sub[inside], zz[inside])
+    covered = np.isfinite(wz)
+    depth = np.where(covered, wz - z, 0.0)
+    depth = np.clip(depth, 0.0, 2.5)
+    # ground color and contours
+    lo, hi = float(np.percentile(z, 2)), float(np.percentile(z, 98))
+    gv = np.clip((z - lo) / max(hi - lo, 1e-6), 0, 1)
+    gimg = np.zeros((ph, pw, 3), dtype=np.uint8)
+    for yy in range(ph):
+        for xx in range(pw):
+            gimg[yy, xx] = _lerp_color(gv[yy, xx], TERRAIN_STOPS)
+    # depth color: land muted, water depth ramp
+    dimg = np.zeros((ph, pw, 3), dtype=np.uint8)
+    for yy in range(ph):
+        for xx in range(pw):
+            if covered[yy, xx]:
+                dimg[yy, xx] = _lerp_color(depth[yy, xx] / 2.5, DEPTH_STOPS)
+            else:
+                g = int(70 + 60 * gv[yy, xx])
+                dimg[yy, xx] = (g, g + 8, g - 6)
+    gim = Image.fromarray(gimg); dim = Image.fromarray(dimg)
+    gdr = ImageDraw.Draw(gim, "RGBA"); ddr = ImageDraw.Draw(dim, "RGBA")
+    # contours: ground every 0.5 world units; depth every 0.25
+    step = 0.5
+    lev = math.ceil(lo / step) * step
+    while lev < hi:
+        contours = find_contours(z, lev)
+        for cont in contours:
+            pts = [(float(p[1]), float(p[0])) for p in cont]
+            if len(pts) > 1:
+                gdr.line(pts, fill=(250, 245, 220, 180), width=1)
+        if contours and int(round(lev / step)) % 2 == 0:
+            best = max(contours, key=len)
+            pts = [(float(p[1]), float(p[0])) for p in best]
+            if len(pts) > 30:
+                gdr.text(pts[len(pts) // 2], f"{lev:.1f}", fill=(255, 255, 255, 230), font=font(11))
+        lev += step
+    dstep = 0.25
+    dlev = 0.25
+    while dlev < 2.5:
+        contours = find_contours(depth, dlev)
+        for cont in contours:
+            pts = [(float(p[1]), float(p[0])) for p in cont]
+            if len(pts) > 1:
+                ddr.line(pts, fill=(245, 250, 255, 190), width=1)
+        if contours and int(round(dlev / dstep)) % 2 == 0:
+            best = max(contours, key=len)
+            pts = [(float(p[1]), float(p[0])) for p in best]
+            if len(pts) > 40:
+                ddr.text(pts[len(pts) // 2], f"{dlev:.2f}", fill=(255, 255, 255, 240), font=font(11))
+        dlev += dstep
+    sheet = Image.new("RGB", (W, H), (18, 24, 26))
+    sheet.paste(gim, (px0, py0)); sheet.paste(dim, (px0 + pw + 30, py0))
+    dr = ImageDraw.Draw(sheet)
+    dr.rectangle([0, 0, W, 40], fill=(18, 22, 26))
+    dr.text((12, 8), title_text + " | left: ground height + 0.5 contours | right: water depth (waterZ - ground), 0.25 contours",
+            fill=(245, 245, 230), font=font(16))
+    # simple legends
+    for i, (name, stops, lo2, hi2) in enumerate([
+            ("ground z", TERRAIN_STOPS, lo, hi),
+            ("depth", DEPTH_STOPS, 0.0, 2.5)]):
+        x = px0 + i * (pw + 30) + 8
+        y = py0 + ph + 14
+        label = f"{name}: {lo2:.1f} .. {hi2:.1f}"
+        if name == "depth" and covered.any():
+            label += f" (median {float(np.median(depth[covered])):.2f})"
+        dr.text((x, y - 2), label, fill=(230, 230, 220), font=font(13))
+        for k in range(40):
+            col = _lerp_color(k / 39.0, stops)
+            dr.rectangle([x + k * 8, y + 20, x + k * 8 + 7, y + 34], fill=col)
+    sheet.save(out)
+
+
+
 def load_alpha(path):
     im = Image.open(path).convert("RGBA")
     arr = np.asarray(im)
@@ -580,6 +721,7 @@ def main():
             render_water(run, snap, tris, grid, center, radius, str(prefix) + "_water.png",
                          f"R5 stage0 {name} ({tx},{ty}) tag={snap.get('tag')} mesh={snap.get('meshTag')} {note}", flags_by_tile)
             render_terrain(run, snap, center, radius, str(prefix) + "_terrain.png", f"R5 stage0 {name}")
+            render_bed_depth(run, snap, tris, grid, center, radius, str(prefix) + "_bed_depth.png", f"R5 stage0 {name}")
             if Path(args.alpha_dds).exists():
                 render_alpha(run, snap, tris, grid, center, radius, str(prefix) + "_alpha.png",
                              f"R5 stage0 {name}", args.alpha_dds)
