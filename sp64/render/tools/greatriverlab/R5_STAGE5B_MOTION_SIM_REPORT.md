@@ -70,6 +70,21 @@ stock 速度 128 单位/秒（60 fps）：
 - `BuildTemp/RiverScene/stage5-fix/motion_sim/sp96/motion_path3_speed96.png`
 - 同目录 `motion_summary_speed96.json` / `motion_summary_speed128.json` 为原始数值。
 
+### 4.1 船头/船尾/中心轨迹图与动图（128 单位/秒，弯道特写）
+
+- 静态图：
+  - `BuildTemp/RiverScene/stage5-fix/motion_sim_gif/motion_path1_bow_stern.png`
+  - `BuildTemp/RiverScene/stage5-fix/motion_sim_gif/motion_path3_bow_stern.png`
+  - 左 B / 右 E 并排，聚焦最急弯 `s≈56 ± 90`；船长 26.85 世界单位（Trireme 船体），
+    每 0.25 s 画一个船体轮廓；红线/绿线 = 中心轨迹，橙线/深绿线 = 船头轨迹，紫线/青线 = 船尾轨迹；
+    红点 = 船头，蓝方块 = 船尾，黑点 = 中心；灰线 = stock 六边形路径，蓝线 = 走廊 stem，浅蓝线 = 两岸。
+- 动图（25 fps，1400×720，左 B / 右 E 同步播放，轨迹随船逐步画出）：
+  - `BuildTemp/RiverScene/stage5-fix/motion_sim_gif/motion_path1_bow_stern.gif`（约 1.7 MB）
+  - `BuildTemp/RiverScene/stage5-fix/motion_sim_gif/motion_path3_bow_stern.gif`（约 1.3 MB）
+  - 每帧右下角标出 `t`、船速 `v`、转向率 `turn`；可直接看到 B 快速冲过急弯（转向率冲到 300°/s+），
+    E 提前减速到约 44 单位/秒、以约 100–160°/s 转过弯，再在直道加速追回。
+- `gif_contact.png` 是 6 帧拼图（t≈0 / 0.27 / 0.47 / 0.70 / 0.90 / 1.10 s），方便静态预览。
+
 ## 5. 若确认，下一步实现
 
 1. 在 `GreatRiverShipScale::onBatch` 里读 `SrvFeed::Batch` 的 `kUnitMoved` 事件 + `paths`/`pathPlots`，

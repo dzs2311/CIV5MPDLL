@@ -478,6 +478,163 @@ def simulate_warp(target, corr, ks, dt, omega_deg=90.0, v_stock=128.0, straight_
 
 
 # ----------------------------------------------------------------------------- drawing
+def add_bow_stern(rec, half_len):
+    for r in rec:
+        yaw = math.radians(r["yaw"])
+        fx, fy = math.sin(yaw), -math.cos(yaw)
+        r["bow_x"] = r["ship_x"] + fx * half_len
+        r["bow_y"] = r["ship_y"] + fy * half_len
+        r["stern_x"] = r["ship_x"] - fx * half_len
+        r["stern_y"] = r["ship_y"] - fy * half_len
+
+
+def zoom_window(corr, records, center_s, half_s):
+    pts = [(q[0], q[1]) for q in corr if center_s - half_s <= q[5] <= center_s + half_s]
+    for rec in records.values():
+        for r in rec:
+            if abs(r["s"] - center_s) <= half_s:
+                pts += [(r["ship_x"], r["ship_y"]), (r["bow_x"], r["bow_y"]),
+                        (r["stern_x"], r["stern_y"])]
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def draw_banks(dr, P, corr, s_lo, s_hi):
+    left = []
+    right = []
+    for q in corr:
+        if s_lo <= q[5] <= s_hi:
+            yaw = q[3]
+            nx, ny = math.cos(yaw), math.sin(yaw)
+            h = q[4] * 0.5
+            left.append(P(q[0] + nx * h, q[1] + ny * h))
+            right.append(P(q[0] - nx * h, q[1] - ny * h))
+    if len(left) > 1:
+        dr.line(left, fill=(150, 200, 235), width=2)
+        dr.line(right, fill=(150, 200, 235), width=2)
+
+
+def draw_ship(dr, P, r, half_len, half_beam, color, filled=False):
+    yaw = math.radians(r["yaw"])
+    fx, fy = math.sin(yaw), -math.cos(yaw)
+    nx, ny = math.cos(yaw), math.sin(yaw)
+    cx, cy = r["ship_x"], r["ship_y"]
+    corners = []
+    for sl, sb in ((1, 1), (1, -1), (-1, -1), (-1, 1)):
+        corners.append(P(cx + fx * half_len * sl + nx * half_beam * sb,
+                         cy + fy * half_len * sl + ny * half_beam * sb))
+    if filled:
+        dr.polygon(corners, fill=color)
+    else:
+        dr.line(corners + [corners[0]], fill=color, width=2)
+    bx, by = P(r["bow_x"], r["bow_y"])
+    sx, sy = P(r["stern_x"], r["stern_y"])
+    dr.ellipse([bx - 4, by - 4, bx + 4, by + 4], fill=(230, 60, 40))
+    dr.rectangle([sx - 4, sy - 4, sx + 4, sy + 4], fill=(40, 60, 220))
+    mx, my = P(cx, cy)
+    dr.ellipse([mx - 2, my - 2, mx + 2, my + 2], fill=(20, 20, 20))
+
+
+def make_bow_stern_png(out_path, title, corr, chain, records, half_len, center_s, half_s):
+    W, H = 1600, 1000
+    img = Image.new("RGB", (W, H), (250, 250, 248))
+    dr = ImageDraw.Draw(img)
+    f12, f14, f16, f20 = font(12), font(14), font(16), font(20)
+    dr.text((20, 12), title, fill=(20, 20, 20), font=f20)
+    mnx, mxx, mny, mxy = zoom_window(corr, records, center_s, half_s)
+    padx, pady = (mxx - mnx) * 0.12 + half_len + 5, (mxy - mny) * 0.12 + half_len + 5
+    mnx -= padx; mxx += padx; mny -= pady; mxy += pady
+    colors = {"B": ((220, 40, 40), (245, 140, 40), (150, 40, 200)),
+              "E": ((30, 150, 60), (10, 90, 40), (20, 140, 170))}
+    titles = {"B": "B current: tangent follows the tight bend (sharp turn)",
+              "E": "E adaptive time-warp: slows in the bend, arrives with stock"}
+    for pi, key in enumerate(("B", "E")):
+        x0, y0, w, h = 30 + pi * 780, 90, 760, 840
+        dr.rectangle([x0, y0, x0 + w, y0 + h], outline=(180, 180, 180))
+        dr.text((x0 + 10, y0 - 22), titles[key], fill=(20, 20, 20), font=f16)
+        sc = min((w - 30) / max(1e-6, mxx - mnx), (h - 30) / max(1e-6, mxy - mny))
+        def P(x, y, x0=x0, y0=y0, w=w, h=h, sc=sc):
+            return (x0 + 15 + (x - mnx) * sc, y0 + h - 15 - (y - mny) * sc)
+        draw_banks(dr, P, corr, center_s - half_s, center_s + half_s)
+        dr.line([P(q[0], q[1]) for q in corr if center_s - half_s <= q[5] <= center_s + half_s],
+                fill=(110, 160, 210), width=3)
+        dr.line([P(x, y) for x, y in chain], fill=(150, 150, 150), width=1)
+        for x, y in chain:
+            cx, cy = P(x, y)
+            dr.ellipse([cx - 3, cy - 3, cx + 3, cy + 3], fill=(110, 110, 110))
+        rec = records[key]
+        ccol, bcol, scol = colors[key]
+        dr.line([P(r["ship_x"], r["ship_y"]) for r in rec], fill=ccol, width=3)
+        dr.line([P(r["bow_x"], r["bow_y"]) for r in rec], fill=bcol, width=2)
+        dr.line([P(r["stern_x"], r["stern_y"]) for r in rec], fill=scol, width=2)
+        # ship outlines every ~0.25 s
+        step = max(1, int(round(0.25 / max(1e-6, rec[1]["t"] - rec[0]["t"]))))
+        for i in range(0, len(rec), step):
+            draw_ship(dr, P, rec[i], half_len, half_len * 0.42, (80, 80, 80), filled=False)
+        lx = x0 + w - 200
+        ly = y0 + 10
+        for col, lab in ((ccol, "center path"), (bcol, "bow path"), (scol, "stern path")):
+            dr.line([lx, ly + 6, lx + 28, ly + 6], fill=col, width=3)
+            dr.text((lx + 34, ly), lab, fill=(30, 30, 30), font=f12)
+            ly += 18
+        dr.ellipse([lx, ly + 2, lx + 8, ly + 10], fill=(230, 60, 40))
+        dr.text((lx + 14, ly), "bow dot", fill=(30, 30, 30), font=f12)
+        dr.rectangle([lx + 90, ly + 2, lx + 98, ly + 10], fill=(40, 60, 220))
+        dr.text((lx + 104, ly), "stern square", fill=(30, 30, 30), font=f12)
+    dr.text((30, H - 40), f"ship length {2*half_len:.1f} world units (Trireme hull); "
+            f"grey=stock hex path, blue=corridor stem, light blue=water banks; zoom s={center_s:.0f}+/-{half_s:.0f}",
+            fill=(90, 90, 90), font=f12)
+    img.save(out_path)
+
+
+def make_bow_stern_gif(out_path, title, corr, chain, records, half_len, center_s, half_s,
+                       gif_fps=25.0):
+    W, H = 1400, 720
+    mnx, mxx, mny, mxy = zoom_window(corr, records, center_s, half_s)
+    padx, pady = (mxx - mnx) * 0.12 + half_len + 5, (mxy - mny) * 0.12 + half_len + 5
+    mnx -= padx; mxx += padx; mny -= pady; mxy += pady
+    colors = {"B": ((220, 40, 40), (245, 140, 40), (150, 40, 200)),
+              "E": ((30, 150, 60), (10, 90, 40), (20, 140, 170))}
+    titles = {"B": "B current", "E": "E time-warp"}
+    recs = {k: records[k] for k in ("B", "E")}
+    n = min(len(recs["B"]), len(recs["E"]))
+    dt = recs["B"][1]["t"] - recs["B"][0]["t"] if n > 1 else 1 / 60.0
+    step = max(1, int(round(1.0 / (dt * gif_fps))))
+    frames = []
+    f14, f16 = font(14), font(16)
+    for fi in range(0, n, step):
+        img = Image.new("RGB", (W, H), (250, 250, 248))
+        dr = ImageDraw.Draw(img)
+        dr.text((20, 10), title, fill=(20, 20, 20), font=f16)
+        for pi, key in enumerate(("B", "E")):
+            x0, y0, w, h = 20 + pi * 700, 50, 680, 640
+            dr.rectangle([x0, y0, x0 + w, y0 + h], outline=(180, 180, 180))
+            dr.text((x0 + 10, y0 - 22), titles[key], fill=(20, 20, 20), font=f14)
+            sc = min((w - 30) / max(1e-6, mxx - mnx), (h - 30) / max(1e-6, mxy - mny))
+            def P(x, y, x0=x0, y0=y0, w=w, h=h, sc=sc):
+                return (x0 + 15 + (x - mnx) * sc, y0 + h - 15 - (y - mny) * sc)
+            draw_banks(dr, P, corr, center_s - half_s, center_s + half_s)
+            dr.line([P(q[0], q[1]) for q in corr if center_s - half_s <= q[5] <= center_s + half_s],
+                    fill=(110, 160, 210), width=3)
+            dr.line([P(x, y) for x, y in chain], fill=(150, 150, 150), width=1)
+            rec = recs[key]
+            ccol, bcol, scol = colors[key]
+            seg = rec[:fi + 1]
+            if len(seg) > 1:
+                dr.line([P(r["ship_x"], r["ship_y"]) for r in seg], fill=ccol, width=3)
+                dr.line([P(r["bow_x"], r["bow_y"]) for r in seg], fill=bcol, width=2)
+                dr.line([P(r["stern_x"], r["stern_y"]) for r in seg], fill=scol, width=2)
+            r = rec[fi]
+            draw_ship(dr, P, r, half_len, half_len * 0.42, (60, 60, 60), filled=False)
+            dr.text((x0 + 12, y0 + h - 24),
+                    f"t={r['t']:.2f}s  v={r['v']:.0f} u/s  turn={r['turn']:+.0f} deg/s",
+                    fill=(30, 30, 30), font=f14)
+        frames.append(img.convert("P", palette=Image.ADAPTIVE))
+    frames[0].save(out_path, save_all=True, append_images=frames[1:], duration=int(1000 / gif_fps),
+                   loop=0, optimize=False)
+
+
 def make_chart(out_path, title, corr, chain, records, colors, labels, speed):
     W, H = 1600, 1200
     img = Image.new("RGB", (W, H), (250, 250, 248))
@@ -607,6 +764,10 @@ def main():
     ap.add_argument("--vcap", type=float, default=150.0, help="E/F profile straight speed, units/s")
     ap.add_argument("--straight", type=float, default=1.5, help="E/F actual straight speed / stock speed")
     ap.add_argument("--yaw-rate", type=float, default=360.0, help="max ship yaw rate, deg/s")
+    ap.add_argument("--ship-length", type=float, default=26.85, help="ship length for bow/stern trails, world units")
+    ap.add_argument("--zoom-half", type=float, default=90.0, help="bow/stern image/GIF zoom half-range, world units")
+    ap.add_argument("--gif-fps", type=float, default=25.0)
+    ap.add_argument("--no-gif", action="store_true")
     ap.add_argument("--all-paths", action="store_true")
     args = ap.parse_args()
     out = Path(args.out_dir)
@@ -626,11 +787,23 @@ def main():
         recs["B"] = simulate(target, corr, ks, dt, "B", yaw_rate_max_deg=args.yaw_rate)
         recs["E"] = simulate_warp(target, corr, ks, dt, omega_deg=args.omega, v_stock=args.speed,
                                   straight_factor=args.straight, chord_half=0.0, yaw_rate_max_deg=args.yaw_rate)
+        half_len = args.ship_length * 0.5
+        for k in ("B", "E"):
+            add_bow_stern(recs[k], half_len)
+        s0, s1 = target[0][3], target[-1][3]
+        lo_s, hi_s = min(s0, s1), max(s0, s1)
+        cand = [(ks[i], corr[i][5]) for i in range(len(corr)) if lo_s - 10 <= corr[i][5] <= hi_s + 10]
+        center_s = max(cand)[1] if cand else 0.5 * (lo_s + hi_s)
         colors = [(220, 50, 50), (30, 140, 60)]
         labels = ["B current (arc length, tangent)",
                   f"E adaptive time-warp (omega>={args.omega:.0f} deg/s, straight<={args.straight:.2f}x)"]
         title = f"path {pi} | stock speed {args.speed:.0f} u/s | fps {args.fps:.0f} | length {corr[-1][5]:.0f}"
         make_chart(out / f"motion_path{pi}_speed{int(args.speed)}.png", title, corr, chain, recs, colors, labels, args.speed)
+        make_bow_stern_png(out / f"motion_path{pi}_bow_stern.png", title, corr, chain, recs, half_len,
+                           center_s, args.zoom_half)
+        if not args.no_gif:
+            make_bow_stern_gif(out / f"motion_path{pi}_bow_stern.gif", title, corr, chain, recs, half_len,
+                               center_s, args.zoom_half, gif_fps=args.gif_fps)
         s = {"speed": args.speed, "fps": args.fps, "omega": args.omega, "catchup": args.catchup,
              "vcap": args.vcap, "straight": args.straight,
              "chord": args.chord, "look": args.look, "accel": args.accel,
