@@ -2704,6 +2704,41 @@ static inline bool Drop(ID3D11DeviceContext* c, int entry, const UfDrawArgs& a)
 	return s->any && SafeDrawSlow(c, s, a);
 }
 
+// Optional ABI for UI Scale's D3D11 wrappers. The PS hint is never used alone
+// to reject a draw: verify both live bindings and reuse the existing policy.
+extern "C" __declspec(dllexport) int __cdecl VPShell_UIScaleDropUnitDrawV1(
+    ID3D11DeviceContext* c, ID3D11PixelShader* hint)
+{
+	if (!c || !hint || g_off || (!g_dropNow && !g_maskDropNow)) return 0;
+	const int ps = MarkLookup(hint);
+	if (ps == UF_NONE || !((g_dropNow && g_isDropPs[ps]) || (g_maskDropNow && g_isMaskPs[ps]))) return 0;
+	__try
+	{
+		ID3D11PixelShader* bps = nullptr;
+		c->PSGetShader(&bps, nullptr, nullptr);
+		const bool same = bps == hint;
+		if (bps) bps->Release();
+		if (!same) return 0;
+		ID3D11VertexShader* bvs = nullptr;
+		c->VSGetShader(&bvs, nullptr, nullptr);
+		const int vs = MarkLookup(bvs);
+		if (bvs) bvs->Release();
+		if (!((g_dropNow && g_isDropPs[ps] && vs == g_pairVs[ps]) ||
+		      (g_maskDropNow && g_isMaskPs[ps] && vs == g_maskPairVs[ps]))) return 0;
+		if (UfCtx* s = Slot(c))
+		{
+			s->seen[vs]++; s->seen[ps]++;
+			s->dropped[vs]++; s->dropped[ps]++;
+		}
+		static volatile LONG noted = 0;
+		if (InterlockedCompareExchange(&noted, 1, 0) == 0)
+			ULOG("unit_filter: first EXE unit draw rejected via the UI Scale V1 bridge");
+		return 1;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { UfAsanAfterSeh(); OnException("UI Scale draw bridge", GetExceptionCode()); }
+	return 0;
+}
+
 void UnitFilter_DrawII(PFN_UfDrawII tr, ID3D11DeviceContext* c, UINT a, UINT b, UINT s, INT bv, UINT si)
 {
 	const UfDrawArgs d = { a, b, s, si, bv, 1 };
