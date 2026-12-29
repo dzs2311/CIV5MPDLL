@@ -533,6 +533,219 @@ def render_bed_depth(run, snap, tris, grid, center, radius, out, title_text):
     sheet.save(out)
 
 
+BANK_STOPS = [(0.0, (70, 58, 40)), (0.25, (148, 128, 88)), (0.5, (245, 245, 235)),
+              (0.72, (88, 162, 200)), (1.0, (22, 48, 105))]
+
+
+def render_bank_distance(snap, tris, grid, center, radius, out, title_text):
+    """Signed distance to the final water edge: + inside water, - on land."""
+    from scipy.ndimage import distance_transform_edt
+    W, H = 1500, 1050
+    pw, ph = 1200, 900
+    x0, y0 = 150, 78
+    dx = 2.0 * radius / pw
+    dy = 2.0 * radius / ph
+    xs = center[0] - radius + (np.arange(pw, dtype=np.float32) + 0.5) * dx
+    ys = center[1] - radius + (np.arange(ph, dtype=np.float32) + 0.5) * dy
+    X, Y = np.meshgrid(xs, ys)
+    covered = np.zeros((ph, pw), dtype=bool)
+    for t in tris_in_box(tris, grid, center[0] - radius, center[1] - radius,
+                         center[0] + radius, center[1] + radius):
+        v = t["pts"]
+        a, b, c = v
+        det = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if abs(det) < 1e-9:
+            continue
+        u = ((X - a[0]) * (c[1] - a[1]) - (Y - a[1]) * (c[0] - a[0])) / det
+        vv = ((b[0] - a[0]) * (Y - a[1]) - (b[1] - a[1]) * (X - a[0])) / det
+        covered |= (u >= -1e-5) & (vv >= -1e-5) & (u + vv <= 1 + 1e-5)
+    inside = distance_transform_edt(covered, sampling=(dy, dx)).astype(np.float32)
+    outside = distance_transform_edt(~covered, sampling=(dy, dx)).astype(np.float32)
+    signed = np.where(covered, inside, -outside)
+    # The interesting bank band is near the shoreline; cap the colour range so
+    # distant land does not wash out the water/land contrast.
+    span = max(8.0, min(20.0, float(np.percentile(np.abs(signed), 98))))
+    norm = np.clip((signed + span) / (2.0 * span), 0.0, 1.0)
+    img = np.zeros((ph, pw, 3), dtype=np.uint8)
+    for yy in range(ph):
+        for xx in range(pw):
+            img[yy, xx] = _lerp_color(norm[yy, xx], BANK_STOPS)
+    im = Image.fromarray(img)
+    dr = ImageDraw.Draw(im, "RGBA")
+    for level in (-15, -10, -5, 0, 5, 10, 15):
+        if abs(level) >= span:
+            continue
+        contours = find_contours_local(signed, level)
+        for cont in contours:
+            pts = [(float(p[1]), float(p[0])) for p in cont]
+            if len(pts) > 1:
+                dr.line(pts, fill=(255, 255, 255, 190 if level == 0 else 120), width=2 if level == 0 else 1)
+        if contours:
+            best = max(contours, key=len)
+            pts = [(float(p[1]), float(p[0])) for p in best]
+            if len(pts) > 40:
+                dr.text(pts[len(pts) // 2], f"{level:+d}", fill=(255, 255, 255, 235), font=font(11))
+    sheet = Image.new("RGB", (W, H), (18, 24, 26))
+    sheet.paste(im, (x0, y0))
+    d2 = ImageDraw.Draw(sheet)
+    d2.rectangle([0, 0, W, 40], fill=(18, 22, 26))
+    d2.text((12, 8), title_text + " | signed bank distance: blue=water, brown=land; 0=final shoreline; contours every 5 units",
+            fill=(245, 245, 230), font=font(15))
+    d2.text((x0, y0 + ph + 12), f"signed distance range: -{span:.1f} .. +{span:.1f} world units (positive inside water, negative on land)",
+            fill=(230, 230, 220), font=font(14))
+    for k in range(60):
+        col = _lerp_color(k / 59.0, BANK_STOPS)
+        d2.rectangle([x0 + 420 + k * 9, y0 + ph + 38, x0 + 420 + k * 9 + 8, y0 + ph + 54], fill=col)
+    sheet.save(out)
+
+
+def find_contours_local(field, level):
+    from skimage.measure import find_contours
+    return find_contours(field, level)
+
+
+def render_bank_profile(run, snap, tris, grid, center, radius, out, title_text):
+    """Across-river cross-section at the strongest bend near the tile centre.
+
+    Shows the final ground line, the final water surface and the wetted depth,
+    so the bank slope / inner-outer asymmetry can be read directly.
+    """
+    sx, sy, sz = snap["samplesX"], snap["samplesY"], snap["sz"]
+    ground_arr = np.memmap(run / "river-terrain-final.bin", "<u2", "r", shape=(sy, sx))
+    best = None
+    for p in snap.get("paths", []):
+        if p.get("prio", 0) > 1:
+            continue
+        pts = p["pts"]
+        for k, q in enumerate(pts):
+            d = math.hypot(q[0] - center[0], q[1] - center[1])
+            if d > radius:
+                continue
+            lo = max(0, k - 10)
+            hi = min(len(pts) - 1, k + 10)
+            ax, ay = pts[lo][0], pts[lo][1]
+            bx, by = q[0], q[1]
+            cx2, cy2 = pts[hi][0], pts[hi][1]
+            ux, uy = bx - ax, by - ay
+            vx, vy = cx2 - bx, cy2 - by
+            lu, lv = math.hypot(ux, uy), math.hypot(vx, vy)
+            bend = 0.0
+            if lu > 1e-6 and lv > 1e-6:
+                bend = max(-1.0, min(1.0, 2.5 * (ux * vy - uy * vx) / (lu * lv)))
+            score = abs(bend) * 2.0 - d * 0.02
+            if best is None or score > best[0]:
+                best = (score, bend, q, pts, k)
+    if best is None:
+        return
+    _, bend, q, pts, k = best
+    cx, cy = q[0], q[1]
+    nx, ny = q[6], q[7]
+    half = max(q[8], q[9], 4.0)
+    D = max(22.0, min(48.0, half * 4.0 + 12.0))
+    n = 481
+    ds = np.linspace(-D, D, n)
+    local = tris_in_box(tris, grid, cx - D - 2, cy - D - 2, cx + D + 2, cy + D + 2)
+    gz = np.full(n, np.nan)
+    wz = np.full(n, np.nan)
+    for i, d in enumerate(ds):
+        x = cx + nx * d
+        y = cy + ny * d
+        c = int(round((x + snap["ox"]) / snap["sx"]))
+        r = int(round((y + snap["oy"]) / snap["sy"]))
+        if snap.get("wrapX"):
+            c %= sx
+        if 0 <= r < sy and 0 <= c < sx:
+            gz[i] = float(ground_arr[r, c]) * sz / 256.0
+        for t in local:
+            x0, y0, x1, y1 = t["bbox"]
+            if x < x0 - 1e-6 or x > x1 + 1e-6 or y < y0 - 1e-6 or y > y1 + 1e-6:
+                continue
+            if not in_tri(x, y, t["pts"]):
+                continue
+            a, b, cc = t["pts"]
+            det = (b[0] - a[0]) * (cc[1] - a[1]) - (b[1] - a[1]) * (cc[0] - a[0])
+            if abs(det) < 1e-9:
+                continue
+            u = ((x - a[0]) * (cc[1] - a[1]) - (y - a[1]) * (cc[0] - a[0])) / det
+            v = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / det
+            t0 = 1.0 - u - v
+            wz[i] = t0 * a[2] + u * b[2] + v * cc[2]
+            break
+    covered = np.isfinite(wz)
+    valid = ~np.isnan(gz)
+    zlo = float(np.nanmin(gz[valid]))
+    zhi = float(np.nanmax(gz[valid]))
+    if covered.any():
+        zlo = min(zlo, float(np.nanmin(wz[covered])))
+        zhi = max(zhi, float(np.nanmax(wz[covered])))
+    pad = max(0.35, (zhi - zlo) * 0.10)
+    zmin, zmax = zlo - pad, zhi + pad
+    W, H = 1400, 780
+    left, right, top, bottom = 110, 40, 110, 120
+    pw, ph = W - left - right, H - top - bottom
+    im = Image.new("RGB", (W, H), (16, 22, 26))
+    dr = ImageDraw.Draw(im, "RGBA")
+
+    def X(d):
+        return left + (d + D) / (2.0 * D) * pw
+
+    def Y(z):
+        return top + (zmax - z) / (zmax - zmin) * ph
+
+    dr.text((left, 12), title_text, fill=(235, 240, 240), font=font(20))
+    dr.text((left, 44), f"剖面中心 ({cx:.1f}, {cy:.1f})  bend={bend:+.2f}  "
+            f"半宽 L/R={q[8]:.1f}/{q[9]:.1f}  + 左岸 / - 右岸", fill=(180, 200, 210), font=font(15))
+    zstep = 0.5 if (zmax - zmin) < 4.0 else 1.0
+    z = math.floor(zmin / zstep) * zstep
+    while z <= zmax:
+        y = Y(z)
+        dr.line([(left, y), (left + pw, y)], fill=(70, 84, 92, 110), width=1)
+        dr.text((left - 62, y - 8), f"{z:.1f}", fill=(200, 210, 215), font=font(13))
+        z += zstep
+    d = -math.floor(D / 5.0) * 5.0
+    while d <= D:
+        x = X(d)
+        dr.line([(x, top), (x, top + ph)], fill=(70, 84, 92, 90), width=1)
+        dr.text((x - 14, top + ph + 8), f"{d:+.0f}" if abs(d) > 1e-6 else "0",
+                fill=(200, 210, 215), font=font(12))
+        d += 5.0
+    dr.rectangle([left, top, left + pw, top + ph], outline=(90, 104, 112), width=1)
+    i = 0
+    while i < n:
+        if not covered[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and covered[j + 1]:
+            j += 1
+        poly = [(X(ds[k]), Y(wz[k])) for k in range(i, j + 1)]
+        poly += [(X(ds[k]), Y(gz[k])) for k in range(j, i - 1, -1) if np.isfinite(gz[k])]
+        if len(poly) >= 3:
+            dr.polygon(poly, fill=(38, 130, 190, 170))
+        i = j + 1
+    gline = [(X(ds[k]), Y(gz[k])) for k in range(n) if np.isfinite(gz[k])]
+    if len(gline) > 1:
+        dr.line(gline, fill=(214, 180, 120), width=4)
+    wline = [(X(ds[k]), Y(wz[k])) for k in range(n) if np.isfinite(wz[k])]
+    if len(wline) > 1:
+        dr.line(wline, fill=(120, 220, 255), width=3)
+    for k in range(1, n):
+        if covered[k] != covered[k - 1]:
+            x = X(ds[k])
+            dr.line([(x, top), (x, top + ph)], fill=(255, 235, 140, 170), width=2)
+            dr.text((x + 4, top + 6), "岸线", fill=(255, 235, 140), font=font(14))
+    depth = (wz - gz)[covered & valid]
+    if depth.size:
+        dlabel = f"水深 min/median/max = {float(depth.min()):.2f}/{float(np.median(depth)):.2f}/{float(depth.max()):.2f}"
+    else:
+        dlabel = "本剖面无水"
+    dr.text((left, H - 44), dlabel, fill=(160, 225, 250), font=font(15))
+    dr.text((left + 560, H - 44), "棕线=最终地面  蓝线/蓝面=最终水面与水体", fill=(210, 210, 200), font=font(15))
+    dr.text((left + pw // 2 - 150, H - 22), "距中心线横向距离 (世界单位)", fill=(190, 200, 210), font=font(14))
+    dr.text((18, top + ph // 2 - 10), "z", fill=(190, 200, 210), font=font(16))
+    im.save(out)
+
+
 
 def load_alpha(path):
     im = Image.open(path).convert("RGBA")
@@ -722,6 +935,8 @@ def main():
                          f"R5 stage0 {name} ({tx},{ty}) tag={snap.get('tag')} mesh={snap.get('meshTag')} {note}", flags_by_tile)
             render_terrain(run, snap, center, radius, str(prefix) + "_terrain.png", f"R5 stage0 {name}")
             render_bed_depth(run, snap, tris, grid, center, radius, str(prefix) + "_bed_depth.png", f"R5 stage0 {name}")
+            render_bank_distance(snap, tris, grid, center, radius, str(prefix) + "_bank_distance.png", f"R5 stage2B {name}")
+            render_bank_profile(run, snap, tris, grid, center, radius, str(prefix) + "_bank_profile.png", f"R5 stage2B {name} 岸坡剖面")
             if Path(args.alpha_dds).exists():
                 render_alpha(run, snap, tris, grid, center, radius, str(prefix) + "_alpha.png",
                              f"R5 stage0 {name}", args.alpha_dds)

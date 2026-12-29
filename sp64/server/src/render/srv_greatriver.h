@@ -60,6 +60,26 @@ static const float kCarveOuterRadius = 32.0f;
 // sample (tight bends, seam slivers). Accept samples within this many world
 // units of the strip triangle so the ground under the visible water is carved.
 static const float kCarveDilate = 1.0f;
+// Stage 2B bank profile: outer slope reach at scale 1 and the bend asymmetry.
+// Positive bend means the left bank is inside the bend; inside bends get a
+// wider, gentler slope, outside bends a narrower, steeper one.
+static const float kBankOuterBase = 15.0f;
+static const float kBankBendSlope = 0.35f;
+// Stage 2B bed profile: the outer bend is scoured deeper, the inside bend is
+// shallower. The modifier is applied to the centre bump only, so the waterline
+// and the bank edge stay untouched.
+static const float kBedBendAsym = 0.45f;
+// Stage 2B terrain profile: TerrainTypes 0=grass, 1=plains, 2=desert.
+// Grass holds a wider, gentler bank; desert is steeper. The factor multiplies
+// the outer-slope reach (a longer reach produces a gentler slope).
+inline float TerrainBankFactor(int terrain)
+{
+	switch (terrain) {
+	case 0: return 1.15f;
+	case 2: return 0.82f;
+	default: return 1.0f;
+	}
+}
 static const float kRiverSurfaceDrop = 0.90f;
 static const float kCoastCarveFade = 0.65f;     // height above the receiving water plane
 // The global sea/lake water plane is drawn after the terrain at g.waterZ. Any
@@ -349,10 +369,13 @@ inline float ProfileHeight(float old,float target,float w)
 {
 	return old+(target-old)*(std::min)(1.f,(std::max)(0.f,w));
 }
-inline float LowerBed(float old,float target,float weight,float centre,float safe)
+inline float LowerBed(float old,float target,float weight,float centre,float safe,
+                      float bend=0.f,float across=0.f)
 {
 	const float w2=(std::max)(0.f,(std::min)(1.f,3*centre));
-	const float bump=std::sin(w2*1.57075f)*(65535.f/60.f);
+	// across*bend < 0 on the outer bend, > 0 on the inside bend.
+	const float asym=(std::max)(0.35f,(std::min)(1.8f,1.f-kBedBendAsym*across*bend));
+	const float bump=std::sin(w2*1.57075f)*(65535.f/60.f)*asym;
 	const float floor=(std::max)(65535.f*0.17533989f,safe);
 	return (std::min)(old,(std::max)(floor,ProfileHeight(old,target-bump,weight)));
 }
@@ -3048,6 +3071,17 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	// that tile's ground under its river, leaving a teal pond where the sea
 	// plane showed through the lowered forest floor.
 	const std::vector<GreatHex> cells = BuildGreatHexes(recs, w, h, g, false);
+	// TerrainTypes per Great River cell (row-major, same order as cells), used
+	// by the Stage-2B outer bank slope to vary steepness by biome.
+	std::vector<int8_t> terrains(cells.size(), -1);
+	{
+		size_t ord = 0;
+		for (uint32_t ty = 0; ty < h; ++ty)
+			for (uint32_t tx = 0; tx < w; ++tx) {
+				if (!IsGreatRiver(recs[static_cast<size_t>(ty) * w + tx])) continue;
+				terrains[ord++] = recs[static_cast<size_t>(ty) * w + tx].terrain;
+			}
+	}
 	// Inside a Great River hex, or within 'margin' world units of one. The outer
 	// bank slope is allowed to continue a little into the neighbouring tile so
 	// the bank does not end in a cliff along hex edges.
@@ -3109,11 +3143,16 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 		}
 		const size_t end=sections.size();
 		auto outer=[&](size_t i) {
-			// Keep the original continuous bank profile. A separate inlet patch
-			// and a suppressed outer slope create a vertical underwater step at
-			// the opening ends; the shared ribbons already carve the channel.
-			(void)i;
-			return std::array<float,2>{15.f,15.f};
+			const float bend=(std::max)(-1.f,(std::min)(1.f,sections[i].bend));
+			float factor=1.f;
+			const GreatHex* cell=ContainingGreatTile(cells,sections[i].centre.x,sections[i].centre.y);
+			if (cell) {
+				const int local=int(cell-cells.data());
+				if (local>=0 && local<int(terrains.size())) factor=TerrainBankFactor(terrains[local]);
+			}
+			const float reach=kBankOuterBase*factor;
+			return std::array<float,2>{reach*(1.f+kBankBendSlope*bend),
+			                           reach*(1.f-kBankBendSlope*bend)};
 		};
 		for (size_t i = static_cast<size_t>(start); i + 1 < end; ++i) {
 			const P2& a = sections[i].centre;
@@ -3412,7 +3451,7 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	}
 	// List A establishes the profile once per covered sample. List B uses
 	// that completed surface, including at overlaps between different paths.
-	struct Vertex { float x,y,z,across,weight; };
+	struct Vertex { float x,y,z,across,weight,bend; };
 	struct Sample { uint16_t original, target; bool core; };
 	std::unordered_map<size_t,Sample> touched;
 	const float units=255.0f/g.sz;
@@ -3422,7 +3461,7 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 		if (outer) offset+=side*reach;
 		return Vertex{(s.centre.x+offset*s.normal.x+g.ox)/g.sx,
 		              (s.centre.y+offset*s.normal.y+g.oy)/g.sy,
-		              s.surfaceZ*units,float(side),outer?0.f:1.f};
+		              s.surfaceZ*units,float(side),outer?0.f:1.f,s.bend};
 	};
 	for (int pass=0;pass<2;++pass) {
 			auto triangle=[&](Vertex a,Vertex b,Vertex c,bool dilate,bool mouth) {
@@ -3510,10 +3549,11 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					// The exact B.w3 slots remain unknown. Reconstruct a
 					// symmetric depth from signed barycentric bank coordinates.
 					const float across=t*a.across+u*b.across+v*c.across;
+					const float bend=t*a.bend+u*b.bend+v*c.bend;
 					// Never expose the global ocean plane under an inland bed.
 					const float safe=(std::min)(std::ceil((g.waterZ+kCarveFloorLift)/g.sz)*256.f,
 					                            z-(kCarveUnderSurface+0.04f)*units);
-					sample.target=(std::min)(sample.target,packed(LowerBed(h,z,w,1-std::fabs(across),safe)));
+					sample.target=(std::min)(sample.target,packed(LowerBed(h,z,w,1-std::fabs(across),safe,bend,across)));
 				}
 			};
 		for (const Seg& seg:segs) {
