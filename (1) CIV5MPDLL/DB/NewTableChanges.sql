@@ -363,11 +363,15 @@ INSERT OR IGNORE INTO SP64_GreatRiverShipScale (UnitType, Scale) VALUES ('UNIT_N
 
 -- SP64 Great River ship hull envelope (MPDLL server visual rule): per-unit-type
 -- model-derived Length and Beam in world units. The ship extra computes a
--- one-time default scale from the target beam (16 world units, never
--- enlarging); a SP64_GreatRiverShipScale row for the same UnitType is a manual
--- override and wins. Missing rows simply fall back to the option default /
--- manual scale. Populate from the unit models with the offline measurement
--- tool (see R5_STAGE5_REPORT.md); the table is optional and may stay empty.
+-- one-time auto scale from the target beam (16 world units, never enlarging:
+-- min(1, 16 / Beam)); a SP64_GreatRiverShipScale row for the same UnitType is a
+-- manual override and wins. For a sea ship the key is its Units.Type; for an
+-- embarked land unit the key is its stock embarked art row (ART_DEF_UNIT_GALLEY,
+-- ART_DEF_UNIT_GALLEON, ART_DEF_UNIT_TRANSPORT, ART_DEF_UNIT_U_POLYNESIAN_WAR_CANOE,
+-- ART_DEF_UNIT_U_DANISH_LONGBOAT), because the land unit is drawn as a transport
+-- ship. A type with no row here falls back to the option [Extras]
+-- GreatRiverShipScale percentage (the option is not a cap on the auto size).
+-- Missing rows simply fall back; the table is optional and may stay empty.
 CREATE TABLE IF NOT EXISTS SP64_GreatRiverShipSize (
     UnitType TEXT NOT NULL,
     Length REAL NOT NULL,
@@ -388,3 +392,9 @@ INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('
 INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('UNIT_SUBMARINE', 35.93, 5.14);
 INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('UNIT_NUCLEAR_SUBMARINE', 42.46, 5.81);
 INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('UNIT_TRANSPORT', 40.98, 10.21);
+-- Embarked land units: keyed by the stock embarked art row (the transport model).
+INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('ART_DEF_UNIT_GALLEY', 24.48, 15.04);
+INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('ART_DEF_UNIT_GALLEON', 30.04, 9.07);
+INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('ART_DEF_UNIT_TRANSPORT', 40.98, 10.21);
+INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('ART_DEF_UNIT_U_POLYNESIAN_WAR_CANOE', 24.16, 16.45);
+INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('ART_DEF_UNIT_U_DANISH_LONGBOAT', 37.43, 18.21);

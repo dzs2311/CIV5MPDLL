@@ -2191,6 +2191,11 @@ struct RiverInletPatch {
 
 struct RiverPlan {
 	std::vector<RiverPath> paths;
+	// The smooth stem centreline of every path before SyncPlanSectionsFromMesh
+	// replaces the section centres with the bank-to-bank mesh midpoints. The
+	// moving-ship corridor uses it so a straight reach stays straight instead
+	// of following the bank-width wave.
+	std::vector<std::vector<P2>> stemPoints;
 	std::vector<P2> docks;
 	std::vector<std::vector<BankSection>> sections;
 	std::vector<std::vector<std::array<float, 2>>> junctionBanks;
@@ -2226,6 +2231,10 @@ inline void BuildRiverPlan(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w
 		if (rp.waterPriority == 2 && rp.pts.size() >= 2)
 			plan.connectors.push_back({rp.pts.front(), rp.pts.back()});
 	}
+	// Keep the pre-bank-shift stem for the moving-ship corridor (BuildShipAnchors).
+	plan.stemPoints.resize(plan.paths.size());
+	for (size_t i = 0; i < plan.paths.size(); ++i)
+		plan.stemPoints[i] = plan.paths[i].pts;
 }
 
 // Build the generated water mesh from an already solved plan.  Fills the
@@ -3011,19 +3020,33 @@ inline void BuildShipAnchors(const SrvFeed::PlotRecord* recs,size_t n,uint32_t w
 		}
 	}
 	if (bins.empty()) return;
-	// Main-river sections near the anchors: their tangent gives the ship's
-	// heading and their width is the local navigable water width. The yaw is
-	// the placement convention (front along local -y, yaw = heading + 90 deg),
-	// matching ShipsMoored's MooredSlot.
+	// Main-river sections near the anchors: the smooth pre-bank-shift stem
+	// gives the ship's heading and the moving-ship corridor, while the section
+	// centre and width describe where the water actually is. The yaw is the
+	// placement convention (front along local -y, yaw = heading + 90 deg),
+	// matching ShipsMoored's MooredSlot. Using the stem avoids the bank-width
+	// wave (about 2 world units, 40-unit wavelength): following the mesh
+	// midpoints made a straight reach look like a zigzag.
 	struct ShipSite { float x, y, yaw, width; };
 	std::vector<ShipSite> sites;
 	for (size_t pi=0; pi<plan.sections.size() && pi<plan.paths.size(); ++pi) {
 		if (plan.paths[pi].waterPriority != 0) continue;
+		const auto& secs = plan.sections[pi];
+		const bool haveStem = pi < plan.stemPoints.size() && plan.stemPoints[pi].size() == secs.size();
+		const auto& stem = haveStem ? plan.stemPoints[pi] : plan.paths[pi].pts;
 		std::vector<c5r::heightfield::HeightGrid::RiverCorridorPoint> corridor;
-		for (const BankSection& s : plan.sections[pi]) {
-			const float yaw = std::atan2(-s.normal.x, s.normal.y) + 1.5707963267948966f;
-			sites.push_back({s.centre.x, s.centre.y, yaw, s.leftHalf() + s.rightHalf()});
-			corridor.push_back({s.centre.x, s.centre.y, s.surfaceZ, yaw, s.leftHalf() + s.rightHalf()});
+		for (size_t k=0; k<secs.size(); ++k) {
+			const BankSection& s = secs[k];
+			float yaw = std::atan2(-s.normal.x, s.normal.y) + 1.5707963267948966f;
+			if (k < stem.size()) {
+				const size_t a = k > 0 ? k - 1 : k;
+				const size_t b = k + 1 < stem.size() ? k + 1 : k;
+				const float tx = stem[b].x - stem[a].x, ty = stem[b].y - stem[a].y;
+				if (tx * tx + ty * ty > 1e-12f) yaw = std::atan2(ty, tx) + 1.5707963267948966f;
+			}
+			const float width = s.leftHalf() + s.rightHalf();
+			sites.push_back({s.centre.x, s.centre.y, yaw, width});
+			if (k < stem.size()) corridor.push_back({stem[k].x, stem[k].y, s.surfaceZ, yaw, width});
 		}
 		if (corridor.size() >= 2) g.riverCorridors.push_back(std::move(corridor));
 	}

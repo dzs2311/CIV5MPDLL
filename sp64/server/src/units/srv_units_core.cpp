@@ -1550,6 +1550,16 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 				ry+=anchor.dy;
 				rz=anchor.z;
 				riverYaw=anchor.yaw;
+				// The anchor yaw follows the corridor in path order; keep the
+				// bow in the same half-plane as the unit's own facing so a ship
+				// that sailed the other way is not turned around at the dock.
+				if(u.facing >= 0 && u.facing <= 5)
+				{
+					const float fy = cu::facingYaw(u.facing);
+					const float bow = riverYaw - 1.5707963267948966f;
+					if(std::cos(fy - bow) < 0.0f)
+						riverYaw += 3.14159265358979323846f;
+				}
 				hasRoot=riverShip=true;
 			}
 		}
@@ -1709,6 +1719,16 @@ bool UnitsCore::extraOverride(const SrvFeed::UnitRecord& u, int64_t key, bool st
 	float rz = 0;
 	sceneRoot(u, key, xu.plotX, xu.plotY, xu.hasRoot, xu.rootX, xu.rootY, rz);
 	xu.facing = u.facing;
+	// SP64 GreatRiverShipScale: an embarked land unit is drawn with its
+	// transport ship model, so the size table is keyed by the stock embarked
+	// art row (GALLEY / GALLEON / TRANSPORT / WAR_CANOE / LONGBOAT).
+	std::string embRow;
+	if((u.flags & cu::kFlagEmbarked) != 0)
+	{
+		std::string why;
+		if(embarkedRowOf(u, embRow, why))
+			xu.artRow = embRow.c_str();
+	}
 	xu.heldInFight = m_fightHeld.count(key) != 0;
 	m_extras->unit(xu, ov);
 	const bool any = ov.show || ov.root || ov.heading || ov.scale != 1.0f || ov.lift != 0.0f || ov.footRadius != 0.0f;

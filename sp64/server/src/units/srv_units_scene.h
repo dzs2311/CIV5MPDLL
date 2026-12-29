@@ -382,6 +382,8 @@ struct UnitExtraUnit
 	bool hasRoot = false;         // mode exe: the newest position record; false: the plot centre
 	float rootX = 0, rootY = 0;
 	int8_t facing = 0;            // the heading the scene gives it (DirectionTypes; c5r::units::facingYaw gives its yaw)
+	const char* artRow = nullptr; // SP64 GreatRiverShipScale: for an embarked unit, its stock embarked art row (the
+	                              // transport ship model, e.g. ART_DEF_UNIT_GALLEY); null otherwise
 	bool heldInFight = false;     // epic 0042 (4774): held by a fight; the seam ignores every override of such a unit
 };
 // What the extras want for that unit (in and out: each extra sees the earlier ones' changes). Defaults: stock.

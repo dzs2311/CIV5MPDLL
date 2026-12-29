@@ -58,7 +58,10 @@ CorridorHit NearestCorridor(const c5r::heightfield::HeightGrid& g, float px, flo
 				best.x = qx;
 				best.y = qy;
 				best.z = a.z + (b.z - a.z) * t;
-				best.yaw = std::atan2(dy, dx) + 1.5707963267948966f;
+				// The corridor stores the smooth stem tangent at each station;
+				// interpolate it instead of taking the segment direction (the
+				// latter is noisy where the stations are close together).
+				best.yaw = a.yaw + std::remainder(b.yaw - a.yaw, 6.28318530717958647692f) * t;
 				best.width = a.width + (b.width - a.width) * t;
 				best.dist = d;
 			}
@@ -195,6 +198,33 @@ public:
 		const bool boat = r.domain == 0 /* DOMAIN_SEA */ || (r.flags & cu::kFlagEmbarked) != 0;
 		const bool alive = (r.flags & (cu::kFlagDead | cu::kFlagDelayedDeath)) == 0;
 		const bool onRiver = OnGreatRiver(r);
+		// Remember which way the ship actually travels: the corridor tangent is
+		// stored in path order, but the bow must follow the direction of motion.
+		// The stock root moves every frame while walking; keep the last real
+		// movement vector (ignore noise and teleports / wrap jumps).
+		if(u.hasRoot)
+		{
+			if(st.haveRoot)
+			{
+				const float dx = u.rootX - st.lastRootX, dy = u.rootY - st.lastRootY;
+				const float d2 = dx * dx + dy * dy;
+				if(d2 > 0.01f && d2 < 900.0f)
+				{
+					st.moveX = dx;
+					st.moveY = dy;
+					st.haveMove = true;
+				}
+			}
+			st.lastRootX = u.rootX;
+			st.lastRootY = u.rootY;
+			st.haveRoot = true;
+		}
+		else
+		{
+			st.haveRoot = false;
+			st.haveMove = false;
+			st.haveYaw = false;
+		}
 		// 5B A: for a walking ship, project its stock root onto the river
 		// corridor. The blend fades out as the root leaves the corridor, so
 		// entering/leaving the river does not snap.
@@ -223,13 +253,55 @@ public:
 			io.rootY = u.rootY + (hit.y - u.rootY) * blend;
 			io.rootZ = hit.z;
 			io.riverWater = true;
+			// Pick the corridor direction that agrees with the travel direction
+			// (root motion first, then the stock facing). Without this the bow
+			// always pointed in path order, i.e. the wrong way when sailing the
+			// other direction.
+			float corridorYaw = hit.yaw;
+			float dirX = 0.0f, dirY = 0.0f;
+			bool haveDir = false;
+			if(st.haveMove)
+			{
+				dirX = st.moveX;
+				dirY = st.moveY;
+				haveDir = true;
+			}
+			else if(u.facing >= 0 && u.facing <= 5)
+			{
+				const float fy = cu::facingYaw(u.facing);
+				dirX = std::cos(fy);
+				dirY = std::sin(fy);
+				haveDir = true;
+			}
+			if(haveDir)
+			{
+				const float bow = corridorYaw - 1.5707963267948966f;
+				if(std::cos(std::atan2(dirY, dirX) - bow) < 0.0f)
+					corridorYaw += 3.14159265358979323846f;
+			}
 			const float stockYaw = cu::facingYaw(u.facing);
-			const float delta = std::remainder(hit.yaw - stockYaw, 6.28318530717958647692f);
+			const float delta = std::remainder(corridorYaw - stockYaw, 6.28318530717958647692f);
+			const float targetYaw = stockYaw + delta * blend;
+			if(!st.haveYaw)
+			{
+				st.haveYaw = true;
+				st.yawFrom = targetYaw;
+				st.yawTo = targetYaw;
+				st.yawSince = -1.0;
+			}
+			else if(std::fabs(std::remainder(targetYaw - st.yawTo, 6.28318530717958647692f)) > 1e-4f)
+			{
+				st.yawFrom = EvalYaw(st, m_now);
+				st.yawTo = targetYaw;
+				st.yawSince = m_now;
+				if(std::fabs(std::remainder(st.yawTo - st.yawFrom, 6.28318530717958647692f)) < 1e-5f)
+					st.yawSince = -1.0;
+			}
 			io.heading = true;
-			io.yaw = stockYaw + delta * blend;
+			io.yaw = EvalYaw(st, m_now);
 		}
 		if(boat && alive && (onRiver || nearRiver))
-			target = ScaleFor(r);
+			target = ScaleFor(r, u);
 		if(firstSeen)
 		{
 			// first sight: start at the target (a ship loaded on the river is already small, no fade in from full size)
@@ -257,8 +329,12 @@ public:
 	bool animating() const override
 	{
 		for(const auto& kv : m_states)
+		{
 			if(EvalAt(kv.second, m_now) != kv.second.target)
 				return true;
+			if(kv.second.haveYaw && EvalYaw(kv.second, m_now) != kv.second.yawTo)
+				return true;
+		}
 		return false;
 	}
 
@@ -275,6 +351,13 @@ private:
 		float from = 1.0f;        // the scale when the current ease began
 		float target = 1.0f;      // the scale asked for now (m_scale on the river, 1 elsewhere)
 		double since = -1.0;      // frame clock (ms) when the ease began; -1: at the target already
+		bool haveRoot = false;    // the last frame carried a stock root
+		float lastRootX = 0, lastRootY = 0;
+		bool haveMove = false;    // a real movement vector was seen
+		float moveX = 0, moveY = 0;
+		bool haveYaw = false;     // the yaw ease (moving ship)
+		float yawFrom = 0, yawTo = 0;
+		double yawSince = -1.0;
 	};
 
 	static float EvalAt(const UnitState& s, double now)
@@ -290,9 +373,25 @@ private:
 		return s.from + (s.target - s.from) * f;
 	}
 
+	static float EvalYaw(const UnitState& s, double now)
+	{
+		if(!s.haveYaw)
+			return s.yawTo;
+		if(s.yawSince < 0.0 || s.yawFrom == s.yawTo)
+			return s.yawTo;
+		double t = (now - s.yawSince) / (double)kEaseMs;
+		if(!(t < 1.0))
+			return s.yawTo;
+		if(t < 0.0)
+			t = 0.0;
+		const float f = static_cast<float>(t * t * (3.0 - 2.0 * t));
+		const float d = std::remainder(s.yawTo - s.yawFrom, 6.28318530717958647692f);
+		return s.yawFrom + d * f;
+	}
+
 	// The target scale of a ship on the river: the option's default, overridden by a row of the database table
 	// SP64_GreatRiverShipScale for its unit type (Scale in percent of full size: 100 = full, 50 = half, 150 = 1.5x).
-	float ScaleFor(const SrvFeed::UnitRecord& r)
+	float ScaleFor(const SrvFeed::UnitRecord& r, const UnitExtraUnit& u)
 	{
 		if(m_typeScale && !m_typeScale->empty() && m_unitTypes)
 		{
@@ -304,27 +403,39 @@ private:
 					return o->second;
 			}
 		}
-		// Auto size once per type from the model-derived hull beam: target beam
-		// 16 world units, never enlarging. A manual SP64_GreatRiverShipScale
+		// Auto size once per model from the measured beam: target beam 16 world
+		// units, never enlarging. Sea ships are keyed by UnitType; an embarked
+		// land unit is keyed by its stock embarked art row (the transport ship
+		// model, e.g. ART_DEF_UNIT_GALLEY). A manual SP64_GreatRiverShipScale
 		// row above still wins; without a size row the option default is kept.
-		if(m_unitTypes)
+		// The option default is NOT a cap on the auto size: the old 50% option
+		// used to halve every ship even when its beam was already below 16.
+		std::string key;
+		if((r.flags & cu::kFlagEmbarked) != 0)
+		{
+			if(u.artRow)
+				key = u.artRow;
+		}
+		else if(m_unitTypes)
 		{
 			const auto t = m_unitTypes->find(r.unitType);
 			if(t != m_unitTypes->end())
+				key = t->second;
+		}
+		if(!key.empty())
+		{
+			const auto cached = m_autoScale.find(key);
+			if(cached != m_autoScale.end())
+				return cached->second;
+			float value = m_scale;
+			if(m_typeSize && !m_typeSize->empty())
 			{
-				const auto cached = m_autoScale.find(t->second);
-				if(cached != m_autoScale.end())
-					return cached->second;
-				float value = m_scale;
-				if(m_typeSize && !m_typeSize->empty())
-				{
-					const auto o = m_typeSize->find(t->second);
-					if(o != m_typeSize->end() && o->second.second > 0.0f)
-						value = (std::min)(m_scale, 16.0f / o->second.second);
-				}
-				m_autoScale[t->second] = value;
-				return value;
+				const auto o = m_typeSize->find(key);
+				if(o != m_typeSize->end() && o->second.second > 0.0f)
+					value = (std::min)(1.0f, 16.0f / o->second.second);
 			}
+			m_autoScale[key] = value;
+			return value;
 		}
 		return m_scale;
 	}

@@ -200,10 +200,12 @@ enum Id
 	kRailConnectionLook = 45,    // [Extras] RailConnectionLook: railroads (two lanes = a double track)
 	// id 46 (Great River ship size, MPDLL server): visual addition, 0 = off (default), 1..100 = the default size in
 	// percent of full size (e.g. 50 = half size, 100 = full size) at which ships on a Great River plot are drawn;
-	// eases in and out over 0.3 s. Needs ServerUnits = 1. The optional DB table SP64_GreatRiverShipScale
-	// (UnitType = Units.Type, Scale = percent of full size, > 0 and <= 400) overrides the size per unit type (100 =
-	// full size, 50 = half, 150 = 1.5x); its default row keeps UNIT_NAVAL_MILITIA at 100. Consumer:
-	// server/src/extras/units/srv_unit_great_river_scale.*
+	// eases in and out over 0.3 s. Needs ServerUnits = 1. The optional DB table SP64_GreatRiverShipSize
+	// (UnitType / embarked art row, Length, Beam) auto-sizes a model once from its beam: min(1, 16 / Beam), never
+	// enlarging (the option percentage is only the fallback for a type with no size row). The optional DB table
+	// SP64_GreatRiverShipScale (UnitType = Units.Type, Scale = percent of full size, > 0 and <= 400) overrides the
+	// size per unit type (100 = full size, 50 = half, 150 = 1.5x); its default row keeps UNIT_NAVAL_MILITIA at 100.
+	// Consumer: server/src/extras/units/srv_unit_great_river_scale.*
 	kGreatRiverShipScale = 46,
 	kCount
 };
