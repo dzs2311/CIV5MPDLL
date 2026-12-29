@@ -687,6 +687,30 @@
     <Content Include="ART/Decals/sp_bank_transition_d.dds">
       <ImportIntoVFS>True</ImportIntoVFS>
     </Content>
+    <Content Include="ART/Decals/sp_rill_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_rill_dry_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_rill_creek_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_rill_creek_dry_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_rill_fork_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_rill_fork_dry_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_rill_bar_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="ART/Decals/sp_rill_bar_dry_d.dds">
+      <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
     <Content Include="ART/Decals/sp_bank_meadow_d.dds">
       <ImportIntoVFS>True</ImportIntoVFS>
     </Content>

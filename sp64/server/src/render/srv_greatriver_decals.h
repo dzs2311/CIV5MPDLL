@@ -55,8 +55,15 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 	out.textures.push_back("sp_bank_meadow_d.dds");
 	out.textures.push_back("sp_bank_steppe_d.dds");
 	out.textures.push_back("sp_bank_rock_d.dds");
+	// Four shapes, each followed by its dry-bank variant.
 	out.textures.push_back("sp_rill_d.dds");
 	out.textures.push_back("sp_rill_dry_d.dds");
+	out.textures.push_back("sp_rill_creek_d.dds");
+	out.textures.push_back("sp_rill_creek_dry_d.dds");
+	out.textures.push_back("sp_rill_fork_d.dds");
+	out.textures.push_back("sp_rill_fork_dry_d.dds");
+	out.textures.push_back("sp_rill_bar_d.dds");
+	out.textures.push_back("sp_rill_bar_dry_d.dds");
 	struct Spot { P2 p; uint32_t seed; };
 	std::vector<Spot> spots;
 	std::vector<P2> placed;
@@ -316,8 +323,10 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 				while (a && cum[mid]-cum[a]<span) --a;
 				while (b+1<np && cum[b]-cum[mid]<span) ++b;
 				if (b-a<5 || cum[a]<mouthTaperStart+16 || cum[b]>mouthTaperEnd-16) continue;
-				runTex=material[mid]==texLake ? 7u : 6u;
-				float reach=(runTex==7 ? 6.f : 8.f)+float((site.seed>>16)%4);
+				const bool dry=material[mid]==texLake;
+				const uint32_t shape=(site.seed>>20)&3u;
+				runTex=6u+2*shape+unsigned(dry);
+				float reach=(dry ? 6.f : 8.f)+float((site.seed>>16)%4);
 				BankRawVertex prev[2]={};
 				for (size_t j=a;j<=b && ok;++j) {
 					if (material[j]==5 || joins[j][0]>0 || joins[j][1]>0) { ok=false; break; }
@@ -328,9 +337,9 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 					float offset=.6f*half+wave*(.4f*half+reach+1.4f*std::sin(6.283185f*u+side));
 					BankRawVertex next[2];
 					for (int k=0;k<2;++k) {
-						float radius=side*(offset+(2*k-1)*(1.9f+.45f*wave));
+						float radius=side*(offset+(2*k-1)*(2.8f+1.25f*wave));
 						P2 p{s.centre.x+radius*s.normal.x,s.centre.y+radius*s.normal.y};
-						if (dist2(p)>26.f*26.f || !inGreatWorld(p)) { ok=false; break; }
+						if (dist2(p)>28.f*28.f || !inGreatWorld(p)) { ok=false; break; }
 						p=toSample(p);
 						next[k]={p.x,p.y,u,float(k)};
 						runMinX=(std::min)(runMinX,p.x); runMaxX=(std::max)(runMaxX,p.x);
