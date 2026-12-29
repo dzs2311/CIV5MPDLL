@@ -63,6 +63,7 @@
 
 阶段 2 图：
 
+- `BuildTemp/RiverScene/stage2-clearance/poke_92_40_before_after.png`：`(92,40)` 原穿出点的局部放大前后对照；红圈为阶段 1 的 3 个穿出点，绿圈为阶段 2 同位置（无穿出）。
 - `BuildTemp/RiverScene/stage2-clearance/out/scene_87_55_*`
 - `BuildTemp/RiverScene/stage2-clearance/out/scene_87_51_*`
 - `BuildTemp/RiverScene/stage2-clearance/out/scene_91_33_*`
