@@ -85,6 +85,28 @@ stock 速度 128 单位/秒（60 fps）：
     E 提前减速到约 44 单位/秒、以约 100–160°/s 转过弯，再在直道加速追回。
 - `gif_contact.png` 是 6 帧拼图（t≈0 / 0.27 / 0.47 / 0.70 / 0.90 / 1.10 s），方便静态预览。
 
+### 4.2 全程多弯道版本（path 2，128 单位/秒）
+
+上面 4.1 只截了最急的一个弯；这里用弯道最多的 path 2 整条路线（`--full-route`），
+一次看到连续多个弯道和完整船头/船尾/中心轨迹：
+
+- 静态图：`BuildTemp/RiverScene/stage5-fix/motion_sim_full/motion_path2_bow_stern.png`
+  - 左 B / 右 E，整条 S 形路线；船体轮廓每 0.35 s 一个；
+  - 中心/船头/船尾轨迹与颜色同 4.1；灰=stock 六边形路径，蓝=走廊 stem，浅蓝=两岸。
+- 动图：`BuildTemp/RiverScene/stage5-fix/motion_sim_full/motion_path2_bow_stern.gif`
+  （25 fps，1400×720，76 帧，约 1.3 MB，左 B / 右 E 同步播放，轨迹逐步画出）。
+- 6 帧拼图：`BuildTemp/RiverScene/stage5-fix/motion_sim_full/gif_contact_full.png`。
+- 数值（`motion_summary_speed128.json`）：
+
+| 路线 | 模型 | 最大转向率 | 平均转向率 | 最大速度 | 最大滞后 | 终点滞后 |
+|---|---|---|---|---|---|---|
+| path 2（多弯） | B 当前 | 360°/s（触顶） | 139°/s | 135 | 0 | 0 |
+| path 2（多弯） | E 时间扭曲（ω=180） | 203°/s | 139°/s | 166（1.23×） | 17.5 | 0 |
+
+path 2 的弯更多、更连续，自适应求解器选了 ω=180°/s（直道 1.23×、最大滞后仅 17.5、终点同步）；
+如果希望多弯路线也压到 ~150°/s 以内，需要把直道加速上限再放宽（>1.35×）或允许到港略晚，
+可以继续用同一离线工具调参。
+
 ## 5. 若确认，下一步实现
 
 1. 在 `GreatRiverShipScale::onBatch` 里读 `SrvFeed::Batch` 的 `kUnitMoved` 事件 + `paths`/`pathPlots`，

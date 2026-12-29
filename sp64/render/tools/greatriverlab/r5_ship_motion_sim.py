@@ -536,7 +536,7 @@ def draw_ship(dr, P, r, half_len, half_beam, color, filled=False):
     dr.ellipse([mx - 2, my - 2, mx + 2, my + 2], fill=(20, 20, 20))
 
 
-def make_bow_stern_png(out_path, title, corr, chain, records, half_len, center_s, half_s):
+def make_bow_stern_png(out_path, title, corr, chain, records, half_len, center_s, half_s, outline_dt=0.25):
     W, H = 1600, 1000
     img = Image.new("RGB", (W, H), (250, 250, 248))
     dr = ImageDraw.Draw(img)
@@ -569,7 +569,7 @@ def make_bow_stern_png(out_path, title, corr, chain, records, half_len, center_s
         dr.line([P(r["bow_x"], r["bow_y"]) for r in rec], fill=bcol, width=2)
         dr.line([P(r["stern_x"], r["stern_y"]) for r in rec], fill=scol, width=2)
         # ship outlines every ~0.25 s
-        step = max(1, int(round(0.25 / max(1e-6, rec[1]["t"] - rec[0]["t"]))))
+        step = max(1, int(round(outline_dt / max(1e-6, rec[1]["t"] - rec[0]["t"]))))
         for i in range(0, len(rec), step):
             draw_ship(dr, P, rec[i], half_len, half_len * 0.42, (80, 80, 80), filled=False)
         lx = x0 + w - 200
@@ -766,6 +766,7 @@ def main():
     ap.add_argument("--yaw-rate", type=float, default=360.0, help="max ship yaw rate, deg/s")
     ap.add_argument("--ship-length", type=float, default=26.85, help="ship length for bow/stern trails, world units")
     ap.add_argument("--zoom-half", type=float, default=90.0, help="bow/stern image/GIF zoom half-range, world units")
+    ap.add_argument("--full-route", action="store_true", help="show the whole route instead of one bend")
     ap.add_argument("--gif-fps", type=float, default=25.0)
     ap.add_argument("--no-gif", action="store_true")
     ap.add_argument("--all-paths", action="store_true")
@@ -794,16 +795,23 @@ def main():
         lo_s, hi_s = min(s0, s1), max(s0, s1)
         cand = [(ks[i], corr[i][5]) for i in range(len(corr)) if lo_s - 10 <= corr[i][5] <= hi_s + 10]
         center_s = max(cand)[1] if cand else 0.5 * (lo_s + hi_s)
+        if args.full_route:
+            center_s = 0.5 * (lo_s + hi_s)
+            half_s = 0.5 * (hi_s - lo_s) + 20.0
+            outline_dt = 0.35
+        else:
+            half_s = args.zoom_half
+            outline_dt = 0.25
         colors = [(220, 50, 50), (30, 140, 60)]
         labels = ["B current (arc length, tangent)",
                   f"E adaptive time-warp (omega>={args.omega:.0f} deg/s, straight<={args.straight:.2f}x)"]
         title = f"path {pi} | stock speed {args.speed:.0f} u/s | fps {args.fps:.0f} | length {corr[-1][5]:.0f}"
         make_chart(out / f"motion_path{pi}_speed{int(args.speed)}.png", title, corr, chain, recs, colors, labels, args.speed)
         make_bow_stern_png(out / f"motion_path{pi}_bow_stern.png", title, corr, chain, recs, half_len,
-                           center_s, args.zoom_half)
+                           center_s, half_s, outline_dt=outline_dt)
         if not args.no_gif:
             make_bow_stern_gif(out / f"motion_path{pi}_bow_stern.gif", title, corr, chain, recs, half_len,
-                               center_s, args.zoom_half, gif_fps=args.gif_fps)
+                               center_s, half_s, gif_fps=args.gif_fps)
         s = {"speed": args.speed, "fps": args.fps, "omega": args.omega, "catchup": args.catchup,
              "vcap": args.vcap, "straight": args.straight,
              "chord": args.chord, "look": args.look, "accel": args.accel,
