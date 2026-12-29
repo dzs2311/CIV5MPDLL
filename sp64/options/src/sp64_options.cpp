@@ -422,6 +422,17 @@ const Def kDefs[kCount] = {
 	 "  6 = a double track, 1.75 times.",
 	 kCatVisual, NULL,
 	 "City connection railroads"},
+	// id 46: Great River ship size (MPDLL): sea-domain ships and embarked land units' transport boats drawn
+	// smaller while their plot is a Great River tile; fixed size from the value; DB table SP64_GreatRiverNoShrink
+	// lists unit types kept at full size (empty by default)
+	{"Extras", "GreatRiverShipScale", kTypeInt, 0, 0, 99,
+	 "Draws ships on a Great River tile smaller, so they fit the river; they grow back when they leave it.\n"
+	 "Covers the sea domain and embarked land units (their transport boats). Needs ServerUnits = 1.\n"
+	 "  0 = off (default). 1..99 = the size in percent (e.g. 50 = half size; 90 = 90% of full size).\n"
+	 "  Also needs EnableVisualAdditions = 1. A unit type listed in the database table\n"
+	 "  SP64_GreatRiverNoShrink (column UnitType) keeps its full size.",
+	 kCatVisual, NULL,
+	 "Ships smaller on the Great River"},
 };
 #if defined(__clang__)
 #pragma clang diagnostic pop

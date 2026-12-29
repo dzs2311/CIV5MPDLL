@@ -4,6 +4,7 @@
 
 #include "srv_unit_airbases.h"
 #include "srv_unit_garrison.h"
+#include "srv_unit_great_river_scale.h"   // SP64 GreatRiverShipScale
 #include "srv_unit_intercept.h"   // issue 4986
 #include "srv_unit_moored.h"
 #include "srv_unit_placement_fix.h"   // issue 4982
@@ -37,6 +38,7 @@ const std::vector<UnitExtraMaker>& UnitExtraMakers()
 	    []() { return MakeFixAirBases(Sp64Opt::kFixAirBases); },
 	    []() { return MakeAirInterceptPatrol(Sp64Opt::kAirInterceptPatrol); },   // look (a) until the owner picks (4986)
 	    []() { return MakePerimeterGarrisons(Sp64Opt::kPerimeterGarrisons); },   // issue 4983 (D243)
+	    []() { return MakeGreatRiverShipScale(Sp64Opt::kGreatRiverShipScale); },   // SP64 Great River ship size
 	};
 	return makers;
 }

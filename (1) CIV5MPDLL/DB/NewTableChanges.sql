@@ -346,3 +346,14 @@ ALTER TABLE Builds ADD OutsideBorders BOOLEAN DEFAULT 0;
 ALTER TABLE Builds ADD CooldownPromotionType TEXT DEFAULT NULL;
 -- A unit of this class appears with the improvement, unless a unit bound to the improvement is already there.
 ALTER TABLE Builds ADD GarrisonUnitClassType TEXT DEFAULT NULL;
+
+
+-- SP64 Great River ship size (MPDLL server visual rule, option [Extras] GreatRiverShipScale):
+-- unit types listed here keep their full size when standing on a Great River plot; every other ship
+-- (sea domain, or an embarked land unit's transport boats) is drawn at the option's size in percent.
+-- The table is optional and empty by default. Add a row by hand to exempt a unit type, e.g.:
+--     INSERT INTO SP64_GreatRiverNoShrink (UnitType) VALUES ('UNIT_NAVAL_MILITIA');
+CREATE TABLE IF NOT EXISTS SP64_GreatRiverNoShrink (
+    UnitType TEXT NOT NULL,
+    PRIMARY KEY (UnitType)
+);

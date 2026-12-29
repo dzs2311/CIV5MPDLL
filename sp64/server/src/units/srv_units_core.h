@@ -92,6 +92,9 @@ struct Lookups
 	// which the range above does not include; airInterceptPromotionsWhy: the column could not be read (not checked).
 	std::vector<std::string> airInterceptPromotions;
 	std::string airInterceptPromotionsWhy;
+	// SP64 GreatRiverShipScale: UnitType names from the optional database table SP64_GreatRiverNoShrink (empty when the
+	// table is missing or has no rows: every ship shrinks on a Great River plot); read by load, never a failure there.
+	std::set<std::string> greatRiverNoShrink;
 	bool load(c5m::TableSource& db, std::string& why);
 	// Issue 4469: the embarked art tables (called by load; optional there: a failure leaves embarkWhy set, load succeeds).
 	bool loadEmbark(c5m::TableSource& db, std::string& why);

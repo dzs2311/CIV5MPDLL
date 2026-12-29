@@ -198,6 +198,12 @@ enum Id
 	// stock (1x), 1 = 1.25x, 2 = 1.5x, 3 = 1.75x, 4 = two lanes at 1x, 5 = two lanes at 1.5x, 6 = two lanes at 1.75x
 	kRoadConnectionLook = 44,    // [Extras] RoadConnectionLook: roads
 	kRailConnectionLook = 45,    // [Extras] RailConnectionLook: railroads (two lanes = a double track)
+	// id 46 (Great River ship size, MPDLL server): visual addition, 0 = off (default), 1..99 = the size in percent
+	// (e.g. 50 = half size) at which ships on a Great River plot are drawn; eases in and out over 0.3 s. Needs
+	// ServerUnits = 1. Unit types listed in the DB table SP64_GreatRiverNoShrink (column UnitType = Units.Type) keep
+	// their full size (empty by default; manual rule, e.g. INSERT INTO SP64_GreatRiverNoShrink (UnitType)
+	// VALUES ('UNIT_NAVAL_MILITIA')). Consumer: server/src/extras/units/srv_unit_great_river_scale.*
+	kGreatRiverShipScale = 46,
 	kCount
 };
 

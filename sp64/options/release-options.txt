@@ -40,3 +40,4 @@ Extras	QuickCombatAnimations	0
 Extras	EnableGameplayChanges	0
 Extras	RoadConnectionLook	0
 Extras	RailConnectionLook	0
+Extras	GreatRiverShipScale	0

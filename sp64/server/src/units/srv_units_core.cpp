@@ -183,6 +183,18 @@ bool Lookups::load(c5m::TableSource& db, std::string& why)
 					airInterceptPromotions.push_back(r[0].null ? std::string("?") : r[0].text);
 			}
 	}
+	// SP64 GreatRiverShipScale: the manual exception list of unit types kept at full size on a Great River plot
+	// (optional table SP64_GreatRiverNoShrink, column UnitType = Units.Type). A missing table or column is not a
+	// failure: the set stays empty and every ship shrinks; read once here, passed to the extras through the frame.
+	greatRiverNoShrink.clear();
+	{
+		std::vector<c5m::DbRow> rows;
+		c5m::Error e;
+		if(db.rows("SP64_GreatRiverNoShrink", {"UnitType"}, rows, &e))
+			for(const c5m::DbRow& r : rows)
+				if(r.size() == 1 && !r[0].null && !r[0].text.empty())
+					greatRiverNoShrink.insert(r[0].text);
+	}
 	return true;
 }
 
@@ -1396,6 +1408,8 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		xf.frameId = m_frameId;
 		xf.airInterceptRange = &m_look.airInterceptRange;   // issue 4986 (H1)
 		xf.airInterceptPromotions = m_look.airInterceptPromotionsWhy.empty() ? &m_look.airInterceptPromotions : nullptr;   // MC #11389
+		xf.unitTypes = &m_look.units;                        // SP64 GreatRiverShipScale
+		xf.greatRiverNoShrink = &m_look.greatRiverNoShrink;  // SP64 GreatRiverShipScale
 		m_extras->beginFrame(xf);
 	}
 	for(const SrvFeed::UnitRecord& u : m_units)
