@@ -361,3 +361,24 @@ python sp64/server/build_server.py --src sp64/interfaces `
   （含 `pipeline.cpp`/`blendpass.cpp`/`bank_texture.h`）。
 - lab 回放：`river ship anchors 26/26`、水边净空 356、共享边 7/7、共享岸边 34、最大生成面积 30.56，与修复前一致。
 - **仍待游戏内验收**：缩放观感、船头正反/掉头缓动、直线稳定性；以及对方阶段 3/4 的岸滩/岩石材质等。
+
+### 2026-12-29 22:54 B 弧长法修正（弯道转向）
+
+实机反馈：转弯时船不顺着河转，突兀变成垂直河流方向，长距离连续过弯更明显。原因：上一版的
+300 ms 朝向缓动在弯道上追不上河道切线（滞后 60–80°），且 A 投影的全局最近点在弯道会跳变。
+提交 `6779f2a3` 改为 **B 弧长法**：
+
+- `RiverCorridorPoint` 增加 `along`；`BuildShipAnchors` 按 stem 计算弧长。
+- 移动船锁定一条走廊路径，在 `corridorS` 附近的弧长窗口内跟踪（`±max(16, 3*步长+8)`），
+  不再全局找最近点；`corridorDir` 由弧长前进/后退决定。
+- 船头直接取当前弧长处的走廊切线（无 300 ms 滞后）；只有掉头/大幅跳变才以 `12 rad/s`
+  限速转向（180° 约 0.26 s）。
+- 数值模拟（真实走廊 + 地块链，64 单位/秒，60 fps）：path 1/3/2/0 的 `|船头-河道切线|` 最大均为 0.0°
+  （A + 300 ms 缓动时分别为 47.0° / 65.1° / 78.6° / —）。
+- 报告：`R5_STAGE5B_ARC_REPORT.md`。
+- 构建/部署：`BuildTemp/RiverScene/stage5-b-server/bin/server.exe`，SHA-256
+  `8B5ECB0BE22923EECE82105C41DA42A4AC65E2D77FAE3BB9ED59F57F5BBF0DEE`；已替换部署的 `server.exe`
+  （旧 `593FFA9A…` 备份 `server.exe.bak_before_stage5b_20261229_225459`）；SQL/modinfo/SP64Options.ini 未变。
+  本次构建包含对方截至构建时的未提交改动（`pipeline.cpp`/`blendpass.cpp`/`bank_texture.h`/`srv_residency_source.*` 等）。
+- lab 回放：`river ship anchors 26/26`、水边净空 356、共享边 7/7、共享岸边 34、最大生成面积 30.56，与之前一致。
+- **仍待游戏内验收**：弯道转向、掉头、进出大河、长距离移动。
