@@ -304,3 +304,15 @@ python sp64/server/build_server.py --src sp64/interfaces `
 - 验收优先实机同机位截图；俯视模拟图只能辅助理解 UV/贴图映射，不能当最终观感依据。
 - 用户明确倾向：**游戏内美术贴图用 AI 生成**，程序负责 alpha/无缝/DDS/几何；不要再把程序生成的噪声图当成最终美术方向。
 - 当前阶段 2C 已部署，阶段 3 尚未开始改贴图/alpha/贴花代码。
+
+## 10. 阶段 5 工作分支（2026-12-29 晚）
+
+阶段 5A/5B 在独立 worktree `D:\Civ5Projects\SP\MPDLL\.agents\worktrees\r5-stage5-ships`
+（分支 `r5-stage5-ships`）里实现，主工作区未动：
+
+- `d9ce70fb`：5A 锚点 yaw/可用宽度、停泊朝向、运输船单成员 art row、`SP64_GreatRiverShipSize` 自动缩放表；
+- `ecfae04a`：5B 主河走廊 + A 投影移动；
+- `0fa180af`：5B 移动船局部水面高度（`rootZ`/`riverWater`）；
+- 报告：`R5_STAGE5A_REPORT.md`、`R5_STAGE5B_REPORT.md`；
+- 构建：`BuildTemp/RiverScene/stage5b-server/bin/server.exe`（`F73D969C…`，**未部署**）。
+- 合并时注意：主工作区的 `srv_greatriver.h`、`srv_render_scene.cpp`、`stock_replay.h` 有另一个 agent 的未提交改动，需要手工整合；`SP_GreatRiver_ArtDefines.xml` 需要进入部署包 `.modinfo` 的 UpdateDatabase 列表。
