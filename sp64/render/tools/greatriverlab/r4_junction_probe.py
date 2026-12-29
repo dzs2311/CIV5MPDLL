@@ -116,6 +116,11 @@ def main():
     print("window", a.radius, "step", a.step, "triangles", len(tris))
     print("covered %.1f%%" % (100.0 * covered.mean()))
     print("pokes", int(poke.sum()), "min clearance", round(float((wz - gz)[covered].min()), 4) if covered.any() else None)
+    if poke.any():
+        py, px = np.where(poke)
+        print("poke samples", [(round(float(xs[int(x)]), 2), round(float(ys[int(y)]), 2),
+                                round(float((wz - gz)[int(y), int(x)]), 3))
+                               for y, x in list(zip(py, px))[:12]])
     print("exposed-bed gaps", int(gap.sum()), "dry", int(dry.sum()))
     print("mat37 in window", int((mval == 37).sum()), "mat37 covered", int(((mval == 37) & covered).sum()))
     if a.out:

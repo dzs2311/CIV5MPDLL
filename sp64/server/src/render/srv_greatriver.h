@@ -1549,6 +1549,47 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				}
 			}
 		}
+		// Corner cutting and dock tangents can leave the logical ship position
+		// on dry land. Pull a neighbourhood of the sampled spine toward each
+		// plot before deriving banks, heights, UVs and branch connections.
+		if (UnifiedRiversEnabled() && mainPath.pts.size()>3) {
+			auto& q=mainPath.pts;
+			std::vector<float> arc(q.size(),0.f);
+			for (size_t k=1;k<q.size();++k)
+				arc[k]=arc[k-1]+std::hypot(q[k].x-q[k-1].x,q[k].y-q[k-1].y);
+			const auto original=q;
+			for (size_t tile:order) {
+				const P2 c=centre[tile];
+				size_t best=0;
+				float distance=40.f;
+				for (size_t k=0;k<q.size();++k) {
+					const float d=std::hypot(wrapDelta(c.x-original[k].x),c.y-original[k].y);
+					if (d<distance) { best=k; distance=d; }
+				}
+				const float slack=2.f*mainPath.scale[best];
+				if (distance>=40.f || distance<=slack) continue;
+				// Leave the terminal tangent and the shared dock itself fixed.
+				// At an opposing dock the correction would drag the first
+				// shared rings back upstream. Keep the whole stitch run fixed.
+				const float dx0=wrapDelta(c.x-original[best].x),dy0=c.y-original[best].y;
+				auto margin=[&](bool stock,size_t end,size_t next) {
+					const float dot=dx0*(original[next].x-original[end].x)+dy0*(original[next].y-original[end].y);
+					return stock && dot<0.f?kStockJoinOverlap+12.f:8.f;
+				};
+				const float left=(std::min)(46.f,arc[best]-margin(frontStock,0,1));
+				const float right=(std::min)(46.f,arc.back()-arc[best]-margin(backStock,q.size()-1,q.size()-2));
+				if (left<30.f || right<30.f) continue;
+				const float pull=1.f-slack/distance;
+				const float dx=dx0*pull,dy=dy0*pull;
+				for (size_t k=0;k<q.size();++k) {
+					const float t=(arc[k]-arc[best])/(k<best?left:right);
+					if (std::fabs(t)>=1.f) continue;
+					const float weight=BankSmooth(1.f-std::fabs(t));
+					q[k].x+=weight*dx;
+					q[k].y+=weight*dy;
+				}
+			}
+		}
 		mainPath.frontWater = frontWet;
 		mainPath.joinsStem = join!=nullptr;
 		mainPath.backWater = backWet;
