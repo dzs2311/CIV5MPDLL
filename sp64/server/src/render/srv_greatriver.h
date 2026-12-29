@@ -60,10 +60,13 @@ static const float kCarveOuterRadius = 32.0f;
 // sample (tight bends, seam slivers). Accept samples within this many world
 // units of the strip triangle so the ground under the visible water is carved.
 static const float kCarveDilate = 1.0f;
-// Stage 2B bank profile: outer slope reach at scale 1 and the bend asymmetry.
+// Stage 2B bank profile: outer slope reach scales with each bank's half-width
+// so the bank stays proportional to the river instead of being a fixed-width
+// valley. A small minimum keeps narrow tapered ends from getting a cliff.
 // Positive bend means the left bank is inside the bend; inside bends get a
 // wider, gentler slope, outside bends a narrower, steeper one.
-static const float kBankOuterBase = 15.0f;
+static const float kBankReachMin = 2.0f;
+static const float kBankReachScale = 1.0f;
 static const float kBankBendSlope = 0.35f;
 // Stage 2B bed profile: the outer bend is scoured deeper, the inside bend is
 // shallower. The modifier is applied to the centre bump only, so the waterline
@@ -3150,9 +3153,10 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 				const int local=int(cell-cells.data());
 				if (local>=0 && local<int(terrains.size())) factor=TerrainBankFactor(terrains[local]);
 			}
-			const float reach=kBankOuterBase*factor;
-			return std::array<float,2>{reach*(1.f+kBankBendSlope*bend),
-			                           reach*(1.f-kBankBendSlope*bend)};
+			const float baseL=(kBankReachMin+kBankReachScale*sections[i].leftHalf())*factor;
+			const float baseR=(kBankReachMin+kBankReachScale*sections[i].rightHalf())*factor;
+			return std::array<float,2>{baseL*(1.f+kBankBendSlope*bend),
+			                           baseR*(1.f-kBankBendSlope*bend)};
 		};
 		for (size_t i = static_cast<size_t>(start); i + 1 < end; ++i) {
 			const P2& a = sections[i].centre;
