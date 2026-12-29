@@ -1,0 +1,306 @@
+# R5 大河场景交接说明
+
+日期：2026-12-29  
+仓库：`D:\Civ5Projects\SP\MPDLL`  
+分支：`feat/great-river-network`（本地领先 origin 8 个提交，**未推送**）  
+当前工作区：除未跟踪的 `dsh-image-gen/`（5 张 AI 样张）外干净；`BuildTemp/` 不清理、不提交。
+
+## 1. 一句话状态
+
+阶段 0/1/2/2B/2C 已完成并部署：当前实机 `server.exe` 是 **7DB210CA…**，主河宽度已加宽到 **18.4–29.6**，岸坡随河宽缩放。下一阶段是 **阶段 3：水色、alpha 与岸边贴花统一**，但**尚未改任何贴图/alpha/贴花代码**。
+
+## 2. 当前提交与部署
+
+最近提交（最新在上）：
+
+```text
+c7e2a09b feat(sp64): widen main river to navigable band for R5 stage 2C
+c94d4e5d fix(sp64): scale bank reach with river width for R5 stage 2B
+f298b253 docs(sp64): record stage-2B deployment
+a5f62c4c feat(sp64): add bend and terrain bank profiles for R5 stage 2B
+04095723 docs(sp64): record stage-2 deployment
+f1825c51 feat(sp64): add bed-depth heatmap and contour previews
+a4f1156c docs(sp64): add annotated stage-2 poke comparison
+8b03a68d fix(sp64): clear final water-edge terrain pokes for R5 stage 2
+118b0349 fix(sp64): pull river spine toward plots for R5 stage 1
+a920ebf0 feat(sp64): add R5 stage-0 offline river scene preview
+```
+
+当前部署：
+
+- 位置：`E:\Documents\My Games\Sid Meier's Civilization 5\MODS\(1) CIV5MPDLL (v 72)\DLL\SP64\server.exe`
+- SHA-256：`7DB210CAF80A4AEAE9176CFA2F0E91C72C08995B79CA4CCE2B7E6B80A1B52B2C`
+- 来源构建：`BuildTemp/RiverScene/stage2c-width5-server/bin/server.exe`
+- 旧版备份：`server.exe.bak_stage2c_20261229_203650`（`B721B391…`，固定外坡的中间版本）
+- 更早备份：`server.exe.bak_stage2b_20261229_201928`（阶段 2，`0EF1F2C1…`）
+- 交接时游戏未运行；**ComfyUI 正在运行**（`F:\AI\venv\Scripts\python.exe`，端口 8188，2026-12-29 20:44 启动）。
+
+部署规则：游戏运行中绝不覆盖；先备份旧 `server.exe`，再 `File.Replace`，核对新旧 SHA-256。贴图部署同理（当前阶段 3 还没动贴图）。
+
+## 3. 已完成内容
+
+### 阶段 0：离线预览
+
+- 新增 `sp64/render/tools/greatriverlab/r5_scene_preview.py`。
+- 输出水面/中心线、地形、alpha、贴花、装饰、船舶示意、`scene_summary.json`、`tiles.csv`。
+- 实机地图 26 个大河格，阶段 0 标出 3 个 `EDGE_ONLY_SUSPECT`：`(87,55)`、`(45,55)`、`(92,40)`。
+- 报告：`R5_STAGE0_REPORT.md`。
+
+### 阶段 1：中心线拉近
+
+- `srv_greatriver.h` 中心线向地块中心拉近；3 个贴边格全部修复（主水面占比 17.57%–17.60%，中心距 0）。
+- 报告：`R5_STAGE1_REPORT.md`。
+- 遗留：`(92,40)` 外侧 3 个 0.25 细网格穿出点，阶段 2 处理。
+
+### 阶段 2：最终水边净空
+
+- 新增 `LowerWaterEdgePokes`（`srv_greatriver.h`）：
+  - 在 `CarveChannel` 后、`applyField`/最终快照前调用；
+  - 只处理至少含一个生成顶点的三角形，只降低仍高于最终水面的地面采样；
+  - 运行时写入 `m_riverOriginal`，不改水面网格/中心线/UV/共享边。
+- 接入：`srv_render_scene.cpp`、`stock_replay.h`。
+- `(92,40)` 穿出 3 → 0；实机回放降低 240 个地面采样。
+- 报告：`R5_STAGE2_REPORT.md`；图：`BuildTemp/RiverScene/stage2-clearance/`。
+- 部署过 `0EF1F2C1…`。
+
+### 阶段 2B：连续河床与自然岸坡
+
+`sp64/server/src/render/srv_greatriver.h`：
+
+- 岸坡外坡 reach 改为随每侧半河宽缩放：
+  - `kBankReachMin = 2.0f`、`kBankReachScale = 1.0f`、`kBankBendSlope = 0.35f`；
+  - `base = (kBankReachMin + kBankReachScale * half) * terrainFactor`；
+  - `reach = base * (1 ± 0.35 * bend)`；
+  - `bend > 0` 左岸在内弯（左加宽、右收窄）。
+- 河床深度不对称：
+  - `kBedBendAsym = 0.45f`；
+  - `LowerBed` 中心 bump 乘 `clamp(1 - 0.45 * across * bend, 0.35, 1.8)`；
+  - 外弯更深、内弯更浅；岸线不变。
+- 地貌岸坡：
+  - `TerrainBankFactor`：草原 1.15、平原 1.00、荒漠 0.82；
+  - 地貌取自 `recs[...].terrain`，按 Great River 格行主序建表，`ContainingGreatTile` 匹配。
+- 报告：`R5_STAGE2B_REPORT.md`。
+- 中间版本（固定 15 外坡，`B721B391…`）已部署过；最终比例岸坡构建 `065DD844…` 被阶段 2C 取代，未部署。
+
+### 阶段 2C：可通航河宽（当前部署）
+
+`sp64/server/src/render/srv_greatriver.h`：
+
+- 主河内部宽度策略（`makeChainPath` 内，端部/码头/河口 taper 之后、支流连接之前）：
+  - `kNavWidthScale = 1.45f`、`kNavMinWidth = 19.0f`、`kNavMaxWidth = 28.0f`；
+  - `nominal = kRibbonWidth * scale`；`target = clamp(1.45 * nominal, 19, 28)`；
+  - `scale += (target/kRibbonWidth - scale) * w`；
+  - 端部保留：`kNavStockKeep = 24`、`kNavMouthKeep = 34`、`kNavTaperKeep = 16`；`kNavEndBlend = 20`。
+  - 只在 `UnifiedRiversEnabled()` 下生效；mode 0 基线不变。
+- 急弯中心线高斯平滑：
+  - `kNavBendSmoothSigma = 12`、`kNavBendBlendFront = 30`、`kNavBendBlendBack = 40`；
+  - 在宽度策略之前，沿弧长做高斯低通，端部平滑回原线；码头/河口/端点不动。
+  - 原因：原急弯半径约 11.5–13，直接加宽到 18 会让内岸折叠，网格检查 `return 30`（负面积）；高斯平滑把最小半径提到约 14–16。
+- 报告：`R5_STAGE2C_REPORT.md`。
+- 当前实机宽度：26 格最小 **18.4**、p25 19.6、中位 **21.2**、p75 27.1、最大 **29.6**；全部 ≥18。
+- 重点格：`(92,40)` 18.4、`(87,55)` 18.4、`(45,55)` 18.4、`(87,51)` 20.1、`(91,33)` 29.6。
+- 当前实机指标：
+  - 26 格 `EDGE_ONLY_SUSPECT` / `CENTERLINE_OUTSIDE` / `NO_WATER` / `STOCK_NOT_MAIN` 均为 0；
+  - 主河共享边 `7/7` docks，共享岸边 34，最大生成面积 30.56；
+  - 水边净空降低 356 个地面采样；
+  - 重点格 0.25 探测穿出 0，最小净空 +0.0515 / +0.0778 / +0.0657 / +0.0782。
+- A/B 回归（`BuildTemp/RiverScene/stage2c-width5/regression/`）：
+  - A `152724`：共享边 8/8，共享岸边 34，最大面积 28.95；
+  - B `173657`：共享边 9/9，共享岸边 41，最大面积 31.74；
+  - 12 个合成场景全部 `rc=0`；
+  - 负面积 0、非有限值 0、质心穿出 0；
+  - A/B 最小净空均 **+0.0022**（保守 `/255` 读取），仍为正但很紧，后续阶段要关注；
+  - A/B `CENTERLINE_OUTSIDE` 仍各 1：A `(21,50)`、B `(112,59)`，未处理。
+
+## 4. 关键文件与产物
+
+### 代码
+
+- `sp64/server/src/render/srv_greatriver.h`：河宽、中心线、岸坡、河床、`LowerWaterEdgePokes`。
+- `sp64/server/src/render/srv_render_scene.cpp`：运行时接入 `LowerWaterEdgePokes`。
+- `sp64/render/tools/greatriverlab/stock_replay.h`：lab 回放接入；另加了负面积三角形的 `NEG` 诊断打印（仅 lab）。
+- `sp64/render/tools/greatriverlab/r5_scene_preview.py`：水面/地形/深度/等高线/bank-distance/岸坡剖面/alpha/贴花/装饰/船舶预览。
+- `sp64/render/tools/greatriverlab/r5_stage2b_diff.py`：两个 replay 的地形差异图。
+- `sp64/render/tools/greatriverlab/r4_0_baseline.py`、`r4_verify.py`、`r4_junction_probe.py`、`replay_stock.py`：A/B 回归、几何验证、局部 0.25 探测、回放。
+- `sp64/render/tools/greatriverlab/offline_lab.cpp`：离线 lab 入口。
+
+### 报告
+
+- 方案：`sp64/render/tools/greatriverlab/RIVER_SCENE_PLAN.md`（阶段 3 见第 6 节）。
+- 阶段报告：`R5_STAGE0_REPORT.md`、`R5_STAGE1_REPORT.md`、`R5_STAGE2_REPORT.md`、`R5_STAGE2B_REPORT.md`、`R5_STAGE2C_REPORT.md`。
+- 本文件：`R5_HANDOFF.md`。
+
+### 产物目录（BuildTemp 不清理）
+
+- 当前实机回放：`BuildTemp/RiverScene/stage2c-width5/replay/mode1/`
+- 当前回归：`BuildTemp/RiverScene/stage2c-width5/regression/`
+- 当前图件：`BuildTemp/RiverScene/stage2c-width5/out/`（`scene_92_40_*`、`scene_87_55_*`、`scene_87_51_*`、`scene_91_33_*`、`scene_summary.json`）
+- 当前差异图：`BuildTemp/RiverScene/stage2c-width5/diff/`
+- 河宽对照：`compare_width_water_92_40.png`、`compare_width_bank_distance_92_40.png`、`compare_width_bank_profile_92_40.png`
+- 阶段 2B 产物：`BuildTemp/RiverScene/stage2b-proportional/`、`stage2b-terrain/`、`stage2b-bend/`
+- 阶段 2 产物：`BuildTemp/RiverScene/stage2-clearance/`
+- 阶段 0/1：`BuildTemp/RiverScene/20261229-stage0/`、`stage1-probe/`
+
+### 当前游戏内贴图资产
+
+- 岸边贴花（2048×256 DXT5，mod `(1) CIV5MPDLL/ART/Decals/`，已部署到 v72 的 `ART/Decals/`）：
+  - `sp_lakeshore_bank_d.dds`：湖岸/沙岸主贴图；
+  - `sp_bank_transition_d.dds`：细河岸 → 湖岸过渡；
+  - `sp_bank_meadow_d.dds`：草原；
+  - `sp_bank_steppe_d.dds`：干草原；
+  - `sp_bank_rock_d.dds`：岩岸。
+- 生成脚本（当前是**程序生成**，不是 AI）：
+  - `sp64/render/tools/greatriver_bank_textures.py`
+  - `sp64/render/tools/greatriver_biomes.py`
+- 水面贴图：
+  - `river_alpha_new.dds`、`river_diffuse_new.dds` 是**基础游戏资源**，不在 mod 里；
+  - R4.6 局部 inlet atlas 目前是运行时由这两张图 + mesh inlet 烘焙（`c5r::water::inlet::Atlas`），不是单独 DDS；
+  - 水面 diffuse 平均 RGB 约 `(24, 62, 52)`，非常深；这是实机深色水面的主要来源。
+- 阶段 4 装饰贴图：`sp_rill_*`、`sp_silt_*`、`sp_fringe_*`、`sp_delta_*`，本阶段不要动。
+- 当前 bank decal 几何：`kBankDecalOuter = 11.4`、`kBankStripWorldWidth = 11.4 - 0.48*8`；实际陆上覆盖只有约 4 个世界单位，而岸坡 reach 约 13 单位（`(92,40)`），岸坡大部分仍是裸地形。这是阶段 3 要处理的点之一。
+
+## 5. 最近讨论的重要结论（务必先读）
+
+### 5.1 用户对“黑/岸宽”的反馈
+
+- 用户看实机截图认为：**当前实机河道看起来是自然的**，没有明显扇形条纹或裸岸带；“岸比河宽很多”的问题在阶段 2B/2C 已经解决（岸坡随河宽缩放）。
+- 实机深色边的主要来源是 `river_diffuse_new` 太深（约 24,62,52）+ 水边 alpha 渐隐，不是贴花贴图坏了。
+- 用户反对“继续用程序生成游戏内贴图”，希望**美术贴图用 AI 生成**；但 alpha 遮罩、无缝平铺、DDS 打包仍应由程序做。
+
+### 5.2 不要相信俯视模拟图
+
+- 为看“AI 贴图贴到河岸上”，在 `BuildTemp/RiverScene/bank-ai-mockup/render_mockup.py` 写了一个俯视模拟器，用真实贴花几何/UV 贴图。
+- 模拟图里出现扇形条纹、水面条纹、地形台阶、亮沙条带等，**明显比实机夸张**：
+  - 贴花是隔离高对比渲染，V 插值的扇形在实机的地形纹理/光照/水面/分辨率下几乎看不出来；
+  - 水面/地形是简化近似，没有游戏的水面着色和地形纹理；
+  - 俯视视角把岸带摊开，游戏斜视角会压缩。
+- 用“纯色 RGB + 真实贴花 alpha”测试（`debug_flat_rgb.png`）证明扇形条纹来自隔离渲染的贴花网格/alpha V 插值，不是贴图 RGB；但**实机截图显示它不明显**。
+- 结论：**不要把俯视模拟图当验收依据，也不要仅凭它去重建贴花网格**。验收以**实机同机位截图**和真实离线图为准。模拟图只用于理解 UV/贴图映射方向。
+
+### 5.3 AI 样张现状（未进游戏）
+
+- ComfyUI 已启动，工作流：Qwen-Image 2.1 文生图 增强；启动脚本 `F:\AI\start-comfyui.bat --no-browser`。
+- 5 张样张在 `dsh-image-gen/`（未跟踪）：
+  - `image-e475c957.png`：草原岸；
+  - `image-6de8a1c4.png`：干草原岸；
+  - `image-69eed4c9.png`：岩岸；
+  - `image-694df914.png`：沙岸；
+  - `image-b45a0903.png`：水面 diffuse。
+- 问题：1344×768、偏写实/偏暗、不是无缝条带；沙岸有水线浪花；水面图边缘有浅滩/陆地；都还不能直接做 2048×256 DXT5。
+- 若要继续 AI 贴图：用现有 DDS/实机截图做风格参考，重出更接近 Civ5 绘画感、更亮、可平铺的条带；AI 出 RGB，程序做 alpha/无缝/DDS；必要时从 AI 明度生成 height/spec 放贴花槽 1 做立体感；先在实机小范围替换验收。
+
+## 6. 下一阶段：阶段 3（水色、alpha、岸边贴花）
+
+方案见 `RIVER_SCENE_PLAN.md` 第 6 节，核心门槛：
+
+### 6.1 水面 alpha
+
+- R4.6 局部岸距 alpha 扩展为全河统一工具；
+- 按**最终外岸距离**生成局部 alpha，不是原始 ribbon 宽度；
+- 主河与支流 diffuse 在同一局部 XY 图集采样；
+- 透明边缘相交时，三角形内部不能从不透明中心穿过；
+- 必要时切分长三角形，但保持共享边和真实外岸。
+
+### 6.2 岸边贴花
+
+- 内缘覆盖水线，压入水面约 **0.5–1.5 世界单位**；
+- 外缘渐隐到原地形，不允许留下未覆盖的常规地形带；
+- 贴花只负责材质，不改变水面形状；
+- 草原/荒漠/森林/岩岸分别控制带宽和颜色；
+- 汇流开口按真实开口裁掉旧岸带，不能横跨汇口。
+
+### 6.3 验收
+
+- `scene_<case>_alpha.png`（按真实 alpha 图，不是单色）；
+- `scene_<case>_decals.png`（贴花实际覆盖，不是矩形框）；
+- 给出**贴花在水内的面积比例**和异常段位置；
+- 不能只检查顶点 UV，必须检查三角形内部采样；
+- 无“汇流中间横着一条旧岸”或明显水色跳块；
+- A/B 回归、共享边、负面积、穿出继续通过。
+
+### 6.4 建议的实现顺序（根据最近讨论调整）
+
+1. **先实机确认当前 7DB210CA 版本**：同机位截图，确认岸宽/黑边观感；不要只凭俯视模拟图。
+2. **先做几何小修**（如果实机确认需要）：
+   - 岸贴花陆上覆盖只有约 4 单位，岸坡 reach 约 13；可考虑让 `kBankDecalOuter` 随河宽/岸坡 reach 走、覆盖岸坡并外缘渐隐；
+   - 若改贴花网格，必须实机验证，不要因俯视模拟图的扇形条纹就大改；若改，优先规则细分条带（跨岸 4–6 行）而不是扇形三角。
+3. **再统一水色/alpha**：
+   - 浅水区提亮/偏青绿，中心深青；避免深色水以 0.5 alpha 盖亮岸形成黑边；
+   - 局部 alpha 按最终外岸距离；主河/支流同图集。
+4. **贴花纹理**：
+   - 如果走 AI：先做无缝 2048×256 条带、亮度匹配地貌、无浪花/无深水；程序 alpha；height/spec 槽 1；
+   - 如果暂时保留程序贴图：先调亮/匹配，至少解决“黑”和“湿带过宽”。
+5. 阶段 3 后再做阶段 4（装饰/沙洲）和阶段 5（船舶整船占用/通航走廊）。
+
+## 7. 待处理 / 风险
+
+- A/B 的 `CENTERLINE_OUTSIDE` 各 1：A `(21,50)`、B `(112,59)`，端点/邻格提示，未处理。
+- A/B 全图最小净空 **+0.0022** 很紧；阶段 3 改水面/地形后要重新跑 `r4_verify.py` 和 `r4_junction_probe.py`；必要时增大 `LowerWaterEdgePokes` 的安全余量。
+- 当前 bank decal 陆上宽度约 4 单位、岸坡约 13 单位，存在裸岸坡带；但实机观感可接受，是否加宽需实机对照。
+- 当前 AI 样张偏暗/写实/不平铺；不要直接替换现有 DDS。
+- `dsh-image-gen/` 是未跟踪目录（5 张样张）；提交前决定是移入 BuildTemp 还是只保留文档引用，避免把大图误提交。
+- ComfyUI 进程仍在运行；如果不再出图可执行 `F:\AI\stop-comfyui.bat`。
+- 当前工作区没有未提交的代码改动；只有未跟踪的 `dsh-image-gen/`。
+
+## 8. 常用命令
+
+### 编译 lab（在仓库根目录，cmd 内调用 VS2022 vcvars64）
+
+```powershell
+$out='BuildTemp/RiverScene/stage2c-width5'
+$line='call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /std:c++17 /EHsc /O2 /utf-8 /Isp64/server/src/render /Isp64/options /Isp64/options/include /Isp64/models/include /Isp64/shell/common /Isp64/server/src/feed /Isp64/ipc /Isp64/render/include /Isp64/server/src /Isp64/ipc/include /Isp64/server/include /Fo'+$out+'/lab/lab.obj /Fe'+$out+'/lab/lab.exe sp64/render/tools/greatriverlab/offline_lab.cpp'
+cmd /c $line
+```
+
+### 回放实机快照
+
+```powershell
+$env:SP64_R4_STAGES='1'
+$s='BuildTemp/R4-runs/ship-diagnosis/snapshot'
+python sp64/render/tools/greatriverlab/replay_stock.py `
+  "$out/lab/lab.exe" "$s/river-snapshot-latest.json" "$s/stock-river-3.txt" `
+  --out-dir "$out/replay" --modes 1
+```
+
+### A/B 回归
+
+```powershell
+python sp64/render/tools/greatriverlab/r4_0_baseline.py --run-dir BuildTemp/RiverScene/stage2c-width5/regression
+```
+
+### 预览图
+
+```powershell
+python sp64/render/tools/greatriverlab/r5_scene_preview.py `
+  --run-dir BuildTemp/RiverScene/stage2c-width5/replay/mode1 `
+  --out-dir BuildTemp/RiverScene/stage2c-width5/out `
+  --case 92,40 --case 87,55 --case 87,51 --case 91,33 `
+  --ship 87,55,30,9,0,UNIT_ENTERPRISE `
+  --git-head c7e2a09b `
+  --source-snapshot BuildTemp/R4-runs/ship-diagnosis/snapshot/river-snapshot-latest.json
+```
+
+### 编译 release server
+
+```powershell
+$env:C5_EXE_TABLES='D:\Civ5Projects\SP\MPDLL\exe-tables'
+$env:PATH='C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;'+$env:PATH
+python sp64/server/build_server.py --src sp64/interfaces `
+  --out BuildTemp/RiverScene/stage2c-width5-server --config release `
+  --deps BuildTemp/vp64build-rel --offline --unlocked --no-proxy `
+  --zlib-tarball deps/zlib-1.2.3.tar.gz
+```
+
+### 部署
+
+先确认没有 `CivilizationV*` / `server` / `sp64helper` 进程；备份旧 `server.exe`；复制新文件；核对新旧 SHA-256。不要覆盖运行中的游戏文件。
+
+## 9. 工作约定
+
+- 用户使用中文；要求实际开发与离线/实机图验收，不接受只给方案。
+- 不清理 `BuildTemp`；新结果放版本化目录。
+- 本地分阶段提交，不推送。
+- 部署前备份并核对哈希；游戏运行中不覆盖。
+- 验收优先实机同机位截图；俯视模拟图只能辅助理解 UV/贴图映射，不能当最终观感依据。
+- 用户明确倾向：**游戏内美术贴图用 AI 生成**，程序负责 alpha/无缝/DDS/几何；不要再把程序生成的噪声图当成最终美术方向。
+- 当前阶段 2C 已部署，阶段 3 尚未开始改贴图/alpha/贴花代码。
