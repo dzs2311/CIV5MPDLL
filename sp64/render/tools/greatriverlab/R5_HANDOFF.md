@@ -316,10 +316,24 @@ python sp64/server/build_server.py --src sp64/interfaces `
 - `0fa180af`：5B 移动船局部水面高度（`rootZ`/`riverWater`）；
 - `e6d41ee1`：本交接说明；
 - 报告：`R5_STAGE5A_REPORT.md`、`R5_STAGE5B_REPORT.md`；
-- 构建：`BuildTemp/RiverScene/stage5b-server/bin/server.exe`（`F73D969C…`，**未部署**）。
+- 构建：`BuildTemp/RiverScene/stage5b-server/bin/server.exe`（`F73D969C…`，worktree 构建，未直接部署；合并后改用 `stage5-merged-server`）。
 - 合并时另一个 agent 的未提交改动（`srv_greatriver.h`、`srv_greatriver_decals.h`、`srv_render_scene.cpp`、
   `srv_residency_source.cpp/.h`、`stock_replay.h` 及未跟踪的 `srv_greatriver_material.h`、`dsh-image-gen/`）
   已先备份到 `BuildTemp/RiverScene/merge-stage5-backup/`、临时 stash，合并后原样 pop 恢复，未提交；
   git 自动合并了 `stock_replay.h`、`srv_greatriver.h`、`srv_render_scene.cpp`，无冲突标记。
-- 主分支合并后**尚未重新构建**（主工作区同时含另一个 agent 的未提交阶段 3/4 改动）；
-  部署包 `.modinfo` 的 UpdateDatabase 还需加入 `DB/GreatRiver/SP_GreatRiver_ArtDefines.xml`。
+- 合并后的首次构建/部署见下一节（主工作区同时含另一个 agent 的未提交阶段 3/4 改动）。
+
+### 2026-12-29 22:21 合并部署（含对方阶段 3/4 未提交改动）
+
+- 主工作区（`47e3f0e2` + 对方未提交的 6 个修改文件和 `srv_greatriver_material.h`）构建 release server：
+  - `BuildTemp/RiverScene/stage5-merged-server/bin/server.exe`；
+  - SHA-256 `64D3F59FDD8EEAAF605875FA0A8807960AD5A328F12F253A967FAECF78AB1B96`；
+  - 编译日志确认 `srv_residency_source.cpp`、`srv_render_scene.cpp`、`srv_units_core.cpp`、`srv_units_scene.cpp`、`srv_unit_great_river_scale.cpp` 均参与编译。
+- 已部署到 `E:\Documents\My Games\Sid Meier's Civilization 5\MODS\(1) CIV5MPDLL (v 72)\`：
+  - `DLL/SP64/server.exe`（替换前备份 `server.exe.bak_before_stage5merged_20261229_222110`，旧哈希 `E90F4F75…`）；
+  - `DB/NewTableChanges.sql`（新增 `SP64_GreatRiverShipSize` 及 12 行实测船型尺寸）；
+  - `DB/GreatRiver/SP_GreatRiver_ArtDefines.xml`（5 个单成员运输船 art row）；
+  - `.modinfo` 增加 `DB/GreatRiver/SP_GreatRiver_ArtDefines.xml` 的 UpdateDatabase 与 File 条目，并更新 `NewTableChanges.sql` 的 md5（备份 `.modinfo.bak_before_stage5merged_20261229_222110`、`DB/NewTableChanges.sql.bak_before_stage5merged_20261229_222110`）。
+- 合并后的 lab 回放（`BuildTemp/RiverScene/stage5-merged/replay/mode1/`）：`river ship anchors 26/26`、水边净空 356、共享边 7/7、共享岸边 34、最大生成面积 30.56，与 5A/2C 一致。
+- **尚未游戏内验收**：5A/5B 的 yaw、单成员运输船、自动缩放、移动投影/进出大河混合，以及对方阶段 3/4 的岸滩/岩石材质、岸线贴花开关，都需要实机截图确认。
+- 对方改动仍未提交；本分支领先 origin 6 个提交（含本部署记录），未推送。
