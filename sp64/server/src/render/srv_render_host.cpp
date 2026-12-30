@@ -959,6 +959,7 @@ std::map<std::string, std::string> RecorderRenderConfig(const HostConfig& c)
 	// ticket 4875 (format version 9): the model module's keys; the recorder writes modeltap/frame<NNNNNN>.mtap with them
 	m["render_cities"] = g_models.cities ? "1" : "0";
 	m["render_landmarks"] = g_models.landmarks ? "1" : "0";
+	m["render_greatriver_facilities"] = g_models.greatriverFacilities ? "1" : "0";
 	m["render_models_source"] = g_models.source == srvmodels::kModelsSourceOwn ? "own" : "exe";
 	if(g_models.drawAll)
 		m["render_test_models_draw_all"] = "1";
@@ -2657,6 +2658,10 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 			return bad("render_landmarks", v, "0 or 1");
 		g_models.landmarks = v == "1";
 	}
+	// [Renderer] ServerGreatRiverFacilities (SP64Options.ini, read by the server itself): the server takes over only
+	// the Great River facility models (SPGR_*.gr2); every other landmark stays with the game. Works with
+	// ServerLandmarks = 0 (no render_landmarks line); ServerLandmarks = 1 keeps the full landmark layer.
+	g_models.greatriverFacilities = SrvOptions().ServerGreatRiverFacilities() != 0;
 	if(!(v = get("render_models_source")).empty())
 	{
 		if(v == "exe")

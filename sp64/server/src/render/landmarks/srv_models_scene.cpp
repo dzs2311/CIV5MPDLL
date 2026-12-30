@@ -59,12 +59,18 @@ public:
 	{
 		m_opt = o;
 		const bool exe = o.source == kModelsSourceExe;
+		// [Renderer] ServerGreatRiverFacilities: only the SPGR_* landmark models are taken over; the game keeps drawing
+		// every other landmark. With ServerLandmarks = 1 the landmarks bit is the ordinary full landmark layer.
+		const bool landmarksOn = exe && (o.landmarks || o.greatriverFacilities);
 		m_mode.setBounds(o.noFrameMs, o.holdMs, o.installMs);
 		m_mode.setOpenBounds(o.openStallMs, o.openMaxMs);   // ticket 4885
-		m_mode.configure(exe && o.cities, exe && o.landmarks, (uint32_t)GetCurrentProcessId(), QpcFreq(), &ModeLog, nullptr);
+		m_mode.configure(exe && o.cities, landmarksOn, (uint32_t)GetCurrentProcessId(), QpcFreq(), &ModeLog, nullptr);
+		// The facilities-only class is optional: a map without the Great River facility art must not take the fatal step
+		// 30 s in (the identity set has no landmark key then and the bit can never be set; the game draws them).
+		m_mode.setInstallOptional(1, exe && o.greatriverFacilities && !o.landmarks);
 		if(m_block)
 			m_mode.attach(m_block);
-		m_wantBits = (exe && o.cities ? VPMODE_CITIES : 0u) | (exe && o.landmarks ? VPMODE_LANDMARKS : 0u);
+		m_wantBits = (exe && o.cities ? VPMODE_CITIES : 0u) | (landmarksOn ? VPMODE_LANDMARKS : 0u);
 		if(m_reader)
 			m_reader->setWantBits(m_wantBits);
 		if(o.any() && !exe && !m_ownSaid)

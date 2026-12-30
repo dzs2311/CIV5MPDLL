@@ -438,6 +438,19 @@ const Def kDefs[kCount] = {
 	 "  art row (e.g. ART_DEF_UNIT_GALLEY) as the SP64_GreatRiverShipSize key.",
 	 kCatVisual, NULL,
 	 "Ships smaller on the Great River"},
+	// id 47 (Great River facilities, MPDLL server): the server's own drawing of the Great River mod's landmark facilities
+	// (the SPGR_*.gr2 bridge models), leaving every other landmark to the game; works with ServerLandmarks = 0.
+	{"Renderer", "ServerGreatRiverFacilities", kTypeInt, 0, 0, 1,
+	 "Whether the patch's 64-bit server draws only the Great River mod's own facilities (currently\n"
+	 "its bridges, the SPGR_* models) itself and leaves every other landmark (improvements,\n"
+	 "resources, natural wonders) to the game (experimental; needs ServerRenderer = 1).\n"
+	 "  0 = off (default): the game draws the facilities, as it draws every landmark.\n"
+	 "  1 = on: the server draws the Great River facilities and the game draws none of them;\n"
+	 "      ordinary landmarks stay with the game even while ServerLandmarks = 0. With\n"
+	 "      ServerLandmarks = 1 as well, every landmark is server-drawn.\n"
+	 "      Does nothing while ServerRenderer is 0.",
+	 kCatNone, NULL,
+	 "Server draws only the Great River facilities"},
 };
 #if defined(__clang__)
 #pragma clang diagnostic pop

@@ -167,7 +167,6 @@ inline uint32_t GreatRiverMaskHash(const SrvFeed::PlotRecord* recs, size_t n, ui
 	for (size_t i = 0; i < n; ++i)
 		if (IsGreatRiver(recs[i])) {
 			h ^= static_cast<uint32_t>(i);
-			if (RillEligible(recs[i])) h ^= 0x80000000u;
 			h *= 16777619u;
 			// Local stock edges, bank material and receiving water can all
 			// change while the set of Great River features stays identical.
@@ -181,6 +180,21 @@ inline uint32_t GreatRiverMaskHash(const SrvFeed::PlotRecord* recs, size_t n, ui
 				     (uint32_t(r.riverEdges)<<16) | (uint32_t(r.known & 4)<<24);
 				h *= 16777619u;
 			}
+		}
+	return h;
+}
+
+// Rills are decals on the solved river, not part of its water mesh. Keep
+// their eligibility in a separate key so an improvement appearing or
+// disappearing can refresh the bank decals without rebuilding or re-carving
+// the Great River.
+inline uint32_t GreatRiverRillMaskHash(const SrvFeed::PlotRecord* recs, size_t n)
+{
+	uint32_t h = 2166136261u;
+	for (size_t i = 0; i < n; ++i)
+		if (IsGreatRiver(recs[i]) && RillEligible(recs[i])) {
+			h ^= static_cast<uint32_t>(i);
+			h *= 16777619u;
 		}
 	return h;
 }

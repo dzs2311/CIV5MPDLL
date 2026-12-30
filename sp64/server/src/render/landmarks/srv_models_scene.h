@@ -53,9 +53,11 @@ enum ModelsSource { kModelsSourceExe = 0, kModelsSourceOwn = 1 };
 
 struct ModelsOptions
 {
-	bool cities = false;              // render_cities
-	bool landmarks = false;           // render_landmarks
-	int source = kModelsSourceExe;    // render_models_source
+bool cities = false;              // render_cities
+bool landmarks = false;           // render_landmarks
+bool greatriverFacilities = false; // [Renderer] ServerGreatRiverFacilities: server draws only the Great River
+                                   // facilities (SPGR_* models); with landmarks = false all other landmarks stay with the EXE
+int source = kModelsSourceExe;    // render_models_source
 	double noFrameMs = 500, holdMs = 30000, installMs = 30000;   // _no_frame_ms, _hold_ms (= kModelsHoldMsDefault: 0641), _install_ms
 	// ticket 4885: the layer's open (srv_models_mode.h): no progress of the open's worker (its CPU cycles) this long, and
 	// its ceiling from its begin; 0 = none. render_models_open_stall_ms, render_models_open_max_ms
@@ -96,7 +98,7 @@ struct ModelsOptions
 	// own, written once per pass and never renamed, with views kept (true, the default); false = render_models_palette_
 	// buffer=rows (TEST ONLY): a new view per draw call on the frame's DYNAMIC row block, the build before 5234.
 	bool paletteOwn = true;
-	bool any() const { return cities || landmarks; }
+bool any() const { return cities || landmarks || greatriverFacilities; }
 };
 
 // The server's frame textures of the BuildingShader PS (t5 .. t9; 4873 EnvInput::frame): t7 the fog-of-war mask, t8 the

@@ -222,6 +222,24 @@ uint64_t KeepId(bool cpu, uint32_t file, uint32_t part, const WireKey* key, Mate
 
 bool KeepMaterial(Material m) { return m == Material::Single || m == Material::Instanced || m == Material::Blocks; }
 
+// [Renderer] ServerGreatRiverFacilities: the Great River mod's own facility art. The bridge models are the
+// SPGR_*.gr2 files (Art/SPGR_Stone.gr2 today); anything else stays with the game.
+static bool IsGreatRiverFacilityFile(const ModelFile& mf)
+{
+	static const char kPrefix[] = "spgr_";
+	if(mf.gr2.size() < sizeof(kPrefix) - 1)
+		return false;
+	for(size_t i = 0; i + 1 < sizeof(kPrefix); ++i)
+	{
+		char c = mf.gr2[i];
+		if(c >= 'A' && c <= 'Z')
+			c = (char)(c - 'A' + 'a');
+		if(c != kPrefix[i])
+			return false;
+	}
+	return true;
+}
+
 class C5rLayer : public ModelLayer
 {
 public:
@@ -256,6 +274,9 @@ public:
 			if(m.file >= 0 && (size_t)m.file < m_fileSources.size())
 				m_fileSources[(size_t)m.file].insert(SourceOf(m.source));
 		m_prepared.assign(m_lib.files().size(), false);
+		// The facilities scope takes over only the Great River facility models (SPGR_*.gr2); every other landmark
+		// stays in the game's hands (landmarks = false). With ServerLandmarks = 1 the full landmark layer stays.
+		m_facilitiesOnly = o.greatriverFacilities && !o.landmarks;
 		{
 			// ticket 0845: DIAGNOSTIC only (no config or options key): "1" restores R5's old rule for CPU-built records
 			char v[8] = {};
@@ -294,6 +315,8 @@ public:
 			const uint32_t f = (uint32_t)m_next++;
 			if(!m_lib.files()[f].ok)
 				continue;
+			if(m_facilitiesOnly && !IsGreatRiverFacilityFile(m_lib.files()[f]))
+				continue;
 			const c5r::Status st = PrepareFile(m_renderer, f, HasPrepare<ModelRenderer>());
 			if(st.ok())
 			{
@@ -313,6 +336,8 @@ public:
 		for(uint32_t f = 0; f < m_prepared.size(); ++f)
 		{
 			if(!m_prepared[f])
+				continue;
+			if(m_facilitiesOnly && !IsGreatRiverFacilityFile(m_lib.files()[f]))
 				continue;
 			const ModelFile& mf = m_lib.files()[f];
 			for(uint32_t p = 0; p < mf.layout.parts.size(); ++p)
@@ -342,6 +367,8 @@ public:
 			}
 		}
 		// ticket 4879: the CPU-built meshes whose buffers are held and whose textures are drawable
+		if(m_facilitiesOnly)
+			return;
 		for(const auto& kv : m_cpuKeys)
 		{
 			KeyInfo ki;
@@ -471,6 +498,7 @@ public:
 			s.cpuItems.swap(drawable);
 		}
 		placeBridges(s);   // ticket 0808: under RoadLayout, the EXE's bridges onto our roads' crossings
+		placeGreatRiverFacilities(s);   // [Renderer] ServerGreatRiverFacilities: the SPGR_* bridge on the river's section
 		checkMissed(f, s);   // ticket 0789: the residual flash of the frame drawn before this tap
 		// ticket 0789: the keys this tap DROPPED (the offline stand-in for the published sets, R5), and the classes it
 		// dropped (with the header's latch: the offline stand-in for the server's mode bits)
@@ -1118,6 +1146,79 @@ private:
 		}
 		s.cpuItems.swap(keep);
 	}
+
+	// [Renderer] ServerGreatRiverFacilities (ID47): the Great River's own landmark facilities (the SPGR_*.gr2 bridge) are
+	// drawn on the final river cross-section instead of at the plot centre. For each tapped instanced landmark record of
+	// such a file, the placer (published by the render scene from its RiverPlan) returns new world rows: moved to the
+	// bank-to-bank midpoint of the nearest main-channel section, turned about Z onto the section's normal and scaled
+	// along local X by water width / 22.506. The rows are replaced in place (one placement per instance block; the same
+	// block may be shared by several parts). Z stays the EXE's. No placer / no section nearby: the rows stay as tapped.
+	void placeGreatRiverFacilities(ModelScene& s)
+	{
+		const std::shared_ptr<const srvextras::GreatRiverFacilityPlacer> pl = srvextras::GetGreatRiverFacilityPlacer();
+		if(!pl)
+		{
+			m_grGen = 0;
+			return;
+		}
+		if(pl->generation() != m_grGen)
+		{
+			m_grGen = pl->generation();
+			m_grDetail = 0;
+			RNote("models: great river facilities: placer %llu (bridge axis = river section normal; moved %llu kept %llu no_section %llu so far)",
+			      (unsigned long long)m_grGen, (unsigned long long)m_grMoved, (unsigned long long)m_grKept,
+			      (unsigned long long)m_grNoSection);
+		}
+		std::set<std::pair<uint32_t, uint32_t>> done;
+		for(const DrawItem& it : s.items)
+		{
+			if(it.material != Material::Instanced) continue;
+			if(it.file >= m_lib.files().size() || !IsGreatRiverFacilityFile(m_lib.files()[it.file])) continue;
+			if(!done.insert(std::make_pair(it.instRow, it.instanceCount)).second) continue;
+			for(uint32_t k = 0; k < it.instanceCount; ++k)
+			{
+				const size_t at = (size_t)it.instRow + (size_t)k * 4u;
+				if(at + 4u > s.rows.size()) break;
+				float in[16];
+				for(int j = 0; j < 4; ++j)
+				{
+					const Float4& f = s.rows[at + (size_t)j];
+					in[4 * j] = f.x; in[4 * j + 1] = f.y; in[4 * j + 2] = f.z; in[4 * j + 3] = f.w;
+				}
+				const srvextras::GreatRiverFacilityPlaceResult r = pl->place(in);
+				m_grSeen++;
+				if(!r.moved)
+				{
+					if(r.noSection) m_grNoSection++;
+					else m_grKept++;
+					if(m_grDetail < 8)
+					{
+						m_grDetail++;
+						RNote("models: great river facility: kept at (%.2f, %.2f): no section within reach (distance %.2f, width %.2f)",
+						      in[12], in[13], r.distance, r.width);
+					}
+					continue;
+				}
+				for(int j = 0; j < 4; ++j)
+				{
+					Float4& f = s.rows[at + (size_t)j];
+					f.x = r.rows[4 * j]; f.y = r.rows[4 * j + 1]; f.z = r.rows[4 * j + 2]; f.w = r.rows[4 * j + 3];
+				}
+				m_grMoved++;
+				m_grMaxShift = (std::max)(m_grMaxShift, r.shift);
+				m_grMaxYaw = (std::max)(m_grMaxYaw, std::fabs(r.yawDeg));
+				m_grMinScale = (std::min)(m_grMinScale, r.scaleX);
+				m_grMaxScale = (std::max)(m_grMaxScale, r.scaleX);
+				if(m_grDetail < 8)
+				{
+					m_grDetail++;
+					RNote("models: great river facility: (%.2f, %.2f) -> (%.2f, %.2f): shift %.2f, yaw %.1f deg, scaleX %.3f "
+					      "(water width %.2f, section %.2f away)",
+					      in[12], in[13], r.targetX, r.targetY, r.shift, r.yawDeg, r.scaleX, r.width, r.distance);
+				}
+			}
+		}
+	}
 	// ---- ticket 0789 ----
 	// The residual flash: tap P arrives after frame P was drawn (from tap P - 1 and the store). Its DROPPED instances on the
 	// scene target whose origin lies on screen at frame P's camera and that frame P did not draw were drawn by nobody in
@@ -1450,6 +1551,7 @@ private:
 	size_t m_next = 0;
 	uint32_t m_prepareFailed = 0;
 	bool m_deviceOk = false;
+	bool m_facilitiesOnly = false;
 	ModelScene m_scene;
 	bool m_haveScene = false;
 	// ticket 0709 / 0789: per pass (0 scene, 1 reflection) the store, the accepted tap's instances and camera and the
@@ -1515,6 +1617,10 @@ private:
 		float maxShift = 0, maxTurn = 0;
 	};
 	BridgeTotals m_bridgeT;
+	// [Renderer] ServerGreatRiverFacilities: the SPGR_* facility instances placed on the river cross-section
+	uint64_t m_grGen = 0, m_grSeen = 0, m_grMoved = 0, m_grKept = 0, m_grNoSection = 0;
+	uint32_t m_grDetail = 0;
+	float m_grMaxShift = 0, m_grMaxYaw = 0, m_grMinScale = 1.0f, m_grMaxScale = 1.0f;
 	bool m_wrapNoted[2] = {false, false};
 	uint64_t m_wrapTotal[2] = {0, 0}, m_unfitTotal[2] = {0, 0}, m_unfitFrames[2] = {0, 0};
 	int64_t m_unfitLoudQpc[2] = {0, 0};

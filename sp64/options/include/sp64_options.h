@@ -207,6 +207,12 @@ enum Id
 	// size per unit type (100 = full size, 50 = half, 150 = 1.5x); its default row keeps UNIT_NAVAL_MILITIA at 100.
 	// Consumer: server/src/extras/units/srv_unit_great_river_scale.*
 	kGreatRiverShipScale = 46,
+// id 47 (Great River facilities, MPDLL server): 1 = with ServerRenderer = 1 the server draws the Great River mod's own
+// landmark facilities (currently its bridges, the SPGR_*.gr2 models) itself and leaves every other landmark to the
+// game; it works with ServerLandmarks = 0 (ordinary landmarks stay with the game). If ServerLandmarks = 1 too, every
+// landmark is server-drawn (the landmarks option wins). 0 = off (default): the game draws the facilities as before.
+// Consumer: server/src/render (the model layer's Great River facility scope), server/src/render/landmarks/srv_models_scene.*
+kServerGreatRiverFacilities = 47,
 	kCount
 };
 
@@ -371,6 +377,7 @@ struct Options
 	int AiDrainUnordered() const { return value[kAiDrainUnordered]; }            // 0 = off, 1 = on (with option 2)
 	int ServerCities() const { return value[kServerCities]; }                    // 0 = off, 1 = on
 	int ServerLandmarks() const { return value[kServerLandmarks]; }              // 0 = off, 1 = on
+	int ServerGreatRiverFacilities() const { return value[kServerGreatRiverFacilities]; }   // 0 = off, 1 = on
 	int GameEventsOneCrossing() const { return value[kGameEventsOneCrossing]; }  // 0 = off, 1 = on
 	int HiddenEmbarks() const { return value[kHiddenEmbarks]; }                  // 0 = off, 1 = on
 	int ServerCombat() const { return value[kServerCombat]; }                    // 0 = off, 1 = on (with ServerUnits 1)

@@ -11,6 +11,7 @@
 #include "srv_greatriver_weld.h"         // runtime local weld: main + stock thin rivers in one mesh
 #include "srv_greatriver_decals.h"       // Great River bank decals
 #include "srv_greatriver_shore.h"        // lake-shore bank material
+#include "extras/srv_extras.h"           // [Renderer] ServerGreatRiverFacilities: the facility placer
 #include "sp64_options.h"
 #include "vp_pacing.h"                   // ticket 0688: the pass's stage marks (shell/common)
 #include <algorithm>
@@ -1112,12 +1113,36 @@ void Scene::updateGreatRiver()
 	size_t n = 0;
 	uint32_t key = 0;
 	const SrvFeed::PlotRecord* p = m_fow.plotTable(n, key);
+	if (m_fieldLoadSeq != m_greatRiverFieldSeq)
+		srvextras::PublishGreatRiverFacilitySections({});   // a new load: no placement until its river plan is solved
 	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX) return;
 	const uint32_t stockRevision=m_water.stockRiverRevision();
 	const uint32_t mask = greatriver::GreatRiverMaskHash(p, n, m_fow.tableWidth(), m_grid.wrapX);
+	const uint32_t rillMask = greatriver::GreatRiverRillMaskHash(p, n);
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
 	const bool maskChanged = mask != m_greatRiverMask;
-	if (!newLoad && !maskChanged && !m_greatRiverShoreDirty && stockRevision==m_greatRiverStockRevision) return;
+	if (!newLoad && !maskChanged && !m_greatRiverShoreDirty && stockRevision==m_greatRiverStockRevision)
+	{
+		if (rillMask != m_greatRiverRillMask && m_greatRiverPlan)
+		{
+			// Improvements change which banks may carry rills, not the water
+			// path, mesh or carved terrain. Rebuild only the decal set from
+			// the cached solved plan instead of re-carving the whole river.
+			// Current live maps use the private bank material, which turns
+			// bank/rill decals off: then there is nothing to refresh at all.
+			if (!m_greatRiverLakeBanks)
+			{
+				auto bank = std::make_shared<c5r::decal::DecalSet>();
+				greatriver::BuildBankDecals(*m_greatRiverPlan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid,
+				                            *bank, &m_greatRiverMouths, false);
+				m_greatRiverBankSet = bank;
+				m_greatRiverDecalsDirty = true;
+				RNote("Great River: rill eligibility changed; refreshed bank decals only");
+			}
+			m_greatRiverRillMask = rillMask;
+		}
+		return;
+	}
 	m_greatRiverStockRevision=stockRevision;
 	// Live windows already dropped their stale originals. Undo only
 	// surviving cuts so the water profile never samples its own bed.
@@ -1195,6 +1220,26 @@ void Scene::updateGreatRiver()
 		                     beach==custom ? "private bank" : "fallback lake shore",unsigned(beach));
 		else RNote("Great River: lake shore unavailable, keeping bank decals: %s",shoreWhy.c_str());
 		greatriver::BuildBankDecals(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank, &m_greatRiverMouths, lakeBanks);
+		m_greatRiverPlan = std::make_shared<greatriver::RiverPlan>(plan);
+		{   // [Renderer] ServerGreatRiverFacilities: the facility placement on the final cross-sections (main channels)
+			std::vector<srvextras::GreatRiverFacilitySection> sections;
+			for (size_t i = 0; i < plan.paths.size() && i < plan.sections.size(); ++i)
+			{
+				if (!plan.paths[i].bankDecal) continue;   // narrow stock/ribbon connectors are not bridge rivers
+				for (const greatriver::BankSection& b : plan.sections[i])
+				{
+					if (!std::isfinite(b.centre.x) || !std::isfinite(b.centre.y) || !std::isfinite(b.normal.x) ||
+					    !std::isfinite(b.normal.y)) continue;
+					sections.push_back(srvextras::GreatRiverFacilitySection{
+						b.centre.x, b.centre.y, b.normal.x, b.normal.y, b.leftHalf(), b.rightHalf()});
+				}
+			}
+			RNote("Great River: facility placement sections %zu (bridge axis = section normal, local X scaled by water width / %.3f)",
+			      sections.size(), srvextras::GreatRiverFacilitySections::kArchSpan);
+			srvextras::PublishGreatRiverFacilitySections(std::move(sections));
+		}
+		m_greatRiverLakeBanks = lakeBanks;
+		m_greatRiverRillMask = rillMask;
 		// 2) restore the old thin-river valley + carve the Great River channel, then
 		//    re-apply the terrain field; the weld below reads this FINAL terrain.
 		const bool carved = greatriver::CarveChannel(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal, nullptr, beach, m_res ? m_res->greatRiverBankRows() : nullptr);
@@ -3140,8 +3185,10 @@ bool Scene::configureModels(const srvmodels::ModelsOptions& o, std::string& why)
 	m_models->attachMode(m_hdr ? SP64SHELL_MODE(m_hdr) : nullptr);
 	if(m_dev)
 		m_models->setDevice(m_dev);
-	RNote("models: render_cities=%d render_landmarks=%d render_models_source=%s (no_frame_ms=%.0f hold_ms=%.0f install_ms=%.0f%s)",
-	      o.cities ? 1 : 0, o.landmarks ? 1 : 0, o.source == srvmodels::kModelsSourceExe ? "exe" : "own", o.noFrameMs, o.holdMs,
+	RNote("models: render_cities=%d render_landmarks=%d render_greatriver_facilities=%d render_models_source=%s "
+	      "(no_frame_ms=%.0f hold_ms=%.0f install_ms=%.0f%s)",
+	      o.cities ? 1 : 0, o.landmarks ? 1 : 0, o.greatriverFacilities ? 1 : 0,
+	      o.source == srvmodels::kModelsSourceExe ? "exe" : "own", o.noFrameMs, o.holdMs,
 	      o.installMs, o.drawAll ? ", TEST KEY render_test_models_draw_all=1" : "");
 	return true;
 }

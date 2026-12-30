@@ -123,6 +123,13 @@ public:
 	// on[i]: render_cities / render_landmarks; pid: this server (writerPid); freq the QPC frequency. Resets the state and
 	// the counters.
 	void configure(bool cities, bool landmarks, uint32_t pid, int64_t qpcFreq, LogFn log, void* logCtx);
+	// A bit whose class is optional on this map (the Great River facilities: the SPGR models may not be loaded):
+	// the install bound does not fail the server when its bit cannot be set (the game keeps drawing that class).
+	void setInstallOptional(int i, bool optional)
+	{
+		if (i >= 0 && i < kBits)
+			m_installOptional[i] = optional;
+	}
 	void setBounds(double noFrameMs, double holdMs, double installMs);
 	// ticket 4885: the open's bounds (< 0 = the default, 0 = none)
 	void setOpenBounds(double stallMs, double maxMs);
@@ -185,6 +192,7 @@ private:
 
 	VPShellMode* m_block = nullptr;
 	bool m_on[kBits] = {false, false};
+	bool m_installOptional[kBits] = {false, false};
 	uint32_t m_pid = 0;
 	int64_t m_freq = 1;
 	LogFn m_log = nullptr;

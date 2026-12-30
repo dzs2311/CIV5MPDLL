@@ -41,6 +41,8 @@ void ModelModeWriter::configure(bool cities, bool landmarks, uint32_t pid, int64
 {
 	m_on[0] = cities;
 	m_on[1] = landmarks;
+	m_installOptional[0] = false;
+	m_installOptional[1] = false;
 	m_pid = pid;
 	m_freq = qpcFreq > 0 ? qpcFreq : 1;
 	m_log = log;
@@ -402,7 +404,8 @@ void ModelModeWriter::checkBounds(int64_t qpc)
 			         BitName(i), lostMs(i), ms(m_lostAt[i], qpc), kModelsStepGapMs, m_holdMs);
 			fail(i, why);
 		}
-		else if(m_phase[i] == kStarting && m_installMs > 0 && m_haveFirstFrame && !opening && m_inst.frameMs > m_installMs)
+		else if(m_phase[i] == kStarting && m_installMs > 0 && m_haveFirstFrame && !opening && m_inst.frameMs > m_installMs &&
+		        !m_installOptional[i])
 		{
 			// ticket 0874: the clock behind the fatal text, for the log (the text itself stays as before)
 			say("models mode: %s: the install bound ran out: %.0f ms of drawn-frame time (%.0f ms wall since the later start; "

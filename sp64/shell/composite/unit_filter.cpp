@@ -59,6 +59,16 @@ static uint8_t ProgStage(int i) { return i < VPUNIT_DROP_PROGRAMS ? kVPUnitDrop[
 // the model class of a bound (VS, PS) pair of program indices (12..21), or VPMODEL_CLASS_NONE; its kVPModelDropPairs row
 static uint8_t g_mPairCls[VPMODEL_PROGRAMS][VPMODEL_PROGRAMS];
 static uint8_t g_mPairBit[VPMODEL_CLASSES];
+// [Renderer] ServerGreatRiverFacilities: the model's shadow-mask pair of the instanced landmarks (material 4, pass 1:
+// VS 88c2b7d4 + PS e12e9eaf, table indices 5 and 7). The server moves the Great River bridge instance; the EXE's
+// shadow pass still uses the old instance rows, so the bridge's mask draws are dropped once its colour mesh has been
+// taken over (the mesh's IB/VB are noted at the colour drop below). Only while the identity set is the small
+// facility-only one (1..16 keys); with the full landmark layer the EXE's shadows stay as before.
+static uint8_t g_mMaskPair[VPMODEL_PROGRAMS][VPMODEL_PROGRAMS];
+static SRWLOCK g_takeoverMx = SRWLOCK_INIT;
+struct UfTakeoverMesh { ID3D11Buffer* ib; ID3D11Buffer* vb; };
+static UfTakeoverMesh g_takeoverMesh[32];
+static LONG g_takeoverN;
 
 // ---- path 2: where the EXE keeps each program (unit-draw-filter.md 3.2: each program has exactly one create site, in the
 // 5_0 set of the shader init; found 2026-11-17 in the llvm-objdump listing of build 4390913's EXE and by hashing every
@@ -520,6 +530,8 @@ static BOOL CALLBACK InitOnce(PINIT_ONCE, PVOID, PVOID*)
 		g_mPairCls[p.vs][p.ps] = p.cls;
 		g_mPairBit[p.cls] = p.bit;
 	}
+	memset(g_mMaskPair, 0, sizeof(g_mMaskPair));
+	g_mMaskPair[5][7] = 1;   // material 4 (instanced landmarks) mask pass: VS 88c2b7d4 + PS e12e9eaf
 	wchar_t v[MAX_PATH];
 	ReadKey(L"unit_filter_fault", v, 64);
 	g_fault = !_wcsicmp(v, L"draw") ? UFF_DRAW : !_wcsicmp(v, L"set") ? UFF_SET : !_wcsicmp(v, L"create") ? UFF_CREATE : !_wcsicmp(v, L"present") ? UFF_PRESENT : UFF_NONE;
@@ -1613,6 +1625,36 @@ static SetTable* volatile g_set;
 static SetTable* g_retire[8];
 static uint32_t g_retireAt[8];
 
+static bool FacilityOnlySet()
+{
+	const LONG n = g_set ? (LONG)g_set->count : 0;
+	return n > 0 && n <= 16;
+}
+static void NoteTakenOverMesh(ID3D11Buffer* ib, ID3D11Buffer* vb)
+{
+	if (!ib || !vb || !FacilityOnlySet()) return;
+	AcquireSRWLockExclusive(&g_takeoverMx);
+	for (LONG i = 0; i < g_takeoverN; ++i)
+		if (g_takeoverMesh[i].ib == ib && g_takeoverMesh[i].vb == vb) { ReleaseSRWLockExclusive(&g_takeoverMx); return; }
+	if (g_takeoverN < (LONG)(sizeof(g_takeoverMesh) / sizeof(g_takeoverMesh[0])))
+	{
+		g_takeoverMesh[g_takeoverN].ib = ib;
+		g_takeoverMesh[g_takeoverN].vb = vb;
+		g_takeoverN++;
+	}
+	ReleaseSRWLockExclusive(&g_takeoverMx);
+}
+static bool IsTakenOverMesh(ID3D11Buffer* ib, ID3D11Buffer* vb)
+{
+	if (!ib || !vb || !g_takeoverN) return false;
+	bool found = false;
+	AcquireSRWLockShared(&g_takeoverMx);
+	for (LONG i = 0; i < g_takeoverN; ++i)
+		if (g_takeoverMesh[i].ib == ib && g_takeoverMesh[i].vb == vb) { found = true; break; }
+	ReleaseSRWLockShared(&g_takeoverMx);
+	return found;
+}
+
 static void SetFree(SetTable* t) { if (t) { free(t->e); free(t); } }
 static void SetRetire(SetTable* t)
 {
@@ -2404,6 +2446,10 @@ static bool ModelDraw(ID3D11DeviceContext* c, UfCtx* s, const UfDrawArgs& a, uin
 		if (wantDrop) { l->dropped[bi]++; s->mc[MC_DROP_C + bi]++; }
 		else l->passedTapped++;
 		drop = wantDrop;
+		// [Renderer] ServerGreatRiverFacilities: remember the taken-over landmark mesh (IB/VB) so its EXE shadow-mask
+		// draws can be dropped too (the bridge is drawn by the server at the river section, not at the plot centre).
+		if (drop && cls == VPMODEL_CLASS_INST)
+			NoteTakenOverMesh(g.ib, g.vb[0]);
 	} while (0);
 	if (!drop && !held)   // a held draw is counted as held (ticket 0788), not as a passed one
 	{
@@ -2632,12 +2678,84 @@ static bool ModelDraw(ID3D11DeviceContext* c, UfCtx* s, const UfDrawArgs& a, uin
 // A draw with a recognised program bound: decide, count. true = do not pass it to d3d11.
 static bool DrawSlow(ID3D11DeviceContext* c, UfCtx* s, const UfDrawArgs& a)
 {
-	const uint8_t vs = s->vs, ps = s->ps;
+	uint8_t vs = s->vs, ps = s->ps;
 	// ticket 4874: a model program bound (12..21): the model filter's path; the units' path below is unchanged
 	if ((vs != UF_NONE && IsModelProg(vs)) || (ps != UF_NONE && IsModelProg(ps)))
 	{
 		if (ModelsOff()) return false;
 		MaybeMFault(MFF_DRAW);
+		// [Great River diagnostic, 2026-12-30] A model draw can arrive with one stage still untracked: the EXE may
+		// have bound that shader before path 2 marked the model programs (the per-context track starts at UF_NONE and
+		// only PSSetShader/VSSetShader update it). Read the bound shader back when the other stage is a model program
+		// and the stage is untracked; a marked model program is taken into the track, so the draw classifies normally.
+		// One-shot log lines: what the readback saw (the first 4 of each outcome).
+		static volatile LONG g_rbPsHit, g_rbPsMiss, g_rbVsHit, g_rbVsMiss;
+		if (vs != UF_NONE && IsModelProg(vs) && ps == UF_NONE)
+		{
+			ID3D11PixelShader* bps = nullptr;
+			c->PSGetShader(&bps, nullptr, nullptr);
+			if (bps)
+			{
+				const int q = MarkLookup(bps);
+				if (q != UF_NONE && IsModelProg(q) && g_stage[q] == VPUNIT_STAGE_PS)
+				{
+					s->ps = (uint8_t)q;
+					ps = (uint8_t)q;
+					if (InterlockedIncrement(&g_rbPsHit) <= 4)
+						ULOG("model_filter: readback: model VS %s with untracked PS %p: PS is the marked model program %s (taken)", g_short[vs], (void*)bps, g_short[q]);
+				}
+				else if (InterlockedIncrement(&g_rbPsMiss) <= 4)
+					ULOG("model_filter: readback: model VS %s with untracked PS %p: not a marked model program (MarkLookup %d)", g_short[vs], (void*)bps, q);
+				bps->Release();
+			}
+		}
+		if (ps != UF_NONE && IsModelProg(ps) && vs == UF_NONE)
+		{
+			ID3D11VertexShader* bvs = nullptr;
+			c->VSGetShader(&bvs, nullptr, nullptr);
+			if (bvs)
+			{
+				const int q = MarkLookup(bvs);
+				if (q != UF_NONE && IsModelProg(q) && g_stage[q] == VPUNIT_STAGE_VS)
+				{
+					s->vs = (uint8_t)q;
+					vs = (uint8_t)q;
+					if (InterlockedIncrement(&g_rbVsHit) <= 4)
+						ULOG("model_filter: readback: model PS %s with untracked VS %p: VS is the marked model program %s (taken)", g_short[ps], (void*)bvs, g_short[q]);
+				}
+				else if (InterlockedIncrement(&g_rbVsMiss) <= 4)
+					ULOG("model_filter: readback: model PS %s with untracked VS %p: not a marked model program (MarkLookup %d)", g_short[ps], (void*)bvs, q);
+				bvs->Release();
+			}
+		}
+		// [Renderer] ServerGreatRiverFacilities: the EXE's shadow pass for the facility mesh the server has taken over
+		// still uses the old instance rows (the bridge would leave its shadow at the plot centre). Drop the shadow-mask
+		// draw of that mesh (its IB/VB were noted when its colour draw was dropped); only while the identity set is the
+		// small facility-only one. The bridge casts no EXE shadow then; all other landmarks keep theirs.
+		if (vs != UF_NONE && ps != UF_NONE && IsModelProg(vs) && IsModelProg(ps) &&
+		    g_mMaskPair[vs - UF_MODEL0][ps - UF_MODEL0] && FacilityOnlySet() && (g_mDropBits & VPMODE_LANDMARKS))
+		{
+			ID3D11Buffer* mib = nullptr;
+			ID3D11Buffer* mvb = nullptr;
+			UINT mstride = 0, moff = 0;
+			DXGI_FORMAT mfmt = DXGI_FORMAT_UNKNOWN;
+			c->IAGetIndexBuffer(&mib, &mfmt, nullptr);
+			c->IAGetVertexBuffers(0, 1, &mvb, &mstride, &moff);
+			const bool taken = IsTakenOverMesh(mib, mvb);
+			if (mib) mib->Release();
+			if (mvb) mvb->Release();
+			if (taken)
+			{
+				s->seen[vs]++;
+				s->seen[ps]++;
+				s->dropped[vs]++;
+				s->dropped[ps]++;
+				static volatile LONG maskDropsLogged;
+				if (InterlockedIncrement(&maskDropsLogged) <= 4)
+					ULOG("model_filter: shadow: dropped the mask pass of the taken-over facility mesh (VS %s PS %s)", g_short[vs], g_short[ps]);
+				return true;
+			}
+		}
 		if (vs != UF_NONE) s->seen[vs]++;
 		if (ps != UF_NONE) s->seen[ps]++;
 		const uint8_t cls = vs != UF_NONE && ps != UF_NONE && IsModelProg(vs) && IsModelProg(ps) ? g_mPairCls[vs - UF_MODEL0][ps - UF_MODEL0] : (uint8_t)VPMODEL_CLASS_NONE;

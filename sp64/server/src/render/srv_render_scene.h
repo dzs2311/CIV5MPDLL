@@ -36,6 +36,8 @@
 #include "c5r/heightfield/heightfield.h"
 #include <memory>
 
+namespace srvrender { namespace greatriver { struct RiverPlan; } }
+
 namespace srvrender {
 
 // ---- The overlay (epic 0167, issue 3704; research/05-graphics-composition/overlay-system.md 4, 5 and 10) ----------------
@@ -959,6 +961,12 @@ private:
 	uint32_t m_greatRiverKey = 0xFFFFFFFFu, m_greatRiverFieldSeq = 0xFFFFFFFFu;
 	uint32_t m_greatRiverStockRevision = 0;
 	uint32_t m_greatRiverMask = 0xFFFFFFFFu;
+	uint32_t m_greatRiverRillMask = 0xFFFFFFFFu;
+	// Last solved plan, kept only to refresh bank/rill decals on an
+	// improvement-only change when bank decals are enabled. Water geometry and
+	// terrain still invalidate on the core mask, load, stock revision and shore changes above.
+	std::shared_ptr<greatriver::RiverPlan> m_greatRiverPlan;
+	bool m_greatRiverLakeBanks = false;
 	// The live-terrain step overwrites the height field's material layer around a
 	// changed plot (city founding, feature change...). That wipes the lake-shore bank
 	// material painted on the Great River plots, so the shore must be painted again

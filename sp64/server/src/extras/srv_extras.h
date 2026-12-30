@@ -17,6 +17,10 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -220,6 +224,129 @@ inline void SetBridgePlacer(std::shared_ptr<const BridgePlacer> p)
 inline std::shared_ptr<const BridgePlacer> GetBridgePlacer()
 {
 	BridgePlacerSlotData& s = BridgePlacerSlotRaw();
+	std::lock_guard<std::mutex> lk(s.mx);
+	return s.placer;
+}
+
+// ---- [Renderer] ServerGreatRiverFacilities: the Great River facilities on the river's own cross-section -------------
+// The server's model layer draws the Great River facilities (the SPGR_*.gr2 bridges) from the EXE's tapped landmark
+// rows. The render scene publishes a placer built from the FINAL river plan (BankSection: centre, normal, leftHalf,
+// rightHalf). For each tapped instance row block (row vectors, row 3 the origin) the placer returns new rows: the
+// instance is moved to the bank-to-bank midpoint of the nearest main-channel section, turned about Z so its local X
+// (the bridge axis) lies on the section's normal, and its local X scaled so the three-arch span (22.506 at scale 1)
+// spans the water width. Z stays the EXE's; the bridge ends are meant to sit in the ground. The scale is clamped
+// (0.55..1.35) so a taper/end section cannot collapse the bridge. No section within 48 units: rows unchanged.
+struct GreatRiverFacilitySection { float cx = 0, cy = 0, nx = 1, ny = 0, leftHalf = 0, rightHalf = 0; };
+struct GreatRiverFacilityPlaceResult
+{
+	bool moved = false;
+	bool noSection = false;
+	float scaleX = 1.0f, yawDeg = 0, shift = 0, distance = 0, width = 0, targetX = 0, targetY = 0;
+	float rows[16] = {};
+};
+class GreatRiverFacilityPlacer
+{
+public:
+	virtual ~GreatRiverFacilityPlacer() {}
+	virtual GreatRiverFacilityPlaceResult place(const float rowsIn[16]) const = 0;
+	virtual uint64_t generation() const = 0;
+};
+class GreatRiverFacilitySections : public GreatRiverFacilityPlacer
+{
+public:
+	static constexpr float kArchSpan = 22.506f;   // the model's three-arch span at local X scale 1
+	static constexpr float kMinScale = 0.55f, kMaxScale = 1.35f, kMaxDistance = 48.0f;
+	GreatRiverFacilitySections(std::vector<GreatRiverFacilitySection> sections, uint64_t gen)
+		: m_sections(std::move(sections)), m_gen(gen) {}
+	GreatRiverFacilityPlaceResult place(const float rowsIn[16]) const override
+	{
+		GreatRiverFacilityPlaceResult r;
+		if(!rowsIn)
+			return r;
+		std::memcpy(r.rows, rowsIn, sizeof(r.rows));
+		for(int k = 0; k < 16; ++k)
+			if(!std::isfinite(rowsIn[k]))
+				return r;
+		const float ox = rowsIn[12], oy = rowsIn[13];
+		float best = 1e30f;
+		const GreatRiverFacilitySection* bs = nullptr;
+		for(const GreatRiverFacilitySection& s : m_sections)
+		{
+			const float dx = s.cx - ox, dy = s.cy - oy;
+			const float d2 = dx * dx + dy * dy;
+			if(d2 < best) { best = d2; bs = &s; }
+		}
+		if(!bs)
+		{
+			r.noSection = true;
+			return r;
+		}
+		r.distance = (float)std::sqrt(best);
+		if(r.distance > kMaxDistance)
+		{
+			r.noSection = true;
+			return r;
+		}
+		const float width = bs->leftHalf + bs->rightHalf;
+		if(!(width > 1.0f))
+		{
+			r.noSection = true;
+			return r;
+		}
+		r.width = width;
+		r.scaleX = (std::min)(kMaxScale, (std::max)(kMinScale, width / kArchSpan));
+		// the bank-to-bank midpoint (left = +normal, right = -normal)
+		const float off = (bs->leftHalf - bs->rightHalf) * 0.5f;
+		const float tx = bs->cx + bs->nx * off, ty = bs->cy + bs->ny * off;
+		r.targetX = tx; r.targetY = ty;
+		const float yaw = (float)std::atan2((double)bs->ny, (double)bs->nx);
+		const float c = (float)std::cos(yaw), s = (float)std::sin(yaw);
+		r.yawDeg = yaw * 180.0f / 3.14159265358979323846f;
+		float q[16];
+		std::memcpy(q, rowsIn, sizeof(q));
+		for(int j = 0; j < 4; ++j)   // local X (row 0) times the water-width scale
+			q[j] *= r.scaleX;
+		for(int i = 0; i < 3; ++i)   // world rows turned about Z (row vectors: R' = R Rz)
+		{
+			const float a = q[4 * i], b = q[4 * i + 1];
+			q[4 * i] = a * c - b * s;
+			q[4 * i + 1] = a * s + b * c;
+		}
+		q[12] = tx; q[13] = ty;   // row 3: the origin on the river centre; its Z (q[14]) stays the EXE's
+		std::memcpy(r.rows, q, sizeof(q));
+		r.shift = (float)std::sqrt((tx - ox) * (tx - ox) + (ty - oy) * (ty - oy));
+		r.moved = true;
+		return r;
+	}
+	uint64_t generation() const override { return m_gen; }
+private:
+	std::vector<GreatRiverFacilitySection> m_sections;
+	uint64_t m_gen = 0;
+};
+struct GreatRiverFacilityPlacerSlotData
+{
+	std::mutex mx;
+	std::shared_ptr<const GreatRiverFacilityPlacer> placer;
+};
+inline GreatRiverFacilityPlacerSlotData& GreatRiverFacilityPlacerSlotRaw()
+{
+	static GreatRiverFacilityPlacerSlotData s;
+	return s;
+}
+inline void SetGreatRiverFacilityPlacer(std::shared_ptr<const GreatRiverFacilityPlacer> p)
+{
+	GreatRiverFacilityPlacerSlotData& s = GreatRiverFacilityPlacerSlotRaw();
+	std::lock_guard<std::mutex> lk(s.mx);
+	s.placer = std::move(p);
+}
+inline void PublishGreatRiverFacilitySections(std::vector<GreatRiverFacilitySection> sections)
+{
+	static std::atomic<uint64_t> gen{0};
+	SetGreatRiverFacilityPlacer(std::make_shared<GreatRiverFacilitySections>(std::move(sections), ++gen));
+}
+inline std::shared_ptr<const GreatRiverFacilityPlacer> GetGreatRiverFacilityPlacer()
+{
+	GreatRiverFacilityPlacerSlotData& s = GreatRiverFacilityPlacerSlotRaw();
 	std::lock_guard<std::mutex> lk(s.mx);
 	return s.placer;
 }
