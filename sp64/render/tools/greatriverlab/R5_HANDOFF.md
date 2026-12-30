@@ -428,3 +428,24 @@ python sp64/server/build_server.py --src sp64/interfaces `
   `server.exe`；旧 B 构建 `C78FB3D9…` 备份 `server.exe.bak_before_yaw_20261230_115530`；
   SQL/modinfo/SP64Options.ini 未变；`river-ship-trace.enable` 已删除。
 - **仍待游戏内验收**：模型恢复显示、旗子与模型同步、弯道/掉头观感；长多弯路线仍无路线感知时间扭曲。
+
+### 2026-12-30 12:06 root 平滑（alpha-beta，不拉中心线）
+
+- 依据用户要求“船移动光滑，中心线无所谓”：在 `e18fd1b7` yaw-only 基础上给 root 加
+  alpha-beta 预测-校正（α=0.5、β=0.15、传送阈值 30、`hasRoot=false` 复位），只平滑 stock root，
+  不投影到走廊；yaw/scale 不变；onRiver 时 rootZ 仍取走廊水面高程，`animating()` 加 ab 收敛判断。
+- 离线对比工具：`r5_ship_motion_lab.py`（真实 trace，60 fps；hold/interp10/follow300/ema15/ab + old B 基线；
+  图/动图 `BuildTemp/RiverScene/stage5-trace-view/root_lab/`）与 `r5_ship_synth_lab.py`
+  （10 个合成压力场景，`BuildTemp/RiverScene/stage5-trace-view/synth_lab/`），
+  第二份真实 trace 3 个单位结果在 `BuildTemp/RiverScene/stage5-trace-view/second_trace/`。
+  报告：`R5_STAGE5B_ROOT_MOTION_REPORT.md`。
+- 关键结果（主 trace，60 fps）：ab 同步误差 0.69/1.31/4.37（平均/p90/max，old B 4.45/12.95/16.92，
+  hold 0.66/1.53/4.47）；单帧步长 p99 6.43（hold 6.86），>6/>7/>8 帧数 15/5/2（hold 25/7/5），
+  加速度 p90 6780（hold 9399）；max 步长 10.80 略高于 hold 9.17（18.34 s 追平）。
+  合成 coarse_20ms 卡顿 1 vs hold 62；burst_gap 加速度峰值 16895 vs hold 31957。
+- 构建/部署：主工作区当前树（含另一位 agent 的 stage3 岸滩未提交渲染改动）构建
+  `BuildTemp/RiverScene/stage5-root-ab-server`，release SHA-256
+  `8A919C4864403A2DB4CC261A1CC25B9679B54B3C0073F3B4AECAAD0A2F890DCD`；12:08:45 部署；
+  旧 stage3-meadow `3E424F7D…` 备份 `server.exe.bak_before_rootab_20261230_120610`；中间构建 `A6BC0474…` 备份 `server.exe.bak_before_rootab2_20261230_120845`。
+  lab 回放：锚点 26/26、水边净空 356、共享边 7/7、共享岸边 34、最大面积 30.56，与之前一致。
+- **仍待实机验收**：旗子/模型同步、长多弯是否落后、到港小落点、18.3 s 跳变处的观感。

@@ -83,3 +83,17 @@
   stock root 移开；真实 trace 中模型输出与 stock root 平均 3.24、最大 15.7，走廊距离 14–33。
   模型不在单位位置，看起来就是“下大河不显示模型”。
 - 修复：本报告第 4 节的 yaw-only——root 永不覆盖（= stock root = 旗子位置），只改 yaw 和 scale。
+
+## 6. 后续（2026-12-30 12:06）：root 不再逐帧跳，加 alpha-beta 平滑
+
+- 实机/离线确认 yaw-only 的 root = stock root（旗子同步），但 stock root 记录有台阶
+  （真实 trace 移动中 p99 3.40、最大 7.37 单位）；用户要求“船移动光滑，中心线无所谓”。
+- 在 `e18fd1b7` 基础上增加 alpha-beta（α=0.5、β=0.15）预测-校正：只平滑 stock root，
+  不投影到走廊；yaw/scale 不变；首帧/传送（step≥30）snap，`hasRoot=false` 复位；
+  `animating()` 在 ab 未收敛时请求下一帧。实现于 `srv_unit_great_river_scale.cpp`。
+- 离线验证与全部数字见 `R5_STAGE5B_ROOT_MOTION_REPORT.md`：60 fps 下同步误差
+  0.69/1.31/4.37（平均/p90/max；old B 4.45/12.95/16.92，hold 0.66/1.53/4.47），
+  加速度 p90 6780（hold 9399），>6/>7/>8 步长帧数 15/5/2（hold 25/7/5）。
+- 构建/部署：`stage5-root-ab-server`，SHA-256
+  `8A919C4864403A2DB4CC261A1CC25B9679B54B3C0073F3B4AECAAD0A2F890DCD`，12:08:45 部署；
+  旧 stage3-meadow `3E424F7D…` 备份 `server.exe.bak_before_rootab_20261230_120610`；中间构建 `A6BC0474…` 备份 `server.exe.bak_before_rootab2_20261230_120845`。

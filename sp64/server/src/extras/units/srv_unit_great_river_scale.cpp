@@ -27,6 +27,9 @@ const float kEaseMs = 300.0f;              // entering or leaving the river: eas
 const float kBlendTime = 0.30f;            // entering/leaving the river: time-based blend (s)
 const float kYawRate = 200.0f * 0.017453292519943295f; // maximum ship yaw rate (rad/s); 180 deg takes ~0.9 s
 const float kSFollow = 200.0f;             // arc-length follow speed used only for the yaw target (world units/s)
+const float kAbAlpha = 0.5f;               // root alpha-beta filter: position correction per frame
+const float kAbBeta = 0.15f;               // root alpha-beta filter: velocity correction per frame
+const float kRootTeleport = 30.0f;         // a stock-root jump larger than this snaps the filter (teleport / re-root)
 const float kAcquireMargin = 40.0f;        // root-to-corridor tolerance at acquisition (beyond the half width)
 const char* const kGreatRiverFeature = "FEATURE_SP_GREAT_RIVER";
 
@@ -271,14 +274,21 @@ public:
 		const bool boat = r.domain == 0 /* DOMAIN_SEA */ || (r.flags & cu::kFlagEmbarked) != 0;
 		const bool alive = (r.flags & (cu::kFlagDead | cu::kFlagDelayedDeath)) == 0;
 		const bool onRiver = OnGreatRiver(r);
+		// An earlier extra (ShipsMoored, ...) may already have placed the root;
+		// respect its slot/heading instead of smoothing the stock root over it.
+		const bool rootTaken = io.root;
 		const float dt = (st.lastMs >= 0.0 && m_now >= st.lastMs)
 		                     ? clampf(static_cast<float>((m_now - st.lastMs) / 1000.0), 0.0f, 0.1f)
 		                     : 0.0f;
 		st.lastMs = m_now;
 
-		// The ship's ROOT is never overridden: it stays at the stock root, the same
-		// position the unit flag uses, so the flag and the model cannot drift apart.
-		// The root's motion is only used for the corridor target and the yaw.
+		// The ship's ROOT comes from the stock root, the same position the unit flag
+		// uses, so the flag and the model cannot drift apart. The stock root arrives
+		// as a stepped stream, so an alpha-beta predictor
+		// (a=0.5, b=0.15) turns it into a smooth root: it predicts the next record
+		// from the current velocity (almost no lag) and corrects when a new record
+		// arrives. The corridor is used only for the heading/arc length, never to
+		// pull the root to the centreline.
 		float stepDist = 0.0f;
 		const bool hadRoot = st.haveRoot;
 		if(u.hasRoot)
@@ -297,6 +307,41 @@ public:
 			st.lastRootX = u.rootX;
 			st.lastRootY = u.rootY;
 			st.haveRoot = true;
+			if(boat && alive)
+			{
+				if(rootTaken)
+				{
+					st.haveAb = false;
+					st.abVX = 0.0f;
+					st.abVY = 0.0f;
+				}
+				else
+				{
+					const bool teleport = hadRoot && stepDist >= kRootTeleport;
+					if(!st.haveAb || teleport)
+					{
+						st.haveAb = true;
+						st.abX = u.rootX;
+						st.abY = u.rootY;
+						st.abVX = 0.0f;
+						st.abVY = 0.0f;
+					}
+					else
+					{
+						const float px = st.abX + st.abVX * dt;
+						const float py = st.abY + st.abVY * dt;
+						const float ex = u.rootX - px;
+						const float ey = u.rootY - py;
+						st.abX = px + kAbAlpha * ex;
+						st.abY = py + kAbAlpha * ey;
+						if(dt > 1e-5f)
+						{
+							st.abVX += kAbBeta * ex / dt;
+							st.abVY += kAbBeta * ey / dt;
+						}
+					}
+				}
+			}
 		}
 		else
 		{
@@ -310,10 +355,13 @@ public:
 			st.blendTarget = 0.0f;
 			st.riverActive = false;
 			st.lost = false;
+			st.haveAb = false;
+			st.abVX = 0.0f;
+			st.abVY = 0.0f;
 		}
 
 		// Only Great River plots use the river heading; entering/leaving is a short
-		// time-based blend (never a position blend, never a root move).
+		// time-based blend (the root always comes from the alpha-beta filter).
 		if(boat && alive && u.hasRoot && onRiver)
 		{
 			st.riverActive = true;
@@ -326,7 +374,7 @@ public:
 		else if(st.blendCur > st.blendTarget)
 			st.blendCur = (std::max)(st.blendTarget, st.blendCur - (kBlendTime > 1e-6f ? dt / kBlendTime : 1.0f));
 
-		// Corridor arc length is used ONLY for the yaw target.  The root stays put.
+		// Corridor arc length is used ONLY for the yaw target; the root is not pulled to it.
 		CorridorHit hit;
 		CorridorPoint cp;
 		bool haveCorridor = false;
@@ -409,12 +457,11 @@ public:
 			st.haveTarget = false;
 		}
 
-		// Yaw only: the corridor tangent on a Great River plot, the stock facing
-		// elsewhere; blended over kBlendTime and rate-limited to kYawRate.  There is
-		// no root override and no departure snap: the ship starts at its stock facing
-		// and turns at the limit.
+		// Heading: the corridor tangent on a Great River plot, the stock facing
+		// elsewhere; blended over kBlendTime and rate-limited to kYawRate. There is
+		// no departure snap: the ship starts at its stock facing and turns at the limit.
 		const float stockYaw = cu::facingYaw(u.facing);
-		if(boat && alive && u.hasRoot && st.riverActive)
+		if(boat && alive && u.hasRoot && st.riverActive && !rootTaken)
 		{
 			float yawTarget = stockYaw;
 			if(haveCorridor && cp.valid)
@@ -433,6 +480,24 @@ public:
 			st.yawCur += clampf(diff, -maxStep, maxStep);
 			io.heading = true;
 			io.yaw = st.yawCur;
+			st.active = true;
+		}
+
+		// Smooth root: the flag keeps the stock root; the model root is the
+		// alpha-beta prediction of it. On a Great River plot the root sits on the
+		// local water surface (same as the old river projection); off-river the
+		// normal terrain height applies. A teleport / re-root snaps in the block
+		// above, a dock (hasRoot false) hands the ship back to the 5A anchor.
+		if(boat && alive && u.hasRoot && st.haveAb && !rootTaken)
+		{
+			io.root = true;
+			io.rootX = st.abX;
+			io.rootY = st.abY;
+			if(onRiver && cp.valid)
+			{
+				io.rootZ = cp.z;
+				io.riverWater = true;
+			}
 			st.active = true;
 		}
 
@@ -469,6 +534,9 @@ public:
 			const UnitState& s = kv.second;
 			if(EvalAt(s, m_now) != s.target)
 				return true;
+			if(s.haveAb && (std::hypot(s.abX - s.lastRootX, s.abY - s.lastRootY) > 0.02f ||
+			                std::hypot(s.abVX, s.abVY) > 0.5f))
+				return true;   // the root still glides toward the latest stock record
 			if(!s.active)
 				continue;
 			// The yaw's arc-length, blend and heading keep changing between position
@@ -502,6 +570,9 @@ private:
 		bool haveMove = false;    // a real movement vector was seen
 		float moveX = 0, moveY = 0;
 		bool riverActive = false; // on the river (or was, during this move): apply the river heading
+		bool haveAb = false;      // the root alpha-beta filter is initialized
+		float abX = 0, abY = 0;   // smoothed root
+		float abVX = 0, abVY = 0; // its velocity (world units/s)
 		int corridorPath = -1;    // locked corridor path (-1: none)
 		bool haveTarget = false;
 		float targetS = 0;        // target arc length from the root projection
