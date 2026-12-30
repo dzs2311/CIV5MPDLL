@@ -690,6 +690,10 @@ static_assert(sizeof(VPShellOverlaySlot) == 336, "layout");
    the mask pairs only while it latches both bits, and flags each shadow-tap slot copied under that latch
    (VPSHD_SLOT_UNIT_MASK_DROPPED, shell_shadow_tap.h), so the server adds its own units' mask exactly to those frames. */
 #define VPMODE_UNIT_SHADOWS 0x10u
+// [Renderer] ServerGreatRiverFacilities: an identity-set key's marker (never a mode-word bit; VPMODE_KNOWN stays
+// 0x1F). Set on the SPGR_* landmark keys the server may place and shadow; lets the compositor drop and record only
+// those meshes' shadow-mask passes when ServerLandmarks = 1 as well.
+#define VPMODE_FACILITY 0x20u
 #define VPMODE_KNOWN 0x1Fu      /* bits 5-31 are 0 */
 
 #pragma pack(push, 8)

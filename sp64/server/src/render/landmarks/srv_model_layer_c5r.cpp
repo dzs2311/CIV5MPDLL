@@ -222,9 +222,9 @@ uint64_t KeepId(bool cpu, uint32_t file, uint32_t part, const WireKey* key, Mate
 
 bool KeepMaterial(Material m) { return m == Material::Single || m == Material::Instanced || m == Material::Blocks; }
 
-// [Renderer] ServerGreatRiverFacilities: the Great River mod's own facility art. The bridge models are the
-// SPGR_*.gr2 files (Art/SPGR_Stone.gr2 today); anything else stays with the game.
-static bool IsGreatRiverFacilityFile(const ModelFile& mf)
+// [Renderer] ServerGreatRiverFacilities: the old filename convention, a fallback only for a database without the
+// SP_GreatRiverFacilities marker table (older Great River builds). New facilities are listed in that table.
+static bool IsGreatRiverFacilityFileByPrefix(const ModelFile& mf)
 {
 	static const char kPrefix[] = "spgr_";
 	if(mf.gr2.size() < sizeof(kPrefix) - 1)
@@ -257,6 +257,7 @@ public:
 		c5m::Error e;
 		if(!m_db.open(c5r::gamefs::toUtf8(dbPath), &e))
 			return c5r::Status::fail(c5r::Err::Io, "the database copy '" + c5r::gamefs::toUtf8(dbPath) + "': " + e.what);
+		ReadFacilityMarker();
 		c5r::gamefs::GameFiles::Options fo;
 		fo.extraLooseRoots = o.looseRoots;
 		C5R_TRY(m_files.open(o.install, fo));
@@ -266,6 +267,15 @@ public:
 		C5R_TRY(m_index->build());
 		addCpuTextureNames(*m_index);   // ticket 4879: the bridge's maps (no library file names them)
 		C5R_TRY(m_programs.open(o.exe));
+		if(o.greatriverFacilities)
+		{
+			const c5r::Status ms = m_programs.openMask(o.exe);
+			if(ms.ok())
+				RNote("models: Great River facility shadow mask: material 4 pass 1 programs loaded (VS 88c2b7d4 + PS e12e9eaf)");
+			else
+				RNote("LOUD: models: the Great River facility shadow mask programs are unavailable (%s); the facilities keep their "
+				      "colour pass and cast no server shadow", ms.str().c_str());
+		}
 		// ticket 4882: the PS inputs the EXE supplies itself (t2-t6, t9), from the same install
 		C5R_TRY(m_inputs.open(m_files));
 		// the sources that use each file (a skinned part's bit comes from it)
@@ -274,9 +284,18 @@ public:
 			if(m.file >= 0 && (size_t)m.file < m_fileSources.size())
 				m_fileSources[(size_t)m.file].insert(SourceOf(m.source));
 		m_prepared.assign(m_lib.files().size(), false);
-		// The facilities scope takes over only the Great River facility models (SPGR_*.gr2); every other landmark
-		// stays in the game's hands (landmarks = false). With ServerLandmarks = 1 the full landmark layer stays.
+		// [Renderer] ServerGreatRiverFacilities owns the SPGR_* models. With ServerLandmarks = 0 only they are taken
+		// over; with ServerLandmarks = 1 every other landmark is taken over as well, while the SPGR_* files still
+		// follow ServerGreatRiverFacilities alone (off: they stay with the EXE).
 		m_facilitiesOnly = o.greatriverFacilities && !o.landmarks;
+		m_greatriverFacilities = o.greatriverFacilities;
+		m_landmarksOnly = o.landmarks && !o.greatriverFacilities;
+		RNote("models: scope: cities=%d landmarks=%d greatriver_facilities=%d; Great River facilities are %s (marker %s); "
+		      "other landmarks are %s",
+		      o.cities ? 1 : 0, o.landmarks ? 1 : 0, o.greatriverFacilities ? 1 : 0,
+		      m_greatriverFacilities ? "server-drawn by ID47" : "left with the EXE",
+		      m_facilityMarker ? "table SP_GreatRiverFacilities" : "legacy SPGR_* prefix",
+		      o.landmarks ? "server-drawn" : "left with the EXE");
 		{
 			// ticket 0845: DIAGNOSTIC only (no config or options key): "1" restores R5's old rule for CPU-built records
 			char v[8] = {};
@@ -304,6 +323,45 @@ public:
 		m_deviceOk = true;
 		return c5r::Status::Ok();
 	}
+	// [Renderer] ServerGreatRiverFacilities: which GR2s are the Great River facilities. The marker table
+	// (SP_GreatRiverFacilities.Model, one GR2 base name per row) is authoritative when present; only a database without
+	// that table falls back to the legacy SPGR_* prefix. An existing but empty table marks no facility.
+	bool IsFacilityFile(const ModelFile& mf) const
+	{
+		return m_facilityMarker ? m_facilityFiles.count(mf.gr2) != 0 : IsGreatRiverFacilityFileByPrefix(mf);
+	}
+	void ReadFacilityMarker()
+	{
+		m_facilityFiles.clear();
+		m_facilityMarker = false;
+		std::vector<c5m::DbRow> found;
+		c5m::Error e;
+		const bool hasTable = m_db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='SP_GreatRiverFacilities'", found, &e) &&
+		                      !found.empty();
+		if(!hasTable)
+		{
+			RNote("models: Great River facility marker table SP_GreatRiverFacilities is absent; using the legacy SPGR_* filename convention");
+			return;
+		}
+		std::vector<c5m::DbRow> rows;
+		c5m::Error re;
+		if(!m_db.rows("SP_GreatRiverFacilities", {"Model"}, rows, &re))
+		{
+			RNote("LOUD: models: the SP_GreatRiverFacilities marker table cannot be read (%s); using the legacy SPGR_* filename convention",
+			      re.what.c_str());
+			return;
+		}
+		m_facilityMarker = true;
+		for(const c5m::DbRow& row : rows)
+		{
+			if(row.empty() || row[0].null)
+				continue;
+			const std::string name = c5m::basename_lower(row[0].text);
+			if(!name.empty())
+				m_facilityFiles.insert(name);
+		}
+		RNote("models: Great River facility marker: %u GR2 name(s) from SP_GreatRiverFacilities", (unsigned)m_facilityFiles.size());
+	}
 	bool prepare(double budgetMs) override
 	{
 		if(!m_deviceOk || m_next >= m_prepared.size())
@@ -315,7 +373,12 @@ public:
 			const uint32_t f = (uint32_t)m_next++;
 			if(!m_lib.files()[f].ok)
 				continue;
-			if(m_facilitiesOnly && !IsGreatRiverFacilityFile(m_lib.files()[f]))
+			if(m_facilitiesOnly && !IsFacilityFile(m_lib.files()[f]))
+				continue;
+			// [Renderer] ServerGreatRiverFacilities: the facility switch owns the SPGR_* files. With ServerLandmarks = 1
+			// and ServerGreatRiverFacilities = 0 the full landmark layer takes every other landmark and leaves the
+			// Great River facilities with the EXE, so the facility switch alone decides who draws them.
+			if(m_landmarksOnly && IsFacilityFile(m_lib.files()[f]))
 				continue;
 			const c5r::Status st = PrepareFile(m_renderer, f, HasPrepare<ModelRenderer>());
 			if(st.ok())
@@ -337,7 +400,9 @@ public:
 		{
 			if(!m_prepared[f])
 				continue;
-			if(m_facilitiesOnly && !IsGreatRiverFacilityFile(m_lib.files()[f]))
+			if(m_facilitiesOnly && !IsFacilityFile(m_lib.files()[f]))
+				continue;
+			if(m_landmarksOnly && IsFacilityFile(m_lib.files()[f]))
 				continue;
 			const ModelFile& mf = m_lib.files()[f];
 			for(uint32_t p = 0; p < mf.layout.parts.size(); ++p)
@@ -345,10 +410,11 @@ public:
 				const WireKey* k = m_index->key(f, p);
 				if(!k)
 					continue;
-				KeyInfo ki;
-				ki.key = Wire(*k);
-				ki.family = FamilyOf(mf.cls);
-				ki.skinned = mf.layout.parts[p].skinned;
+			KeyInfo ki;
+			ki.key = Wire(*k);
+			ki.family = FamilyOf(mf.cls);
+			ki.skinned = mf.layout.parts[p].skinned;
+			ki.facility = m_greatriverFacilities && IsFacilityFile(mf);
 				// one entry per source using the file: a skinned part used by a city source and a landmark row becomes a
 				// conflict in BuildIdentitySet and stays with the EXE
 				const std::set<KeySource>& src = m_fileSources[f];
@@ -498,7 +564,10 @@ public:
 			s.cpuItems.swap(drawable);
 		}
 		placeBridges(s);   // ticket 0808: under RoadLayout, the EXE's bridges onto our roads' crossings
-		placeGreatRiverFacilities(s);   // [Renderer] ServerGreatRiverFacilities: the SPGR_* bridge on the river's section
+		// [Renderer] ServerGreatRiverFacilities: with ID47 on, the SPGR_* bridge is placed on the river section in both
+		// the facility-only and the full landmark layer. With ID47 off it keeps the EXE's own pose and shadow.
+		if(m_greatriverFacilities)
+			placeGreatRiverFacilities(s);
 		checkMissed(f, s);   // ticket 0789: the residual flash of the frame drawn before this tap
 		// ticket 0789: the keys this tap DROPPED (the offline stand-in for the published sets, R5), and the classes it
 		// dropped (with the header's latch: the offline stand-in for the server's mode bits)
@@ -769,6 +838,60 @@ public:
 			}
 		}
 		return s;
+	}
+	bool drawFacilityShadowMask(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, uint32_t w, uint32_t h,
+	                            const float* shadowMatrix0, FacilityShadowReport* out) override
+	{
+		FacilityShadowReport local;
+		if(!out)
+			out = &local;
+		*out = FacilityShadowReport();
+		if(!m_greatriverFacilities)
+			return false;   // ID47 off: the bridge keeps the EXE's own pose and shadow
+		if(!m_deviceOk || !ctx || !rtv || !shadowMatrix0 || !w || !h)
+		{
+			out->why = "no device, target, size or ShadowMatrix0";
+			return false;
+		}
+		if(!m_renderer.maskReady())
+		{
+			m_grShadowErrors++;
+			if(m_grShadowErrors <= 4)
+				RNote("LOUD: models: the Great River facility shadow mask is unavailable: %s",
+				      m_programs.maskError().empty() ? "mask programs not ready" : m_programs.maskError().c_str());
+			out->why = m_programs.maskError().empty() ? "mask programs not ready" : m_programs.maskError();
+			return false;
+		}
+		c5r::landmarks::FacilityMaskReport rep;
+		const std::unordered_set<std::string>* marked = m_facilityMarker ? &m_facilityFiles : nullptr;
+		const c5r::Status s = m_renderer.drawFacilityMask(ctx, m_scene, 0, rtv, w, h, shadowMatrix0, marked, &rep);
+		if(!s.ok())
+		{
+			m_grShadowErrors++;
+			if(m_grShadowErrors <= 4)
+				RNote("LOUD: models: the Great River facility shadow mask failed: %s", s.str().c_str());
+			out->why = s.str();
+			return false;
+		}
+		out->items = rep.items;
+		out->drawn = rep.drawn;
+		out->instances = rep.instances;
+		out->why = rep.problem;
+		if(rep.drawn)
+		{
+			m_grShadowFrames++;
+			m_grShadowDraws += rep.drawn;
+			m_grShadowInstances += rep.instances;
+			if(m_grShadowSaid < 4)
+			{
+				m_grShadowSaid++;
+				RNote("models: great river facility shadow mask: %u items, %llu instances, %u draws; cb1 vs=%u ps=%u rows=%u "
+				      "threshold=%.4f (scene frame %llu; ShadowMatrix0; the unit shadow merge adds it)",
+				      rep.items, (unsigned long long)rep.instances, rep.drawn, rep.vsCb, rep.psCb, rep.cbRows, rep.threshold,
+				      (unsigned long long)m_scene.frameSeq);
+			}
+		}
+		return rep.drawn != 0;
 	}
 	void clearScene() override
 	{
@@ -1173,7 +1296,7 @@ private:
 		for(const DrawItem& it : s.items)
 		{
 			if(it.material != Material::Instanced) continue;
-			if(it.file >= m_lib.files().size() || !IsGreatRiverFacilityFile(m_lib.files()[it.file])) continue;
+			if(it.file >= m_lib.files().size() || !IsFacilityFile(m_lib.files()[it.file])) continue;
 			if(!done.insert(std::make_pair(it.instRow, it.instanceCount)).second) continue;
 			for(uint32_t k = 0; k < it.instanceCount; ++k)
 			{
@@ -1551,7 +1674,13 @@ private:
 	size_t m_next = 0;
 	uint32_t m_prepareFailed = 0;
 	bool m_deviceOk = false;
-	bool m_facilitiesOnly = false;
+	bool m_facilitiesOnly = false;         // ID47 only: the marked Great River facilities
+	bool m_greatriverFacilities = false;   // ID47: the marked facilities are placed and cast the server shadow
+	bool m_landmarksOnly = false;          // ServerLandmarks = 1, ID47 = 0: all landmarks except the marked facilities
+	// [Renderer] ServerGreatRiverFacilities: the explicit marker (SP_GreatRiverFacilities.Model); when the table is
+	// present it is authoritative, and m_facilityFiles holds its lower-case GR2 base names
+	std::unordered_set<std::string> m_facilityFiles;
+	bool m_facilityMarker = false;
 	ModelScene m_scene;
 	bool m_haveScene = false;
 	// ticket 0709 / 0789: per pass (0 scene, 1 reflection) the store, the accepted tap's instances and camera and the
@@ -1621,6 +1750,9 @@ private:
 	uint64_t m_grGen = 0, m_grSeen = 0, m_grMoved = 0, m_grKept = 0, m_grNoSection = 0;
 	uint32_t m_grDetail = 0;
 	float m_grMaxShift = 0, m_grMaxYaw = 0, m_grMinScale = 1.0f, m_grMaxScale = 1.0f;
+	// [Renderer] ServerGreatRiverFacilities: the shadow-mask pass into the unit shadow merge
+	uint64_t m_grShadowFrames = 0, m_grShadowDraws = 0, m_grShadowInstances = 0, m_grShadowErrors = 0;
+	uint32_t m_grShadowSaid = 0;
 	bool m_wrapNoted[2] = {false, false};
 	uint64_t m_wrapTotal[2] = {0, 0}, m_unfitTotal[2] = {0, 0}, m_unfitFrames[2] = {0, 0};
 	int64_t m_unfitLoudQpc[2] = {0, 0};

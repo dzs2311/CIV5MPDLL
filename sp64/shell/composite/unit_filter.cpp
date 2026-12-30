@@ -62,8 +62,9 @@ static uint8_t g_mPairBit[VPMODEL_CLASSES];
 // [Renderer] ServerGreatRiverFacilities: the model's shadow-mask pair of the instanced landmarks (material 4, pass 1:
 // VS 88c2b7d4 + PS e12e9eaf, table indices 5 and 7). The server moves the Great River bridge instance; the EXE's
 // shadow pass still uses the old instance rows, so the bridge's mask draws are dropped once its colour mesh has been
-// taken over (the mesh's IB/VB are noted at the colour drop below). Only while the identity set is the small
-// facility-only one (1..16 keys); with the full landmark layer the EXE's shadows stay as before.
+// taken over (the mesh's IB/VB are noted at the colour drop below). The identity set's VPMODE_FACILITY marker names
+// the SPGR_* bridge keys, so this works in the facility-only scope and in the full landmark layer alike; every other
+// landmark mesh keeps the EXE's shadow.
 static uint8_t g_mMaskPair[VPMODEL_PROGRAMS][VPMODEL_PROGRAMS];
 static SRWLOCK g_takeoverMx = SRWLOCK_INIT;
 struct UfTakeoverMesh { ID3D11Buffer* ib; ID3D11Buffer* vb; };
@@ -1625,14 +1626,9 @@ static SetTable* volatile g_set;
 static SetTable* g_retire[8];
 static uint32_t g_retireAt[8];
 
-static bool FacilityOnlySet()
-{
-	const LONG n = g_set ? (LONG)g_set->count : 0;
-	return n > 0 && n <= 16;
-}
 static void NoteTakenOverMesh(ID3D11Buffer* ib, ID3D11Buffer* vb)
 {
-	if (!ib || !vb || !FacilityOnlySet()) return;
+	if (!ib || !vb) return;
 	AcquireSRWLockExclusive(&g_takeoverMx);
 	for (LONG i = 0; i < g_takeoverN; ++i)
 		if (g_takeoverMesh[i].ib == ib && g_takeoverMesh[i].vb == vb) { ReleaseSRWLockExclusive(&g_takeoverMx); return; }
@@ -2258,6 +2254,9 @@ static bool ModelDraw(ID3D11DeviceContext* c, UfCtx* s, const UfDrawArgs& a, uin
 		// 3. the identity set and the class's bit
 		const SetEntry* se = unhashed ? nullptr : SetLookup(key);
 		uint8_t setBits = se && (se->cls == VPMODEL_CLASS_NONE || se->cls == cls) ? se->bits : 0;
+		// [Renderer] ServerGreatRiverFacilities: the identity set's internal SPGR marker (VPMODE_FACILITY). Its mesh is
+		// recorded when the colour draw is dropped so only that mesh's shadow-mask pass is replaced, in both modes.
+		const bool facilityMarked = se && (se->bits & VPMODE_FACILITY) != 0;
 		// model_filter_set=all (TEST ONLY, the live P5 check without a server): every fully hashed key counts as in the set,
 		// under its class's bit (skinned: landmarks)
 		if (g_mSetAll && !unhashed) setBits = g_mPairBit[cls] ? g_mPairBit[cls] : (uint8_t)VPMODE_LANDMARKS;
@@ -2386,7 +2385,7 @@ static bool ModelDraw(ID3D11DeviceContext* c, UfCtx* s, const UfDrawArgs& a, uin
 		// the record
 		VPModelTapDraw& d = l->d[l->nd];
 		memset(&d, 0, sizeof(d));
-		d.key = key; d.cls = cls; d.bits = setBits;
+		d.key = key; d.cls = cls; d.bits = (uint8_t)(setBits & (VPMODE_CITIES | VPMODE_LANDMARKS));
 		d.flags = (uint8_t)((wantDrop ? VPMTAP_DRAW_DROPPED : 0) | (s->deferred == 1 ? VPMTAP_DRAW_DEFERRED : 0) |
 		                    (!inSet ? VPMTAP_DRAW_NOT_IN_SET : 0) | (!latched ? VPMTAP_DRAW_BIT_OFF : 0) | (unhashed ? VPMTAP_DRAW_UNHASHED : 0) |
 		                    (held ? VPMTAP_DRAW_HELD : 0));
@@ -2448,7 +2447,7 @@ static bool ModelDraw(ID3D11DeviceContext* c, UfCtx* s, const UfDrawArgs& a, uin
 		drop = wantDrop;
 		// [Renderer] ServerGreatRiverFacilities: remember the taken-over landmark mesh (IB/VB) so its EXE shadow-mask
 		// draws can be dropped too (the bridge is drawn by the server at the river section, not at the plot centre).
-		if (drop && cls == VPMODEL_CLASS_INST)
+		if (drop && cls == VPMODEL_CLASS_INST && facilityMarked)
 			NoteTakenOverMesh(g.ib, g.vb[0]);
 	} while (0);
 	if (!drop && !held)   // a held draw is counted as held (ticket 0788), not as a passed one
@@ -2730,10 +2729,10 @@ static bool DrawSlow(ID3D11DeviceContext* c, UfCtx* s, const UfDrawArgs& a)
 		}
 		// [Renderer] ServerGreatRiverFacilities: the EXE's shadow pass for the facility mesh the server has taken over
 		// still uses the old instance rows (the bridge would leave its shadow at the plot centre). Drop the shadow-mask
-		// draw of that mesh (its IB/VB were noted when its colour draw was dropped); only while the identity set is the
-		// small facility-only one. The bridge casts no EXE shadow then; all other landmarks keep theirs.
+		// draw of that mesh (its IB/VB were noted when its colour draw was dropped, only for VPMODE_FACILITY-marked
+		// SPGR keys). The bridge casts no EXE shadow then; all other landmarks keep theirs, in either landmark mode.
 		if (vs != UF_NONE && ps != UF_NONE && IsModelProg(vs) && IsModelProg(ps) &&
-		    g_mMaskPair[vs - UF_MODEL0][ps - UF_MODEL0] && FacilityOnlySet() && (g_mDropBits & VPMODE_LANDMARKS))
+		    g_mMaskPair[vs - UF_MODEL0][ps - UF_MODEL0] && (g_mDropBits & VPMODE_LANDMARKS))
 		{
 			ID3D11Buffer* mib = nullptr;
 			ID3D11Buffer* mvb = nullptr;
@@ -3255,7 +3254,7 @@ static uint32_t ApplySet(uint32_t spid, uint32_t gen, DWORD* err, const char** w
 			SetEntry& se = t->e[j];
 			if (!se.used) { se.key = k.key; se.used = 1; se.cls = k.cls; t->count++; }
 			else if (se.cls != k.cls) se.cls = VPMODEL_CLASS_NONE;
-			se.bits |= k.bits & (VPMODE_CITIES | VPMODE_LANDMARKS);
+			se.bits |= k.bits & (VPMODE_CITIES | VPMODE_LANDMARKS | VPMODE_FACILITY);
 		}
 		free(keys);
 	} while (0);

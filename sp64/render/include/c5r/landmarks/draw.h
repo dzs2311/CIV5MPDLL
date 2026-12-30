@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "c5r/landmarks/cpumesh.h"
@@ -37,6 +38,10 @@ public:
     Status open(const std::wstring& exePath);
     // The same from a list of DXBC containers (tests). Errors: a digest not present [NotFound] naming it.
     Status openFromBlobs(const std::vector<std::vector<uint8_t>>& blobs);
+    // Great River facility shadow pass (material 4, pass 1: VS 88c2b7d4 + PS e12e9eaf), loaded apart from the five
+    // colour programs so an EXE without them keeps drawing the colour pass. Errors: a digest not present [NotFound].
+    Status openMask(const std::wstring& exePath);
+    Status openMaskFromBlobs(const std::vector<std::vector<uint8_t>>& blobs);
     // Creates the shaders and the four input layouts on dev [Device].
     Status create(ID3D11Device* dev);
     void release();
@@ -47,10 +52,17 @@ public:
     ID3D11PixelShader* ps(Material m) const;
     ID3D11InputLayout* layout(Material m) const;
     bool opened() const { return bytes_.size() == 5; }
+    bool maskOpened() const { return maskBytes_.size() == 2; }
+    ID3D11VertexShader* maskVs() const;
+    ID3D11PixelShader* maskPs() const;
+    ID3D11InputLayout* maskLayout() const;
+    const std::string& maskError() const { return maskError_; }
 private:
     std::map<int, std::vector<uint8_t>> bytes_;   // by kVPModelPrograms index
+    std::map<int, std::vector<uint8_t>> maskBytes_;   // [5] = VS 88c2b7d4, [7] = PS e12e9eaf
     std::map<int, ID3D11DeviceChild*> objects_;
     std::map<int, ID3D11InputLayout*> layouts_;   // by material
+    std::string maskError_;
 };
 
 // The input elements of a material's vertex forms (landmark-renderer.md 2.1; the captures' layouts [C]): slot 0 the
@@ -126,6 +138,16 @@ struct DrawReport {
     uint32_t contextCalls = 0;
 };
 
+// Great River facilities' shadow-mask pass (ID47): material 4's pass-1 programs over the facility-only instances, with
+// the frame's ShadowMatrix0. items: facility draw items considered; drawn / instances: the calls and instances issued;
+// skipped: items left out (no buffers, textures or constant); problem: the first reason an item was skipped.
+struct FacilityMaskReport {
+    uint32_t items = 0, drawn = 0, instances = 0, skipped = 0;
+    uint32_t vsCb = kNoConst, psCb = kNoConst, cbRows = 0;   // the first facility item's cb1 layout (diagnostics)
+    float threshold = 0;                                       // its cb1[20].x (the PS mask's water/height alpha threshold)
+    std::string problem;
+};
+
 // ---------------------------------------------------------------------------------------------- the renderer
 class ModelRenderer {
 public:
@@ -141,6 +163,15 @@ public:
     // [BadLayout]; a Map or create failing [Device]. Per item problems are counted in the report, not errors.
     Status draw(ID3D11DeviceContext* ctx, const ModelScene& scene, const ViewInput& view, const EnvInput& env,
                 DrawReport* report);
+    // Great River facility shadow mask (ID47): draws the facility instanced items of `target` with material 4's pass-1
+    // programs and ShadowMatrix0 into rtv (rawW x rawH). facilityFiles is the explicit marker set (null: the legacy
+    // SPGR_* filename fallback). The rows are the scene's (already placed on the river section). Only the ID47 scope
+    // calls this. Checks: not initialised or mask programs unavailable [Device / NotFound]; no target, size or matrix
+    // [BadLayout].
+    Status drawFacilityMask(ID3D11DeviceContext* ctx, const ModelScene& scene, uint32_t target, ID3D11RenderTargetView* rtv,
+                            uint32_t w, uint32_t h, const float* shadowMatrix0,
+                            const std::unordered_set<std::string>* facilityFiles, FacilityMaskReport* report);
+    bool maskReady() const;
     // Makes a library file drawable: its GPU buffers and every part's t0 / t1 texture (idempotent), so the server
     // publishes only keys it can draw (city-renderer.md 3.2; 4875 #6160). Checks: not initialised [Device]; file out of
     // range [BadLayout]; the file not ok or its buffers failing [their code]; a part's named texture not in the install
@@ -190,6 +221,10 @@ private:
     ID3D11Buffer* cb0_ = nullptr;              // material 3's per-draw world rows (256 B, dynamic)
     ID3D11Buffer* idCb_ = nullptr;             // the id program's item index (16 B, dynamic)
     ID3D11Buffer* ids_ = nullptr;              // 0 .. 4095 R32_UINT (the skinned draws' slot 1)
+    ID3D11RasterizerState* maskRaster_ = nullptr;
+    ID3D11DepthStencilState* maskDepth_ = nullptr;
+    ID3D11BlendState* maskBlend_ = nullptr;
+    ID3D11Buffer* maskCb_ = nullptr;           // pass 1's VS / PS cb1 (22 rows: ShadowMatrix0 in 0-3, the tapped rows after)
     std::map<uint32_t, FileGpu> gpu_;
     std::map<uint32_t, bool> prepared_;
     std::map<std::string, Tex> textures_;

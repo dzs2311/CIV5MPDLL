@@ -1954,10 +1954,12 @@ void Scene::secondLine(char* out, size_t n)
 	{
 		const UnitShadow* us = m_unitShadow.get();
 		RLog("unitshadow 1s: ready=%d bit=%u merged=%lld merged_total=%lld q1=%lld flag_frames=%lld not_merged=%lld mask_fails=%lld "
-		     "refused=%llu targets=%llu raw=%ux%u cpu_ms_last=%.3f cpu_ms_max=%.3f cpu_ms_mean=%.3f why=%s",
+		     "facility_frames=%lld facility_fails=%lld refused=%llu targets=%llu raw=%ux%u cpu_ms_last=%.3f cpu_ms_max=%.3f "
+		     "cpu_ms_mean=%.3f why=%s",
 		     us && us->ready() ? 1 : 0, m_unitsMode && m_unitsMode->unitShadowBit() ? 1u : 0u, (long long)m_usc.mergedSec,
 		     (long long)m_usc.mergedFrames, (long long)m_usc.mergedQ1, (long long)m_usc.flagFrames, (long long)m_usc.notMerged,
-		     (long long)m_usc.maskFails, (unsigned long long)(us ? us->refused : 0), (unsigned long long)(us ? us->targetsMade : 0),
+		     (long long)m_usc.maskFails, (long long)m_usc.facilityMaskFrames, (long long)m_usc.facilityMaskFails,
+		     (unsigned long long)(us ? us->refused : 0), (unsigned long long)(us ? us->targetsMade : 0),
 		     us ? us->rawW() : 0u, us ? us->rawH() : 0u, us ? us->lastCpuMs : 0.0, us ? us->maxCpuMs : 0.0,
 		     us && us->applied ? us->sumCpuMs / (double)us->applied : 0.0, m_usc.lastWhy.empty() ? "-" : m_usc.lastWhy.c_str());
 		m_usc.mergedSec = 0;
@@ -2091,9 +2093,10 @@ void Scene::totalsLine(char* out, size_t n)
 	{
 		const size_t used = strlen(out);
 		_snprintf_s(out + used, n - used, _TRUNCATE,
-		            "; unit shadow totals: merged %lld quality 1 %lld flag frames %lld not merged %lld mask fails %lld",
+		            "; unit shadow totals: merged %lld quality 1 %lld flag frames %lld not merged %lld mask fails %lld "
+		            "facility frames %lld facility fails %lld",
 		            (long long)m_usc.mergedFrames, (long long)m_usc.mergedQ1, (long long)m_usc.flagFrames, (long long)m_usc.notMerged,
-		            (long long)m_usc.maskFails);
+		            (long long)m_usc.maskFails, (long long)m_usc.facilityMaskFrames, (long long)m_usc.facilityMaskFails);
 	}
 	// issue 3308: the residency's totals (all sources of the run: device rebuilds start new ones)
 	if(m_opt.tiles == SceneOptions::kTilesBake)
@@ -3364,6 +3367,8 @@ bool Scene::unitShadowStep(ID3D11DeviceContext* ctx, const SceneFrame& f, c5t::O
 	srvunits::SceneUnits* su = m_units.get();
 	const float* sm0 = sf.matrices[0];
 	bool maskOk = true;
+	bool facilityDrawn = false;
+	std::string facilityWhy;
 	std::string w;
 	bool fatal = false;
 	ID3D11ShaderResourceView* merged = m_unitShadow->apply(
@@ -3371,12 +3376,35 @@ bool Scene::unitShadowStep(ID3D11DeviceContext* ctx, const SceneFrame& f, c5t::O
 	    [&](ID3D11RenderTargetView* r, uint32_t rw, uint32_t rh) {
 		    if(!su->drawMask(ctx, r, rw, rh, sm0))
 			    maskOk = false;
+		    // [Renderer] ServerGreatRiverFacilities: the facility-only scope's SPGR_* bridge mask, with the same
+		    // ShadowMatrix0 and the same already-placed rows as its colour pass. Drawn after the units into the same
+		    // raw mask (or the quality-1 copy); UnitShadow's ShadowShader merge then adds it to the tapped map.
+		    if(m_models && m_models->on())
+		    {
+			    srvmodels::FacilityShadowReport fr;
+			    if(m_models->drawFacilityShadowMask(ctx, r, rw, rh, sm0, &fr))
+				    facilityDrawn = true;
+			    else if(!fr.why.empty())
+				    facilityWhy = fr.why;
+		    }
 	    },
 	    w, &fatal);
 	if(fatal)
 		shadowFail(w);
 	if(!maskOk)
 		m_usc.maskFails++;   // the unit scene counted and logged the pass's error; the merged map holds what was drawn
+	if(facilityDrawn)
+		m_usc.facilityMaskFrames++;
+	else if(!facilityWhy.empty())
+	{
+		m_usc.facilityMaskFails++;
+		if(facilityWhy != m_usc.lastFacilityWhy)
+		{
+			RNote("LOUD: facility shadow mask: not added (%s) (%lld frames so far)", facilityWhy.c_str(),
+			      (long long)m_usc.facilityMaskFails);
+			m_usc.lastFacilityWhy = facilityWhy;
+		}
+	}
 	if(merged)
 	{
 		op.shadow.srv = merged;

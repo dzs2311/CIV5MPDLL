@@ -166,6 +166,9 @@ struct KeyInfo
 	KeyFamily family = KeyFamily::Landmark;
 	KeySource source = KeySource::LandmarkRow;
 	bool skinned = false;
+	// [Renderer] ServerGreatRiverFacilities: an SPGR_* landmark key the server places on the river section; tagged in
+	// the identity set (VPMODE_FACILITY) so only its shadow-mask pass is replaced in the full landmark mode too.
+	bool facility = false;
 };
 
 struct SetBuildReport

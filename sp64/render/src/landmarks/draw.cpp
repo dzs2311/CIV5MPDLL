@@ -44,6 +44,18 @@ const VPModelPair* pairOf(Material m) {
     return nullptr;
 }
 
+// Great River facilities: the SPGR_*.gr2 landmark models (the stone bridge and its siblings).
+bool isGreatRiverFacilityFile(const std::string& gr2) {
+    static const char kPrefix[] = "spgr_";
+    if (gr2.size() < sizeof(kPrefix) - 1) return false;
+    for (size_t i = 0; i + 1 < sizeof(kPrefix); ++i) {
+        char c = gr2[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c != kPrefix[i]) return false;
+    }
+    return true;
+}
+
 int stateKey(Material m, DrawPass p) { return static_cast<int>(m) * 2 + static_cast<int>(p); }
 
 // ticket 4884: the stage timers of DrawReport (QueryPerformanceCounter)
@@ -79,6 +91,8 @@ DXGI_FORMAT srgbOf(DXGI_FORMAT f) {
 Status BuildingPrograms::openFromBlobs(const std::vector<std::vector<uint8_t>>& blobs) {
     release();
     bytes_.clear();
+    maskBytes_.clear();   // a new colour set invalidates a mask set from an earlier load
+    maskError_.clear();
     std::map<std::string, const std::vector<uint8_t>*> byHash;
     for (const auto& b : blobs) byHash[units::sha256Hex(b.data(), b.size())] = &b;
     std::string missing;
@@ -108,6 +122,33 @@ Status BuildingPrograms::open(const std::wstring& exePath) {
     blobs.reserve(sec.blobs().size());
     for (const auto& b : sec.blobs()) blobs.emplace_back(b.bytes, b.bytes + b.size);
     return openFromBlobs(blobs);
+}
+
+Status BuildingPrograms::openMaskFromBlobs(const std::vector<std::vector<uint8_t>>& blobs) {
+    maskBytes_.clear();
+    maskError_.clear();
+    std::map<std::string, const std::vector<uint8_t>*> byHash;
+    for (const auto& b : blobs) byHash[units::sha256Hex(b.data(), b.size())] = &b;
+    for (int i : {5, 7}) {
+        const std::string want = hex(kVPModelPrograms[i].sha256, 32);
+        auto it = byHash.find(want);
+        if (it == byHash.end()) {
+            maskError_ = std::string("material 4 mask program ") + (kVPModelPrograms[i].stage == VPMODEL_STAGE_VS ? "VS " : "PS ") +
+                         want + " not in the EXE's .shader section";
+            return Status::fail(Err::NotFound, maskError_);
+        }
+        maskBytes_[i] = *it->second;
+    }
+    return Status::Ok();
+}
+
+Status BuildingPrograms::openMask(const std::wstring& exePath) {
+    shaders::ShaderSection sec;
+    C5R_TRY(sec.open(exePath));
+    std::vector<std::vector<uint8_t>> blobs;
+    blobs.reserve(sec.blobs().size());
+    for (const auto& b : sec.blobs()) blobs.emplace_back(b.bytes, b.bytes + b.size);
+    return openMaskFromBlobs(blobs);
 }
 
 const std::vector<uint8_t>* BuildingPrograms::vsBytes(Material m) const {
@@ -184,6 +225,29 @@ Status BuildingPrograms::create(ID3D11Device* dev) {
             return Status::fail(Err::Device, std::string("CreateInputLayout for ") + materialName(m) + ": " + std::to_string(hr));
         layouts_[static_cast<int>(m)] = il;
     }
+    if (maskBytes_.size() == 2) {
+        ID3D11VertexShader* mvs = nullptr;
+        ID3D11PixelShader* mps = nullptr;
+        ID3D11InputLayout* mil = nullptr;
+        const std::vector<uint8_t>& vb = maskBytes_[5];
+        const std::vector<uint8_t>& pb = maskBytes_[7];
+        HRESULT hr = dev->CreateVertexShader(vb.data(), vb.size(), nullptr, &mvs);
+        if (SUCCEEDED(hr)) hr = dev->CreatePixelShader(pb.data(), pb.size(), nullptr, &mps);
+        const std::vector<D3D11_INPUT_ELEMENT_DESC> e = inputElements(Material::Instanced);
+        if (SUCCEEDED(hr))
+            hr = dev->CreateInputLayout(e.data(), static_cast<UINT>(e.size()), vb.data(), vb.size(), &mil);
+        if (FAILED(hr)) {
+            maskError_ = "material 4 mask programs / layout could not be created (hr " + std::to_string(static_cast<long>(hr)) + ")";
+            if (mvs) mvs->Release();
+            if (mps) mps->Release();
+            if (mil) mil->Release();
+            maskBytes_.clear();   // optional: the colour pass still draws, without the facility shadow mask
+        } else {
+            objects_[5] = mvs;
+            objects_[7] = mps;
+            layouts_[100] = mil;
+        }
+    }
     return Status::Ok();
 }
 
@@ -208,6 +272,21 @@ ID3D11PixelShader* BuildingPrograms::ps(Material m) const {
 }
 ID3D11InputLayout* BuildingPrograms::layout(Material m) const {
     auto it = layouts_.find(static_cast<int>(m));
+    return it == layouts_.end() ? nullptr : it->second;
+}
+
+ID3D11VertexShader* BuildingPrograms::maskVs() const {
+    auto it = objects_.find(5);
+    return it == objects_.end() ? nullptr : static_cast<ID3D11VertexShader*>(it->second);
+}
+
+ID3D11PixelShader* BuildingPrograms::maskPs() const {
+    auto it = objects_.find(7);
+    return it == objects_.end() ? nullptr : static_cast<ID3D11PixelShader*>(it->second);
+}
+
+ID3D11InputLayout* BuildingPrograms::maskLayout() const {
+    auto it = layouts_.find(100);
     return it == layouts_.end() ? nullptr : it->second;
 }
 
@@ -435,6 +514,29 @@ Status ModelRenderer::init(ID3D11Device* dev, BuildingPrograms& programs, ModelL
         return Status::fail(Err::Device, "creating the id states");
     for (Material m : {Material::Single, Material::Instanced, Material::Blocks, Material::Skinned})
         C5R_TRY(idProgram(dev, *programs.vsBytes(m), &idPs_[static_cast<int>(m)]));
+    // Great River facility shadow mask: material 4 pass 1's states (depth off, no blend, front faces culled as the
+    // stock unit mask pass) and a 22-row cb1 (rows 0-3 ShadowMatrix0, rows 4-21 the tapped constant).
+    {
+        D3D11_RASTERIZER_DESC mr = {};
+        mr.FillMode = D3D11_FILL_SOLID;
+        mr.CullMode = D3D11_CULL_FRONT;
+        mr.FrontCounterClockwise = TRUE;
+        mr.DepthClipEnable = TRUE;
+        D3D11_DEPTH_STENCIL_DESC md = {};
+        md.DepthEnable = FALSE;
+        md.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        D3D11_BLEND_DESC mb = {};
+        mb.RenderTarget[0].BlendEnable = FALSE;
+        mb.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        D3D11_BUFFER_DESC cb = {};
+        cb.Usage = D3D11_USAGE_DYNAMIC;
+        cb.ByteWidth = 22u * 16u;
+        cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(dev->CreateRasterizerState(&mr, &maskRaster_)) || FAILED(dev->CreateDepthStencilState(&md, &maskDepth_)) ||
+            FAILED(dev->CreateBlendState(&mb, &maskBlend_)) || FAILED(dev->CreateBuffer(&cb, nullptr, &maskCb_)))
+            return Status::fail(Err::Device, "creating the facility shadow mask states");
+    }
     C5R_TRY(makeBuffer(dev, nullptr, 256, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, &cb0_));
     C5R_TRY(makeBuffer(dev, nullptr, 16, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, &idCb_));
     std::vector<uint32_t> seq(SP64SHELL_MODELTAP_MAX_INSTANCES);
@@ -454,6 +556,10 @@ void ModelRenderer::release() {
     idPs_.clear();
     rel(idDepth_);
     rel(idBlend_);
+    rel(maskRaster_);
+    rel(maskDepth_);
+    rel(maskBlend_);
+    rel(maskCb_);
     for (auto& s : samplers_) rel(s);
     rel(cb0_);
     rel(idCb_);
@@ -1082,6 +1188,148 @@ Status ModelRenderer::draw(ID3D11DeviceContext* ctx, const ModelScene& scene, co
     DrawReport rep;
     C5R_TRY(drawItems(ctx, scene, view, env, false, rep));
     if (view.idRtv) C5R_TRY(drawItems(ctx, scene, view, env, true, rep));
+    if (report) *report = rep;
+    return Status::Ok();
+}
+
+bool ModelRenderer::maskReady() const {
+    return dev_ && programs_ && programs_->maskVs() && programs_->maskPs() && programs_->maskLayout() && maskRaster_ &&
+           maskDepth_ && maskBlend_ && maskCb_;
+}
+
+Status ModelRenderer::drawFacilityMask(ID3D11DeviceContext* ctx, const ModelScene& scene, uint32_t target,
+                                       ID3D11RenderTargetView* rtv, uint32_t w, uint32_t h, const float* shadowMatrix0,
+                                       const std::unordered_set<std::string>* facilityFiles, FacilityMaskReport* report) {
+    FacilityMaskReport rep;
+    if (!dev_ || !programs_ || !lib_ || !ctx) return Status::fail(Err::Device, "renderer not initialised");
+    if (!rtv || !w || !h || !shadowMatrix0) return Status::fail(Err::BadLayout, "facility shadow mask without target, size or matrix");
+    if (!maskReady())
+        return Status::fail(Err::NotFound, programs_ && (programs_->maskVs() || programs_->maskPs())
+                                              ? "facility shadow mask states not created"
+                                              : "facility shadow mask programs not loaded (" + programs_->maskError() + ")");
+    auto isFacility = [&](const std::string& gr2) {
+        return facilityFiles ? facilityFiles->count(gr2) != 0 : isGreatRiverFacilityFile(gr2);
+    };
+    bool any = false;
+    for (const DrawItem& it : scene.items) {
+        if (it.target != target || it.material != Material::Instanced || !it.instanceCount) continue;
+        if (it.file >= lib_->files().size() || !isFacility(lib_->files()[it.file].gr2)) continue;
+        any = true;
+        break;
+    }
+    if (!any) {
+        if (report) *report = rep;
+        return Status::Ok();
+    }
+    C5R_TRY(uploadFrame(ctx, scene));
+    ID3D11Buffer* rows = curRows_;
+    if (!rows) {
+        rep.problem = "the scene has no instance rows";
+        if (report) *report = rep;
+        return Status::Ok();
+    }
+    D3D11_VIEWPORT vp = {0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    ctx->RSSetViewports(1, &vp);
+    ctx->RSSetState(maskRaster_);
+    ctx->OMSetDepthStencilState(maskDepth_, 0);
+    const float bf[4] = {0, 0, 0, 0};
+    ctx->OMSetBlendState(maskBlend_, bf, 0xFFFFFFFFu);
+    ctx->HSSetShader(nullptr, nullptr, 0);
+    ctx->DSSetShader(nullptr, nullptr, 0);
+    ctx->GSSetShader(nullptr, nullptr, 0);
+    ctx->VSSetShader(programs_->maskVs(), nullptr, 0);
+    ctx->PSSetShader(programs_->maskPs(), nullptr, 0);
+    ctx->IASetInputLayout(programs_->maskLayout());
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->PSSetSamplers(0, 1, &samplers_[0]);
+    if (fileGpu_.size() < lib_->files().size()) fileGpu_.resize(lib_->files().size(), nullptr);
+    for (const DrawItem& it : scene.items) {
+        if (it.target != target || it.material != Material::Instanced || !it.instanceCount) continue;
+        if (it.file >= lib_->files().size() || it.part >= lib_->files()[it.file].layout.parts.size()) continue;
+        const ModelFile& mf = lib_->files()[it.file];
+        if (!isFacility(mf.gr2)) continue;
+        ++rep.items;
+        auto skip = [&](const char* why) {
+            ++rep.skipped;
+            if (rep.problem.empty()) rep.problem = why;
+        };
+        if (static_cast<uint64_t>(it.instRow) + static_cast<uint64_t>(it.instanceCount) * 4u > scene.rows.size()) {
+            skip("instance rows outside the row block");
+            continue;
+        }
+        const Part& part = mf.layout.parts[it.part];
+        if (!part.key.indexCount) {
+            skip("empty part");
+            continue;
+        }
+        FileGpu* g = fileGpu_[it.file];
+        if (!g) {
+            if (!fileBuffers(it.file, &g).ok()) g = nullptr;
+            fileGpu_[it.file] = g;
+        }
+        if (!g || !g->vb || !g->ib) {
+            skip("vertex or index buffer");
+            continue;
+        }
+        const std::array<ID3D11ShaderResourceView*, 2>& t01 = partTextures(it.file, mf, it.part);
+        if (!part.t0.empty() && !t01[0]) {
+            skip("t0 texture");
+            continue;
+        }
+        const uint32_t srcCb = it.psCb1 != kNoConst ? it.psCb1 : it.vsCb1;
+        if (srcCb == kNoConst || srcCb >= scene.consts.size()) {
+            skip("no cb1");
+            continue;
+        }
+        const TapConst& src = scene.consts[srcCb];
+        if (static_cast<uint64_t>(src.firstRow) + src.rows > scene.rows.size()) {
+            skip("cb1 rows outside the row block");
+            continue;
+        }
+        // The mask VS reads cb1 rows 0-3 (ShadowMatrix0); the PS reads cb1[20] (the water/height alpha threshold) and
+        // t0. Take every row from the item's PS cb1 (the colour pass leaves row 20 as tapped) and replace rows 0-3.
+        float block[22 * 4] = {};
+        const uint32_t copyRows = (std::min)(src.rows, 22u);
+        for (uint32_t r = 0; r < copyRows; ++r) {
+            const Float4& f = scene.rows[src.firstRow + r];
+            block[4 * r + 0] = f.x;
+            block[4 * r + 1] = f.y;
+            block[4 * r + 2] = f.z;
+            block[4 * r + 3] = f.w;
+        }
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) block[4 * r + c] = shadowMatrix0[4 * r + c];
+        if (rep.items == 1) {
+            rep.vsCb = it.vsCb1;
+            rep.psCb = it.psCb1;
+            rep.cbRows = src.rows;
+            rep.threshold = copyRows > 20 ? block[20 * 4] : 0.0f;
+        }
+        D3D11_MAPPED_SUBRESOURCE ms;
+        if (FAILED(ctx->Map(maskCb_, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms)))
+            return Status::fail(Err::Device, "Map of the facility shadow cb1");
+        std::memcpy(ms.pData, block, sizeof block);
+        ctx->Unmap(maskCb_, 0);
+        ID3D11ShaderResourceView* t0 = t01[0];
+        ctx->PSSetShaderResources(0, 1, &t0);
+        ctx->VSSetConstantBuffers(1, 1, &maskCb_);
+        ctx->PSSetConstantBuffers(1, 1, &maskCb_);
+        ID3D11Buffer* vbs[2] = {g->vb, rows};
+        const UINT strides[2] = {vertexStride(mf.layout.form), 64u};
+        const UINT offs[2] = {0, it.instRow * 16u};
+        ctx->IASetVertexBuffers(0, 2, vbs, strides, offs);
+        ctx->IASetIndexBuffer(g->ib, mf.layout.indexBytes == 4 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
+        ctx->DrawIndexedInstanced(part.key.indexCount, it.instanceCount, part.key.firstIndex, part.key.baseVertex, 0);
+        ++rep.drawn;
+        rep.instances += it.instanceCount;
+    }
+    ID3D11ShaderResourceView* none = nullptr;
+    ctx->PSSetShaderResources(0, 1, &none);
+    ID3D11Buffer* noBuf[2] = {nullptr, nullptr};
+    UINT zero[2] = {0, 0};
+    ctx->IASetVertexBuffers(0, 2, noBuf, zero, zero);
+    ctx->OMSetRenderTargets(0, nullptr, nullptr);
     if (report) *report = rep;
     return Status::Ok();
 }

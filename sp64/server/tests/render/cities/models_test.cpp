@@ -419,6 +419,27 @@ static void CaseSetBuild()
 	CHECK(c.size() == 2 && c[0].key.ib == 20 && c[0].cls == VPMODEL_CLASS_BLOCK && c[0].bits == VPMODE_CITIES);
 	CHECK(c.size() == 2 && c[1].key.ib == 21 && c[1].cls == VPMODEL_CLASS_SINGLE && c[1].bits == VPMODE_CITIES);
 	CHECK(BuildIdentitySet(cpu, VPMODE_LANDMARKS, &rep).empty());   // cities off: none
+	// [Renderer] ServerGreatRiverFacilities: the SPGR marker is only on a non-skinned landmark-row key; it is not a
+	// mode bit and does not change the landmark/city counts.
+	std::vector<KeyInfo> fac;
+	KeyInfo f1 = Info(30, KeyFamily::Landmark, KeySource::LandmarkRow, false);
+	f1.facility = true;
+	fac.push_back(f1);
+	KeyInfo f2 = Info(31, KeyFamily::Landmark, KeySource::LandmarkRow, true);
+	f2.facility = true;
+	fac.push_back(f2);
+	KeyInfo f3 = Info(32, KeyFamily::CityPiece, KeySource::Wonder, false);
+	f3.facility = true;
+	fac.push_back(f3);
+	const std::vector<VPModelSetKey> fs = BuildIdentitySet(fac, VPMODE_LANDMARKS, &rep);
+	CHECK(fs.size() == 2 && rep.landmarks == 2 && rep.cities == 0 && rep.classOff == 1);
+	for(const VPModelSetKey& k : fs)
+	{
+		if(k.key.ib == 30)
+			CHECK(k.bits == (VPMODE_LANDMARKS | VPMODE_FACILITY) && k.cls == VPMODEL_CLASS_INST);
+		else
+			CHECK(k.key.ib == 31 && k.bits == VPMODE_LANDMARKS && k.cls == VPMODEL_CLASS_SKINNED);
+	}
 }
 
 // ---- ticket 4879: the geometry section's reader ----
@@ -763,6 +784,9 @@ static void CaseSetCheckNegative()
 		});
 	};
 	CHECK(bits(1, 6) == VPMSET_BOUNDS && bits(1, 0) == VPMSET_BOUNDS && bits(0, 8) == VPMSET_BOUNDS && bits(0, 2) == VPMSET_OK);
+	// [Renderer] ServerGreatRiverFacilities: the internal marker is accepted on a non-skinned key and refused on skinned.
+	CHECK(bits(0, VPMODE_CITIES | VPMODE_FACILITY) == VPMSET_OK);
+	CHECK(bits(1, VPMODE_LANDMARKS | VPMODE_FACILITY) == VPMSET_BOUNDS);
 }
 
 // ---- the mode writer ----

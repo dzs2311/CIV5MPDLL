@@ -131,8 +131,9 @@ typedef struct VPModelSetHeader   // at offset 0 of Local\VPShellModelSet.<pid>;
 typedef struct VPModelSetKey   // 64 bytes
 {
 	VPModelKey key;
-	uint8_t bits;                 // the mode bits it may be dropped under (VPMODE_CITIES 2, VPMODE_LANDMARKS 4); a
-	                              // skinned key must carry exactly one (the class's bit comes from it)
+  uint8_t bits;                 // the mode bits it may be dropped under (VPMODE_CITIES 2, VPMODE_LANDMARKS 4); a
+  // skinned key must carry exactly one (the class's bit comes from it). VPMODE_FACILITY (0x20) is an internal
+  // ServerGreatRiverFacilities marker on an instanced SPGR_* key, never a mode-word bit.
 	uint8_t cls;                  // VPMODEL_CLASS_* the server draws it as, or VPMODEL_CLASS_NONE = any class
 	uint8_t pad[14];
 } VPModelSetKey;

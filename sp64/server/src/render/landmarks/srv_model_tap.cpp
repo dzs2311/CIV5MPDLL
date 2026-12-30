@@ -491,6 +491,8 @@ std::vector<VPModelSetKey> BuildIdentitySet(const std::vector<KeyInfo>& in, uint
 			r.classOff++;
 			continue;
 		}
+		if(k.facility && !k.skinned && k.source == KeySource::LandmarkRow)
+			e.bits |= (uint8_t)VPMODE_FACILITY;   // [Renderer] ServerGreatRiverFacilities: the bridge's shadow mask
 		if(k.source == KeySource::CpuCopied)
 			r.cpuCopied++;
 		all.push_back(e);
@@ -704,7 +706,8 @@ uint32_t CheckModelSet(const uint8_t* section, size_t bytes, uint32_t serverPid,
 	for(const VPModelSetKey& k : keys)
 	{
 		const uint32_t b = k.bits & (VPMODE_CITIES | VPMODE_LANDMARKS);
-		if(!b || (k.bits & ~(VPMODE_CITIES | VPMODE_LANDMARKS)) || (k.cls == VPMODEL_CLASS_SKINNED && b == (VPMODE_CITIES | VPMODE_LANDMARKS)))
+		if(!b || (k.bits & ~(VPMODE_CITIES | VPMODE_LANDMARKS | VPMODE_FACILITY)) ||
+		   (k.cls == VPMODEL_CLASS_SKINNED && (b == (VPMODE_CITIES | VPMODE_LANDMARKS) || (k.bits & VPMODE_FACILITY))))
 			return VPMSET_BOUNDS;
 	}
 	if(out)

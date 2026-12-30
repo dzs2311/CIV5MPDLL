@@ -823,12 +823,16 @@ private:
 	bool m_unitShadowTried = false;
 	bool unitShadowStep(ID3D11DeviceContext* ctx, const SceneFrame& f, c5r::terrain::Options& op);   // true: units begun
 	void unitShadowReadiness();
-	struct UnitShadowCounters
-	{
-		int64_t mergedFrames = 0, mergedQ1 = 0, flagFrames = 0, notMerged = 0, maskFails = 0;
-		int64_t mergedSec = 0;
-		std::string lastWhy;
-	} m_usc;
+struct UnitShadowCounters
+{
+	int64_t mergedFrames = 0, mergedQ1 = 0, flagFrames = 0, notMerged = 0, maskFails = 0;
+	// [Renderer] ServerGreatRiverFacilities: frames whose mask included the facilities, and frames the facility mask
+	// could not be added (the unit shadow itself still merged)
+	int64_t facilityMaskFrames = 0, facilityMaskFails = 0;
+	int64_t mergedSec = 0;
+	std::string lastWhy;
+	std::string lastFacilityWhy;
+} m_usc;
 	// epic 0561, ticket 4875: the model module (null: render_cities=0 and render_landmarks=0, or not linked)
 	std::unique_ptr<srvmodels::ModelsScene> m_models;
 	srvmodels::FrameTextures modelsFrameTextures() const;

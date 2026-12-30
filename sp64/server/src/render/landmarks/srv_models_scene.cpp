@@ -59,8 +59,8 @@ public:
 	{
 		m_opt = o;
 		const bool exe = o.source == kModelsSourceExe;
-		// [Renderer] ServerGreatRiverFacilities: only the SPGR_* landmark models are taken over; the game keeps drawing
-		// every other landmark. With ServerLandmarks = 1 the landmarks bit is the ordinary full landmark layer.
+		// [Renderer] ServerGreatRiverFacilities owns the SPGR_* models; ServerLandmarks = 1 adds every other landmark.
+		// With ServerLandmarks = 1 and ServerGreatRiverFacilities = 0 the full landmark layer leaves SPGR_* to the EXE.
 		const bool landmarksOn = exe && (o.landmarks || o.greatriverFacilities);
 		m_mode.setBounds(o.noFrameMs, o.holdMs, o.installMs);
 		m_mode.setOpenBounds(o.openStallMs, o.openMaxMs);   // ticket 4885
@@ -371,6 +371,34 @@ public:
 	{
 		drawPass(ctx, 1, rtv, dsv, w, h, ft);
 	}
+	bool drawFacilityShadowMask(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, uint32_t w, uint32_t h,
+	                            const float* shadowMatrix0, FacilityShadowReport* out) override
+	{
+		FacilityShadowReport local;
+		if(!out)
+			out = &local;
+		*out = FacilityShadowReport();
+		if(!m_layer || !m_layerOk || !m_deviceOk || m_failed || !m_opt.any() || m_opt.source != kModelsSourceExe)
+		{
+			out->why = "the model layer is not ready";
+			return false;
+		}
+		if(!ctx || !rtv || !shadowMatrix0 || !w || !h)
+		{
+			out->why = "no target, size or ShadowMatrix0";
+			return false;
+		}
+		const bool drawn = m_layer->drawFacilityShadowMask(ctx, rtv, w, h, shadowMatrix0, out);
+		if(drawn)
+		{
+			m_c.shadowMaskFrames++;
+			m_c.shadowMaskDraws += out->drawn;
+			m_c.shadowMaskInstances += (int64_t)out->instances;
+		}
+		else if(!out->why.empty())
+			m_c.shadowMaskErrors++;
+		return drawn;
+	}
 	void frameDone(int64_t qpc) override
 	{
 		if(!m_opt.any() || m_opt.source != kModelsSourceExe || m_failed || !m_block)
@@ -493,6 +521,13 @@ public:
 			_snprintf_s(out + u, n - u, _TRUNCATE, " pal buf=%s nonfinite=%lld zero=%lld views=%lld",
 			            m_opt.paletteOwn ? "own" : "rows", (long long)m_c.palNonFinite, (long long)m_c.palZeroBones,
 			            (long long)m_c.palViewsMade);
+		}
+		if(strlen(out) + 1 < n)
+		{
+			const size_t u = strlen(out);
+			_snprintf_s(out + u, n - u, _TRUNCATE, " gr_shadow frames=%lld draws=%lld inst=%lld errors=%lld",
+			            (long long)m_c.shadowMaskFrames, (long long)m_c.shadowMaskDraws,
+			            (long long)m_c.shadowMaskInstances, (long long)m_c.shadowMaskErrors);
 		}
 	}
 	ModelsCounters counters() const override

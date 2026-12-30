@@ -54,9 +54,10 @@ enum ModelsSource { kModelsSourceExe = 0, kModelsSourceOwn = 1 };
 struct ModelsOptions
 {
 bool cities = false;              // render_cities
-bool landmarks = false;           // render_landmarks
-bool greatriverFacilities = false; // [Renderer] ServerGreatRiverFacilities: server draws only the Great River
-                                   // facilities (SPGR_* models); with landmarks = false all other landmarks stay with the EXE
+	bool landmarks = false;           // render_landmarks
+	bool greatriverFacilities = false; // [Renderer] ServerGreatRiverFacilities: this switch owns the Great River
+	// facility models (SP_GreatRiverFacilities marker) alone; the other landmarks follow `landmarks` (false: they stay
+	// with the EXE)
 int source = kModelsSourceExe;    // render_models_source
 	double noFrameMs = 500, holdMs = 30000, installMs = 30000;   // _no_frame_ms, _hold_ms (= kModelsHoldMsDefault: 0641), _install_ms
 	// ticket 4885: the layer's open (srv_models_mode.h): no progress of the open's worker (its CPU cycles) this long, and
@@ -670,6 +671,14 @@ struct GeomBuffer
 };
 
 // ---- the layer seam ----
+// [Renderer] ServerGreatRiverFacilities: one facility shadow-mask pass (true: at least one draw issued).
+struct FacilityShadowReport
+{
+	uint32_t items = 0, drawn = 0;
+	uint64_t instances = 0;
+	std::string why;
+};
+
 class ModelLayer
 {
 public:
@@ -687,6 +696,16 @@ public:
 	// Draw the scene's items of the pass (0 scene, 1 reflection) into rtv / dsv.
 	virtual c5r::Status draw(ID3D11DeviceContext* ctx, int pass, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv,
 	                         uint32_t w, uint32_t h, const FrameTextures& ft, LayerDrawStats* st) = 0;
+	// [Renderer] ServerGreatRiverFacilities: the SPGR_* facilities' shadow mask (material 4 pass 1) with the frame's
+	// ShadowMatrix0 into rtv. Only the facility-only scope draws; false: nothing (why says why, when given).
+	virtual bool drawFacilityShadowMask(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, uint32_t w, uint32_t h,
+	                                    const float* shadowMatrix0, FacilityShadowReport* out)
+	{
+		(void)ctx; (void)rtv; (void)w; (void)h; (void)shadowMatrix0;
+		if(out)
+			*out = FacilityShadowReport();
+		return false;
+	}
 	virtual void clearScene() = 0;   // a load begins: the old frame's items go
 	// Which records accept() keeps for drawing: false = only VPMTAP_DRAW_DROPPED ones (the product), true = all (tests).
 	virtual void setDrawAll(bool all) = 0;
@@ -733,6 +752,8 @@ struct ModelsCounters
 	uint32_t setKeys = 0, setCities = 0, setLandmarks = 0, drawableKeys = 0;
 	int64_t drawnFrames = 0, drawErrors = 0, reflDrawn = 0;
 	int64_t unknownDraws = 0, envMissing = 0;
+	// [Renderer] ServerGreatRiverFacilities: the facility shadow mask's merged frames, draw calls, instances and errors
+	int64_t shadowMaskFrames = 0, shadowMaskDraws = 0, shadowMaskInstances = 0, shadowMaskErrors = 0;
 	// R1 pairing (beginFrame): taps of the frame's own Present, found after a wait, one older, one newer, none
 	int64_t pairExact = 0, pairWaited = 0, pairOlder = 0, pairNewer = 0, pairNone = 0;
 	int64_t maxLagPresents = 0;
@@ -797,6 +818,15 @@ public:
 	                       uint32_t h, const FrameTextures& ft) = 0;
 	virtual void drawReflection(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w,
 	                            uint32_t h, const FrameTextures& ft) = 0;
+	// [Renderer] ServerGreatRiverFacilities: before the terrain, draw the facilities' shadow mask with ShadowMatrix0.
+	virtual bool drawFacilityShadowMask(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, uint32_t w, uint32_t h,
+	                                    const float* shadowMatrix0, FacilityShadowReport* out)
+	{
+		(void)ctx; (void)rtv; (void)w; (void)h; (void)shadowMatrix0;
+		if(out)
+			*out = FacilityShadowReport();
+		return false;
+	}
 	virtual void frameDone(int64_t qpc) = 0;   // after the frame's draws: the mode writer's frame rule
 	virtual bool failed(std::string& why) const = 0;
 	virtual bool on() const = 0;
