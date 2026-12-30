@@ -49,12 +49,37 @@
 
 ## 4. 状态
 
-- **尚未实现到 server、尚未部署**。当前部署的 server 已从 b19c8958 退回上一版 B 构建
-  （`C78FB3D9…`，即 `server.exe.bak_before_trace_20261229_231929`），避免继续在旗子不同步的
-  版本上测试；b19c8958 构建备份为 `server.exe.bak_before_revert_20261230_114030`。
-- 如果确认这个“root 跟旗子、只改船头”的方向，下一步把 `GreatRiverShipScale` 改成：
-  - 删除 root 覆盖/EMA/走廊位置投影/位置 blend/off-river 位置平滑；
-  - 保留走廊 yaw 跟踪（局部窗口 + 弧长限速 + 方向）、0.3 s 进出 blend、yaw 限速（200°/s）与 scale；
-  - 重新构建部署，再实机确认旗子同步与弯道观感。
+- **已实现到 server 并部署**（2026-12-30 11:55），提交 `e18fd1b7`
+  `fix(sp64): keep river ship root on stock position and steer only its yaw`。
+  `GreatRiverShipScale` 已删除 root 覆盖/EMA/走廊位置投影/位置 blend/off-river 位置平滑，
+  只保留走廊 yaw 跟踪（局部窗口 + 弧长限速 + 方向）、0.3 s 进出 blend、200°/s yaw 限速和 scale；
+  临时 trace 钩子已移除。
+- 构建：在 HEAD `6b3b3a5b` 的干净 worktree 里只应用 `srv_unit_great_river_scale.cpp` 的改动再
+  `build_server.py`（release），不混入工作区里他人的未提交渲染改动；输出
+  `BuildTemp/RiverScene/stage5-yaw-clean/`，`compile srv_unit_great_river_scale.cpp: rc=0`。
+  release server SHA-256
+  `16B36ABB85C230A73DEB370C48807643C69FB76EB3B79C5C0F731F3B0A06BE41`。
+- 部署前 server 是 B 构建 `C78FB3D9…`（备份 `server.exe.bak_before_yaw_20261230_115530`）；
+  b19c8958 构建备份 `server.exe.bak_before_revert_20261230_114030`；trace 构建备份
+  `server.exe.bak_before_motion_20261230_113111`（`B214648F…`）；`river-ship-trace.enable` 已删除。
+- SQL / modinfo / `SP64Options.ini` 未变。
+- **尚未游戏内验收**：实机确认模型恢复显示、旗子与模型同步、弯道和掉头观感。
 - 注意：如果希望船模型仍贴着河道中心线，而旗子保持不动，那需要能同时移动旗子；当前
   server 没有旗子位置的接口，所以这次选择让模型回到旗子/stock root 的位置。
+
+## 5. “单位下大河不显示模型”的原因（2026-12-30 11:34 运行）
+
+- 该次运行 `Logs\SP64\run\20261230-113414-42692-1` 的 `server.log` 显示 server 是
+  `55899485…`（b19c8958 构建）。
+- 日志里没有 art/单位显示错误：
+  - `pre-check of generation 1: 295 art rows, 0 failed, 3 warnings`
+    （既有警告：ClipMissingInInstall 2、TextureFallback 1）；
+  - `x shown=0 show_refused=0 root=4401 heading=4401 scaled=0 foot=0 held=0 bad=0`；
+  - `extras GreatRiverShipScale on ov=9824 shown=0 scaled=0 failures=0`、`drawn_units=74492`。
+- 部署包的 `DB/GreatRiver/SP_GreatRiver_ArtDefines.xml`、modinfo 的 UpdateDatabase/File 条目、
+  `NewTableChanges.sql` 的 `SP64_GreatRiverShipSize`/`SP64_GreatRiverShipScale`、
+  `SP64Options.ini` 的 `GreatRiverShipScale = 100` 都在。
+- 原因：b19c8958 在 on-river 时覆盖了模型的 `io.root`（投影/平滑到走廊），把模型从单位/旗子的
+  stock root 移开；真实 trace 中模型输出与 stock root 平均 3.24、最大 15.7，走廊距离 14–33。
+  模型不在单位位置，看起来就是“下大河不显示模型”。
+- 修复：本报告第 4 节的 yaw-only——root 永不覆盖（= stock root = 旗子位置），只改 yaw 和 scale。

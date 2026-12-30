@@ -404,3 +404,27 @@ python sp64/server/build_server.py --src sp64/interfaces `
 - lab 回放：`river ship anchors 26/26`、水边净空 356、共享边 7/7、共享岸边 34、最大生成面积 30.56，与之前一致。
 - **尚未实现**：用 `kUnitMoved` 路径取终点、按整段行程归一化的路线感知时间扭曲；到港 settle。
 - **仍待游戏内验收**：off-river 不再被拉向河道、位置台阶变平滑、yaw 不再偏转、掉头变慢、长多弯路线是否落后。
+
+### 2026-12-30 11:55 yaw-only 模型（root 跟随旗子，只改船头）与“下大河不显示模型”
+
+- 实机反馈 b19c8958 旗子与模型不同步、轨迹依然奇怪：其 root 平滑+走廊投影使模型输出离 stock root
+  平均 3.24、最大 15.7 单位，而旗子用 stock root。离线改用 yaw-only 模型并在真实 trace 上验证：
+  root 与 stock root 距离 0；on-river 正常弯道船头 vs 河道切线平均 1.64°、最大 19.66°（无 >20°）；
+  仅两段掉头过程偏离 >30°（0.72 s / 0.82 s）；yaw 最大 200°/s、平均 68.5°/s；root 台阶
+  最大 7.37 与 trace 一致（旗子+模型共享）。工具 `r5_ship_yaw_sim.py`，图件
+  `BuildTemp/RiverScene/stage5-trace-view/yaw_only_final/`，报告 `R5_STAGE5B_YAW_MODEL_REPORT.md`。
+- “单位下大河不显示模型”排查（11:34 运行 `20261230-113414-42692-1`，server `55899485…`）：
+  art/precheck/单位绘制日志全部正常（295 art rows 0 failed；`PrecheckFailed=0 UnitRefused=0
+  FrameFailed=0`；`x bad=0`；`extras GreatRiverShipScale failures=0`；`drawn_units=74492`），
+  部署包 XML/SQL/modinfo/options 齐全。原因是 b19c8958 在 on-river 时把模型 `io.root` 覆盖到
+  走廊/平滑 root，模型被移离单位/旗子（trace 中平均 3.24、最大 15.7，走廊距离 14–33）——
+  不是缺 art 行或加载失败。
+- 修正提交 `e18fd1b7`：`GreatRiverShipScale` 删除 root 覆盖/EMA/走廊位置投影/位置 blend/off-river
+  位置平滑；root 永不覆盖（= stock root = 旗子位置），只改 yaw（200°/s 限速、0.3 s 进出 blend、
+  局部窗口弧长跟踪 200 单位/s、无出发 snap）和 scale；临时 trace 钩子移除。
+- 构建/部署：干净 worktree（HEAD `6b3b3a5b` + 仅该文件改动，不含工作区里他人的未提交渲染改动）
+  `build_server.py --config release`，输出 `BuildTemp/RiverScene/stage5-yaw-clean/`，SHA-256
+  `16B36ABB85C230A73DEB370C48807643C69FB76EB3B79C5C0F731F3B0A06BE41`，已替换部署的
+  `server.exe`；旧 B 构建 `C78FB3D9…` 备份 `server.exe.bak_before_yaw_20261230_115530`；
+  SQL/modinfo/SP64Options.ini 未变；`river-ship-trace.enable` 已删除。
+- **仍待游戏内验收**：模型恢复显示、旗子与模型同步、弯道/掉头观感；长多弯路线仍无路线感知时间扭曲。
