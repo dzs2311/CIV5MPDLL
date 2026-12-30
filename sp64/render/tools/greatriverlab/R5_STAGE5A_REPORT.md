@@ -47,6 +47,12 @@
 - `srv_units_core.cpp`：在 `greatPlot`（该格 `riverAnchors` valid）且 `kFlagEmbarked` 时，把 `ui.art_row` 从原 GALLEY/GALLEON/TRANSPORT/WAR_CANOE/LONGBOAT 映射到对应单成员 row；普通海面保持原两成员 row。
 - 注意：**部署/打包时必须让新 XML 进入 `.modinfo` 的 UpdateDatabase 列表**；当前 worktree 的 `.civ5proj` 已加，但主工作区/部署包尚未改。没有部署，所以还没在游戏内加载验证。
 
+> 2026-12-30 12:06 修正：这份 XML 用的是 stock art 文件的 `<UnitArtInfos><UnitArtInfo>` schema，
+> 引擎的 UpdateDatabase XML 序列化器要求 `<Row>`/`<Delete>`，实际报
+> `'Row' or 'Delete' expected, got 'UnitArtInfo'` 并**一行也没有插入**；因此大河上的陆军单位
+> 因 `art_row` 指向不存在的行而不显示船运模型。已改为 SQL（`SP_GreatRiver_ArtDefines.sql`）
+> 并更新 `.civ5proj`/部署 `.modinfo`，详见 `R5_STAGE5_RIVER_TRANSPORT_ART_REPORT.md`。
+
 ### 2.4 自动缩放表与手动覆盖
 
 - `sp64/server/src/units/srv_units_core.h` / `.cpp`：
@@ -136,7 +142,7 @@
 ## 6. 未完成/风险
 
 - **未做游戏内验收**：yaw 方向（船头沿 local -y 的约定）、运输船单成员 art row、自动缩放、同格重叠、`ShipsMoored` 交互都需实机截图确认。
-- **运输船 art XML 尚未进入部署包的 `.modinfo`**：打包/部署时必须加入 `DB/GreatRiver/SP_GreatRiver_ArtDefines.xml` 的 UpdateDatabase 条目；否则单成员 art row 不存在，运输船可能不显示。
+- **运输船 art row**：原 `SP_GreatRiver_ArtDefines.xml` 虽已进入部署包 `.modinfo`，但被引擎 XML 序列化器拒绝、行从未插入（见上）。2026-12-30 12:06 已改为 `SP_GreatRiver_ArtDefines.sql`（`INSERT INTO ArtDefine_UnitInfos` / `ArtDefine_UnitInfoMemberInfos`）并部署；重启游戏后验证。
 - **`ShipsMoored` 交互**：未改；如果它开启且大河格中心被判为陆地，可能和我们的停泊逻辑同时作用，需要实机/测试确认；必要时在 `ShipsMoored` 中排除 `FEATURE_SP_GREAT_RIVER` 地块。
 - **自动缩放表的模型尺寸**：包含桨/桅杆；如果希望更精确的船体 footprint，可再乘船体系数或补充 DLC 船型（War Canoe/Longboat 等）。
 - **手动/自动缩放关系**：`SP64_GreatRiverShipScale` 手动行优先；无手动行时按 `SP64_GreatRiverShipSize` Beam 算一次；运输船（embarked 陆军）目前不查 ship size 表。

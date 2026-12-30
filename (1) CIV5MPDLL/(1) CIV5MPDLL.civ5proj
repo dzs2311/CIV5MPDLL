@@ -623,7 +623,7 @@
       <Action>
         <Set>OnModActivated</Set>
         <Type>UpdateDatabase</Type>
-        <FileName>DB/GreatRiver/SP_GreatRiver_ArtDefines.xml</FileName>
+        <FileName>DB/GreatRiver/SP_GreatRiver_ArtDefines.sql</FileName>
       </Action>
     </ModActions>
     <ModReferences />
@@ -1339,7 +1339,7 @@
       <SubType>Lua</SubType>
       <ImportIntoVFS>True</ImportIntoVFS>
     </Content>
-    <Content Include="DB/GreatRiver/SP_GreatRiver_ArtDefines.xml">
+    <Content Include="DB\GreatRiver\SP_GreatRiver_ArtDefines.sql">
       <SubType>Lua</SubType>
       <ImportIntoVFS>False</ImportIntoVFS>
     </Content>
