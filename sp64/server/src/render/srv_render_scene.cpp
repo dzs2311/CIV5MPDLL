@@ -1197,11 +1197,7 @@ void Scene::updateGreatRiver()
 		greatriver::BuildBankDecals(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank, &m_greatRiverMouths, lakeBanks);
 		// 2) restore the old thin-river valley + carve the Great River channel, then
 		//    re-apply the terrain field; the weld below reads this FINAL terrain.
-		const uint8_t rock=lakeBanks && m_res ? m_res->greatRiverRockMaterial() : 255;
-		if (rock!=255) RNote("Great River: outer bank rock row %u",unsigned(rock));
-		const uint8_t silt=lakeBanks && m_res ? m_res->greatRiverSiltMaterial() : 255;
-		const uint8_t sand=lakeBanks && m_res ? m_res->greatRiverSandMaterial() : 255;
-		const bool carved = greatriver::CarveChannel(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal, nullptr, beach, rock, silt, sand);
+		const bool carved = greatriver::CarveChannel(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal, nullptr, beach, m_res ? m_res->greatRiverBankRows() : nullptr);
 		const size_t edgeCleared = greatriver::LowerWaterEdgePokes(mesh, unifiedRivers ? generatedVertices : mesh.vb.size() / 32, m_grid, &m_riverOriginal);
 		if (edgeCleared) RNote("Great River: water-edge clearance lowered %zu ground samples", edgeCleared);
 		if (carved || restored || edgeCleared)

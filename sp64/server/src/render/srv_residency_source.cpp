@@ -518,13 +518,12 @@ c5r::Status ResidencySource::init(ID3D11Device* dev, ID3D11DeviceContext* ctx)
 			st = m_fs.open(m_cfg.install);
 		if(st.ok())
 			st = c5r::bake::loadTerrainDef(m_fs, m_tables);
-		if(st.ok())
-			m_bankMaterial = greatriver::AppendBankMaterial(m_tables);
-		if(st.ok())
-		{
-			m_rockMaterial = greatriver::AppendBankMaterial(m_tables, greatriver::BankKind::Rock);
-			m_siltMaterial = greatriver::AppendBankMaterial(m_tables, greatriver::BankKind::Silt);
-			m_sandMaterial = greatriver::AppendBankMaterial(m_tables, greatriver::BankKind::Sand);
+		if(st.ok()) {
+			for (unsigned i : {2u,0u,1u,3u,4u,5u})
+				m_bankRows[i]=greatriver::AppendBankMaterial(m_tables,i);
+			RNote("Great River: tinted coast rows grass/plain/desert/tundra/snow/rock %u/%u/%u/%u/%u/%u",
+			      unsigned(m_bankRows[0]),unsigned(m_bankRows[1]),unsigned(m_bankRows[2]),
+			      unsigned(m_bankRows[3]),unsigned(m_bankRows[4]),unsigned(m_bankRows[5]));
 		}
 		if(st.ok())
 			st = m_shaders.open(m_cfg.exe);

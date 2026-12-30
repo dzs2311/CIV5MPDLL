@@ -3194,8 +3194,7 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
                          uint32_t w, uint32_t h, c5r::heightfield::HeightGrid& g,
                          const std::vector<int>* mainStarts = nullptr,
                          std::unordered_map<size_t,uint32_t>* original = nullptr,
-                         CarveStages* stages = nullptr, uint8_t shoreMat = 255, uint8_t rockMat = 255,
-                         uint8_t siltMat = 255, uint8_t sandMat = 255)
+                         CarveStages* stages = nullptr, uint8_t shoreMat = 255, const uint8_t* bankRows = nullptr)
 {
 	if (!recs || w == 0 || h == 0 || n != static_cast<size_t>(w) * h || g.h.empty() ||
 	    g.samplesX == 0 || g.samplesY == 0 || g.sx <= 0.0f || g.sy <= 0.0f || g.sz <= 0.0f)
@@ -3208,11 +3207,14 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 	// TerrainTypes per Great River cell (row-major, same order as cells), used
 	// by the Stage-2B outer bank slope to vary steepness by biome.
 	std::vector<int8_t> terrains(cells.size(), -1);
+	std::vector<uint8_t> rockyCells(cells.size(),0);
 	{
 		size_t ord = 0;
 		for (uint32_t ty = 0; ty < h; ++ty)
 			for (uint32_t tx = 0; tx < w; ++tx) {
 				if (!IsGreatRiver(recs[static_cast<size_t>(ty) * w + tx])) continue;
+				const auto plot=recs[static_cast<size_t>(ty)*w+tx].plotType;
+				rockyCells[ord]=plot==0 || plot==1;
 				terrains[ord++] = recs[static_cast<size_t>(ty) * w + tx].terrain;
 			}
 	}
@@ -3697,18 +3699,10 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 								sample.nearest=distance;
 								sample.bank=shoreMat;
 								const int biome=terrains[owner-cells.data()];
-								const float turn=a.across*(t*a.bend+u*b.bend+v*c.bend);
-								// Broad, world-anchored patches. Leave the landward
-								// margin in the common grass material on both sides.
-								const float patch=.6f*std::sin(.12f*px+.083f*py)
-								                 +.4f*std::sin(.17f*py-.06f*px);
-								const float margin=t*a.beach+u*b.beach+v*c.beach;
-								if (biome!=2 && rockMat!=255 && turn<-.12f &&
-								    (biome!=0 || (patch>-.45f && margin>.22f)))
-									sample.bank=rockMat;
-								if (biome==0 && siltMat!=255 && turn>.06f &&
-								    margin>.48f+.26f*patch && patch>-.76f)
-									sample.bank=(sandMat!=255 && patch>.34f && distance>.6f) ? sandMat : siltMat;
+								const bool rocky=biome==7 || biome==8 || rockyCells[owner-cells.data()];
+								const int kind=biome==2 ? 2 : rocky ? 5 : biome;
+								if (bankRows && kind>=0 && kind<6 && bankRows[kind]!=255)
+									sample.bank=bankRows[kind];
 							}
 						}
 					}
