@@ -1564,38 +1564,16 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 			hasRoot = true;
 			rx = ov.rootX;
 			ry = ov.rootY;
-			rz = ov.rootZ;   // 0 unless a moving river ship sets its local water surface
 		}
 		// Only dock stationary ships. Keep walking, combat and explicit roots
 		// under their existing controllers. The logical plot never changes.
 		bool riverShip=false;
 		float riverYaw=0.f;
-		if(grid && !hasRoot && (u.domain==0 || (u.flags & cu::kFlagEmbarked)) &&
-		   !(u.flags & (cu::kFlagDead | cu::kFlagDelayedDeath)) && !heldInFight(u.owner,u.id) &&
-		   size_t(u.plot)<grid->riverAnchors.size() && c5r::heightfield::gridFitsMap(*grid,m_width,m_height) &&
-		   px==u.plot%int32_t(m_width) && py==u.plot/int32_t(m_width))
-		{
-			const auto& anchor=grid->riverAnchors[u.plot];
-			const auto pos=m_pos.find(key);
-			if(anchor.valid && (pos==m_pos.end() || !pos->second.walking) && cu::plotCentre(*grid,px,py,rx,ry).ok())
-			{
-				rx+=anchor.dx;
-				ry+=anchor.dy;
-				rz=anchor.z;
-				riverYaw=anchor.yaw;
-				// The anchor yaw follows the corridor in path order; keep the
-				// bow in the same half-plane as the unit's own facing so a ship
-				// that sailed the other way is not turned around at the dock.
-				if(u.facing >= 0 && u.facing <= 5)
-				{
-					const float fy = cu::facingYaw(u.facing);
-					const float bow = riverYaw - 1.5707963267948966f;
-					if(std::cos(fy - bow) < 0.0f)
-						riverYaw += 3.14159265358979323846f;
-				}
-				hasRoot=riverShip=true;
-			}
-		}
+		if(!hasRoot && riverDock(u,key,grid,px,py,rx,ry,rz,riverYaw))
+			hasRoot=riverShip=true;
+		const bool riverWater = hasRoot && !riverShip && ov.riverWater;
+		if(riverWater)
+			rz = ov.rootZ;  // the water plane can change without replacing the EXE's horizontal root
 		const float grow = ov.scale > 1 ? ov.scale : 1.0f;   // issue 4981: a scaled unit's cull box grows with it
 		bool inCopy[3] = {false, !cull, false};
 		if(cull)
@@ -1642,7 +1620,7 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		ui.root_x = rx;
 		ui.root_y = ry;
 		ui.root_z = rz;
-		ui.river_ship = riverShip || ov.riverWater;
+		ui.river_ship = riverShip || riverWater;
 		ui.foot_radius = ov.footRadius;   // issue 4982 (FixUnitPlacement); 0 without an extra
 		ui.facing = u.facing;
 		ui.formation_seed = seed;
@@ -1723,6 +1701,28 @@ bool UnitsCore::sceneRoot(const SrvFeed::UnitRecord& u, int64_t key, int32_t& px
 	return false;
 }
 
+bool UnitsCore::riverDock(const SrvFeed::UnitRecord& u, int64_t key, const c5r::heightfield::HeightGrid* grid,
+                          int32_t px, int32_t py, float& x, float& y, float& z, float& yaw) const
+{
+	if(!grid || !m_width || (u.domain!=0 && !(u.flags & cu::kFlagEmbarked)) ||
+	   (u.flags & (cu::kFlagDead | cu::kFlagDelayedDeath)) || heldInFight(u.owner,u.id) ||
+	   size_t(u.plot)>=grid->riverAnchors.size() || !c5r::heightfield::gridFitsMap(*grid,m_width,m_height) ||
+	   px!=u.plot%int32_t(m_width) || py!=u.plot/int32_t(m_width))
+		return false;
+	const auto& anchor=grid->riverAnchors[u.plot];
+	const auto pos=m_pos.find(key);
+	if(!anchor.valid || (pos!=m_pos.end() && pos->second.walking) || !cu::plotCentre(*grid,px,py,x,y).ok())
+		return false;
+	x+=anchor.dx;
+	y+=anchor.dy;
+	z=anchor.z;
+	yaw=anchor.yaw;
+	// A berth has two headings; use the one facing the unit's stock course.
+	if(u.facing>=0 && u.facing<=5 && std::cos(cu::facingYaw(u.facing)-yaw+1.5707963267948966f)<0.0f)
+		yaw+=3.14159265358979323846f;
+	return true;
+}
+
 // ---- issue 4981: the units seam (extras-units.md section 4981) --------------------------------------------------------
 void UnitsCore::setHeldInFight(int32_t owner, int32_t id, bool on)
 {
@@ -1744,6 +1744,12 @@ bool UnitsCore::extraOverride(const SrvFeed::UnitRecord& u, int64_t key, bool st
 	xu.hiding = (u.flags & cu::kFlagVisible) == 0;
 	float rz = 0;
 	sceneRoot(u, key, xu.plotX, xu.plotY, xu.hasRoot, xu.rootX, xu.rootY, rz);
+	if(m_posExe && (u.domain==0 || (u.flags & cu::kFlagEmbarked)))
+	{
+		const auto pos=m_pos.find(key);
+		xu.walking=pos!=m_pos.end() && pos->second.walking;
+		xu.riverDock=!xu.hasRoot && riverDock(u,key,m_frameGrid,xu.plotX,xu.plotY,xu.dockX,xu.dockY,xu.dockZ,xu.dockYaw);
+	}
 	xu.facing = u.facing;
 	// SP64 GreatRiverShipScale: an embarked land unit is drawn with its
 	// transport ship model, so the size table is keyed by the stock embarked
@@ -1757,7 +1763,7 @@ bool UnitsCore::extraOverride(const SrvFeed::UnitRecord& u, int64_t key, bool st
 	}
 	xu.heldInFight = m_fightHeld.count(key) != 0;
 	m_extras->unit(xu, ov);
-	const bool any = ov.show || ov.root || ov.heading || ov.scale != 1.0f || ov.lift != 0.0f || ov.footRadius != 0.0f;
+	const bool any = ov.show || ov.root || ov.riverWater || ov.heading || ov.scale != 1.0f || ov.lift != 0.0f || ov.footRadius != 0.0f;
 	if(!any)
 		return true;
 	if(xu.heldInFight)
@@ -1765,7 +1771,8 @@ bool UnitsCore::extraOverride(const SrvFeed::UnitRecord& u, int64_t key, bool st
 		m_c.xHeld++;   // epic 0042's contract: an extra never moves a fighter
 		return false;
 	}
-	if((ov.root && (!finiteF(ov.rootX) || !finiteF(ov.rootY))) || (ov.heading && !finiteF(ov.yaw)) || !finiteF(ov.scale) ||
+	if((ov.root && (!finiteF(ov.rootX) || !finiteF(ov.rootY))) || (ov.riverWater && !finiteF(ov.rootZ)) ||
+	   (ov.heading && !finiteF(ov.yaw)) || !finiteF(ov.scale) ||
 	   ov.scale <= 0 || ov.scale > kMaxUnitExtraScale || !finiteF(ov.lift) || ov.lift < 0 || ov.lift > kMaxUnitExtraLift ||
 	   !finiteF(ov.footRadius) || ov.footRadius < 0 || ov.footRadius > kMaxUnitExtraFootRadius)
 	{

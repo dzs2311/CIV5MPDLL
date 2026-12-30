@@ -291,7 +291,9 @@ bool CaseNullFactory()
 	EXPECT(LogCount("units: extras: module not linked (the scene as before)") == 1 && g_log.size() == 1);
 	probe->attachExtras(srvextras::MakeUnitsExtrasImpl(), OptsFromText("[Extras]\nFixAirBases = 0\n"), true);
 	EXPECT(!probe->extras() && !probe->core().extras());
-	EXPECT(LogCount("units: extras: module linked, 0 in effect: dropped (the scene as before)") == 1 && g_log.size() == 8);
+	EXPECT(LogCount("units: extras: module linked, 0 in effect: dropped (the scene as before)") == 1 &&
+	       g_log.size() == srvextras::UnitExtraMakers().size()+2);
+	EXPECT(LogCount("units GreatRiverShipScale: off:") == 1);
 	EXPECT(LogCount("units PerimeterGarrisons: off: EnableVisualAdditions = 0 (default) switches off every visual addition") ==
 	       1);   // issue 4983 (D243)
 	EXPECT(LogCount("units FixUnitPlacement: off: FixUnitPlacement = 0 (default)") == 1);   // issue 4982
@@ -334,6 +336,43 @@ bool CaseOverrideRoot()
 	// onBatch reaches the extra after the scene took the batch
 	f.core.onBatch(BatchOf({Ev(6, SrvFeed::kPlotState, 0, 0)}), 1200);
 	EXPECT(x->batches == 1);
+	return true;
+}
+
+bool CaseWaterKeepsExeRoot()
+{
+	Fixture f;
+	f.core.setPositionsExe(true);
+	StandIn* x = new StandIn();
+	x->fn = [](const UnitExtraUnit& u, UnitOverride& io, std::string&) {
+		if(u.rec->id == 1001 && u.hasRoot)
+		{
+			io.riverWater = true;
+			io.rootZ = 11.25f;
+		}
+		return true;
+	};
+	std::unique_ptr<UnitsExtras> m = ModuleOf({x});
+	f.core.setExtras(m.get());
+	for(uint32_t i = 0; i != 3; ++i)
+	{
+		const float root[] = {100.5f + i*3, 200.25f - i*4, 3.0f};
+		SrvFeed::Event pos = Ev(6+i, SrvFeed::kUiMirror, 0, 0, 0, 0, 0);
+		pos.flags = kUiKindUnitPosition;
+		pos.turn = 0;
+		pos.a[0] = 1001;
+		memcpy(&pos.a[1],root,sizeof(root));
+		f.core.onBatch(BatchOf({pos}), 1100+i*5);
+		BuiltFrame b;
+		f.core.build(nullptr, nullptr, 1100+i*5, b, 10+i);
+		const cu::UnitInput* u = Find(b, 0, 1001);
+		EXPECT(u && u->has_root && u->river_ship && u->root_z == 11.25f);
+		EXPECT(u->root_x == root[0] && u->root_y == root[1] && u->facing == 2);
+		EXPECT(f.core.counters().xRoot == 0 && f.core.counters().xHeading == 0 && b.xforms.empty());
+		float xWorld, yWorld, zWorld;
+		EXPECT(f.core.rootOf(0,1001,xWorld,yWorld,zWorld));
+		EXPECT(xWorld == root[0] && yWorld == root[1] && zWorld == root[2]);
+	}
 	return true;
 }
 
@@ -1064,19 +1103,19 @@ bool CaseGarrisonRegistered()
 	       strcmp(Sp64Opt::Definition(Sp64Opt::kAirInterceptPatrol).key, "AirInterceptPatrol") == 0);   // issue 4986
 	EXPECT(Sp64Opt::kPerimeterGarrisons == 32 &&
 	       strcmp(Sp64Opt::Definition(Sp64Opt::kPerimeterGarrisons).key, "PerimeterGarrisons") == 0);   // issue 4983 (D243)
-	// the list: six makers, in id order, each made with its row
+	// The list is in id order, each made with its row.
+	const Sp64Opt::Id ids[] = {Sp64Opt::kFixUnitPlacement, Sp64Opt::kGarrisonVisible, Sp64Opt::kShipsMoored, Sp64Opt::kFixAirBases,
+	                           Sp64Opt::kAirInterceptPatrol, Sp64Opt::kPerimeterGarrisons, Sp64Opt::kGreatRiverShipScale};
+	const size_t kRegistered = sizeof(ids)/sizeof(ids[0]);
 	{
 		const std::vector<srvextras::UnitExtraMaker>& mk = srvextras::UnitExtraMakers();
-		const Sp64Opt::Id ids[] = {Sp64Opt::kFixUnitPlacement, Sp64Opt::kGarrisonVisible, Sp64Opt::kShipsMoored, Sp64Opt::kFixAirBases,
-		                           Sp64Opt::kAirInterceptPatrol, Sp64Opt::kPerimeterGarrisons};
-		EXPECT(mk.size() == 6);
+		EXPECT(mk.size() == kRegistered);
 		for(size_t i = 0; i < mk.size(); ++i)
 		{
 			std::unique_ptr<srvextras::UnitExtra> x = mk[i]();
 			EXPECT(x && x->id() == ids[i] && strcmp(x->name(), Sp64Opt::Definition(ids[i]).key) == 0);
 		}
 	}
-	const size_t kRegistered = 6;
 	struct C
 	{
 		const char* text;
@@ -1120,6 +1159,7 @@ bool CaseGarrisonRegistered()
 	    {"[Extras]\nEnableVisualAdditions = 1\nPerimeterGarrisons = 1\n", false, false, "units extra PerimeterGarrisons: off: ServerUnits = 0"},
 	    // both garrison rows on: both in effect by their state (GarrisonVisible steps aside at its first frame, a note line)
 	    {"[Extras]\nEnableVisualAdditions = 1\nPerimeterGarrisons = 1\nGarrisonVisible = 1\n", true, true, "units extra GarrisonVisible: in effect"},
+	    {"[Extras]\nEnableVisualAdditions = 1\nGreatRiverShipScale = 50\nFixAirBases = 0\n", true, true, "units extra GreatRiverShipScale: in effect"},
 	};
 	for(const C& c : cs)
 	{
@@ -1272,7 +1312,8 @@ struct Case
 	bool (*fn)();
 };
 const Case kCases[] = {
-    {"null_factory", CaseNullFactory},   {"override_root", CaseOverrideRoot}, {"show", CaseShow},
+    {"null_factory", CaseNullFactory},   {"override_root", CaseOverrideRoot}, {"water_keeps_exe_root", CaseWaterKeepsExeRoot},
+    {"show", CaseShow},
     {"scale_heading", CaseScaleHeading}, {"server_units_off", CaseServerUnitsOff}, {"failing_extra", CaseFailingExtra},
     {"held_in_fight", CaseHeldInFight},  {"host_lines", CaseHostLines},
     {"garrison_choice", CaseGarrisonChoice}, {"garrison_scene", CaseGarrisonScene},

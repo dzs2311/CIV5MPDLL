@@ -381,6 +381,9 @@ struct UnitExtraUnit
 	bool hiding = false;          // stock hides it or fades it out (the visible flag is clear; extras-units.md 4981.2)
 	bool hasRoot = false;         // mode exe: the newest position record; false: the plot centre
 	float rootX = 0, rootY = 0;
+	bool walking = false;         // mode exe: a move is open, possibly before its first position sample
+	bool riverDock = false;       // where the stock scene places this ship at rest, if there is a river berth
+	float dockX = 0, dockY = 0, dockZ = 0, dockYaw = 0;
 	int8_t facing = 0;            // the heading the scene gives it (DirectionTypes; c5r::units::facingYaw gives its yaw)
 	const char* artRow = nullptr; // SP64 GreatRiverShipScale: for an embarked unit, its stock embarked art row (the
 	                              // transport ship model, e.g. ART_DEF_UNIT_GALLEY); null otherwise
@@ -393,8 +396,8 @@ struct UnitOverride
 	                              // unit of another team; the residency, seed and fog rules stay (extras-units.md 4981.3)
 	bool root = false;            // the root at (rootX, rootY): the module's placement puts the slots around it and samples
 	float rootX = 0, rootY = 0;   // the heights there (UnitInput::has_root)
-	float rootZ = 0;              // root water height when riverWater is set (moving river ship)
-	bool riverWater = false;      // runtime: rootZ is the local river water surface (moving ship)
+	float rootZ = 0;              // river water surface when riverWater is set
+	bool riverWater = false;      // use rootZ for water placement; can be set without replacing horizontal root
 	bool heading = false;         // the unit turned about its root to yaw (radians about +z, the placement's yaw:
 	float yaw = 0;                // 150 - 60 facing degrees for the facings) after prepare
 	float scale = 1;              // uniform, about the root, after prepare; (0, kMaxUnitExtraScale]

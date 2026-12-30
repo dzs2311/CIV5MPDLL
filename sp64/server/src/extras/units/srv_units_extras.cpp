@@ -52,6 +52,8 @@ const char* OutOfRange(const UnitOverride& o)
 {
 	if(o.root && (!Finite(o.rootX) || !Finite(o.rootY)))
 		return "a root that is not finite";
+	if(o.riverWater && !Finite(o.rootZ))
+		return "a river water height that is not finite";
 	if(o.heading && !Finite(o.yaw))
 		return "a heading that is not finite";
 	if(!Finite(o.scale) || o.scale <= 0 || o.scale > srvunits::kMaxUnitExtraScale)
@@ -249,6 +251,7 @@ public:
 				continue;   // io keeps what the extras before it gave
 			}
 			if((mine.root && !(io.root && mine.rootX == io.rootX && mine.rootY == io.rootY)) ||
+			   (mine.riverWater && !(io.riverWater && mine.rootZ == io.rootZ)) ||
 			   (mine.heading && !(io.heading && mine.yaw == io.yaw)) || mine.lift != io.lift ||   // lift: issue 4986 (H2)
 			   mine.footRadius != io.footRadius)   // issue 4982
 				s.c.overrides++;

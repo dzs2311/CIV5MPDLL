@@ -405,6 +405,8 @@ private:
 	// left before its first position; px, py -1 for a plot outside the grid). True: held at the plot it left.
 	bool sceneRoot(const SrvFeed::UnitRecord& u, int64_t key, int32_t& px, int32_t& py, bool& hasRoot, float& rx, float& ry,
 	               float& rz) const;
+	bool riverDock(const SrvFeed::UnitRecord& u, int64_t key, const c5r::heightfield::HeightGrid* grid,
+	               int32_t px, int32_t py, float& x, float& y, float& z, float& yaw) const;
 	// the extras' override of one unit (show kept only for a unit stock hides and may be shown); false: an override
 	// outside its ranges (counted xBad; the caller drops it)
 	bool extraOverride(const SrvFeed::UnitRecord& u, int64_t key, bool stockListed, UnitOverride& ov);

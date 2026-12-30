@@ -14,6 +14,8 @@
 //
 // The unit is eased to its target scale over a short time (kEaseMs) whether it enters or leaves
 // the river, about its root (UnitOverride::scale); a first sight starts at the target.
+// In transit the EXE's XY and ordinary unit animation are unchanged. There is only a river
+// water-plane override; the berth may offset a ship only before/after the position stream.
 // Display only: reads the scene's tables and the feed's plot table, never calls the DLL.
 #pragma once
 #include <memory>
