@@ -394,6 +394,7 @@ private:
 	void buildList(const CullCamera* cam, const c5r::heightfield::HeightGrid* grid, double tMs, BuiltFrame& out);
 	bool m_ledgerOn = false;
 	std::vector<WalkRecord> m_ledger;
+	const c5r::heightfield::HeightGrid* m_frameGrid = nullptr;   // the last build()'s height field: inputOf reads the Great River plot anchors of the same frame
 	uint64_t m_posLines = 0;
 	FeedPort& m_port;
 	LogFn m_log;

@@ -424,6 +424,27 @@ bool EmbarkedRow(const Lookups& l, int32_t civilization, int32_t era, uint32_t b
 	return true;
 }
 
+// SP64 Great River: an embarked unit on a Great River plot shows ONE transport ship instead of the stock row's two
+// (the single-member rows in DB/GreatRiver/SP_GreatRiver_ArtDefines.sql). The draw list (buildList) and the animation
+// controller's input (inputOf) must resolve the SAME row: the controller builds one figure per member of the art row
+// it resolves, and draw.cpp prepare refuses a unit whose controller figures do not fit the draw art's members
+// ("figure N of M", UnitRefused BadInput). 5A swapped the row only in the draw list, so the controller still built
+// two figures for the stock two-member GALLEY row and the unit was refused on every frame: no model at all.
+const char* RiverTransportArtRow(const std::string& row)
+{
+	if(row == "ART_DEF_UNIT_GALLEY")
+		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEY";
+	if(row == "ART_DEF_UNIT_GALLEON")
+		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEON";
+	if(row == "ART_DEF_UNIT_TRANSPORT")
+		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_TRANSPORT";
+	if(row == "ART_DEF_UNIT_U_POLYNESIAN_WAR_CANOE")
+		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_WAR_CANOE";
+	if(row == "ART_DEF_UNIT_U_DANISH_LONGBOAT")
+		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_LONGBOAT";
+	return nullptr;
+}
+
 // ---- fades ----------------------------------------------------------------------------------------------------------
 bool fadeState(const Fade& f, bool flagVisible, double tMs, float& from, float& to, float& p, bool& running)
 {
@@ -1325,6 +1346,17 @@ bool UnitsCore::inputOf(const SrvFeed::UnitRecord& u, cu::UnitInput& ui) const
 	std::string row, why;
 	if((u.flags & cu::kFlagEmbarked) && !embarkedRowOf(u, row, why))
 		return false;   // issue 4469: an embarked unit without its embarked row is not given to the controller either
+	// SP64 Great River: the controller must resolve the same single-member transport row the draw list uses on a Great
+	// River plot (buildList), or it builds two figures for the stock two-ship row and draw refuses the unit. The stock
+	// row stays when the plot is not a Great River plot or the single-member row is missing from the database (then both
+	// sides keep the stock row: two ships instead of no model).
+	if((u.flags & cu::kFlagEmbarked) != 0 && m_frameGrid && u.plot >= 0 &&
+	   (size_t)u.plot < m_frameGrid->riverAnchors.size() && m_frameGrid->riverAnchors[(size_t)u.plot].valid)
+	{
+		if(const char* sp = RiverTransportArtRow(row))
+			if(m_art && m_art->has_row(sp))
+				row = sp;
+	}
 	ui = cu::UnitInput();
 	ui.player = u.owner;
 	ui.id = u.id;
@@ -1345,6 +1377,7 @@ bool UnitsCore::inputOf(const SrvFeed::UnitRecord& u, cu::UnitInput& ui) const
 
 void UnitsCore::build(const CullCamera* cam, const c5r::heightfield::HeightGrid* grid, double tMs, BuiltFrame& out, int64_t frameId)
 {
+	m_frameGrid = grid;   // inputOf (the controller's create) reads the same frame's river anchors as buildList
 	if(!m_frameNoted)
 		noteFrame(frameId);   // issue 4755
 	m_frameNoted = false;
@@ -1599,16 +1632,9 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		const bool greatPlot = grid && size_t(u.plot)<grid->riverAnchors.size() && grid->riverAnchors[u.plot].valid;
 		if(greatPlot && (u.flags & cu::kFlagEmbarked))
 		{
-			if(ui.art_row == "ART_DEF_UNIT_GALLEY")
-				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEY";
-			else if(ui.art_row == "ART_DEF_UNIT_GALLEON")
-				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEON";
-			else if(ui.art_row == "ART_DEF_UNIT_TRANSPORT")
-				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_TRANSPORT";
-			else if(ui.art_row == "ART_DEF_UNIT_U_POLYNESIAN_WAR_CANOE")
-				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_WAR_CANOE";
-			else if(ui.art_row == "ART_DEF_UNIT_U_DANISH_LONGBOAT")
-				ui.art_row = "ART_DEF_UNIT_SP_RIVER_TRANSPORT_LONGBOAT";
+			if(const char* sp = RiverTransportArtRow(ui.art_row))
+				if(m_art && m_art->has_row(sp))
+					ui.art_row = sp;   // else keep the stock row (inputOf makes the same choice)
 		}
 		ui.plot_x = px;
 		ui.plot_y = py;
