@@ -24,16 +24,9 @@ using srvunits::UnitOverride;
 namespace {
 
 const float kEaseMs = 300.0f;              // entering or leaving the river: ease over 0.3 s
-const float kRootTau = 0.04f;              // stock-root position smoothing (s): absorbs the stepped position records
 const float kBlendTime = 0.30f;            // entering/leaving the river: time-based blend (s)
-const float kYawRate = 3.0f;               // rad/s: a 180-degree reversal takes ~1.05 s; normal bends are below it
-const float kOmega = 100.0f * 0.017453292519943295f;   // turn-rate target in bends (rad/s)
-const float kVMax = 240.0f;                // maximum arc-length catch-up speed (world units/s)
-const float kVMin = 14.0f;                 // minimum speed through a bend
-const float kAccel = 240.0f;               // arc-length acceleration (world units/s^2)
-const float kLookAhead = 30.0f;            // curvature look-ahead (world units)
-const float kLagSoft = 24.0f;              // lag allowed before catching up faster than the bend speed
-const float kLagGain = 4.0f;               // catch-up speed per world unit of lag (1/s)
+const float kYawRate = 200.0f * 0.017453292519943295f; // maximum ship yaw rate (rad/s); 180 deg takes ~0.9 s
+const float kSFollow = 200.0f;             // arc-length follow speed used only for the yaw target (world units/s)
 const float kAcquireMargin = 40.0f;        // root-to-corridor tolerance at acquisition (beyond the half width)
 const char* const kGreatRiverFeature = "FEATURE_SP_GREAT_RIVER";
 
@@ -100,13 +93,6 @@ CorridorHit NearestCorridor(const c5r::heightfield::HeightGrid& g, float px, flo
 }
 
 inline float clampf(float v, float lo, float hi) { return (std::max)(lo, (std::min)(hi, v)); }
-inline float moveToward(float cur, float target, float maxDelta)
-{
-	const float d = target - cur;
-	if(std::fabs(d) <= maxDelta)
-		return target;
-	return cur + (d > 0.0f ? maxDelta : -maxDelta);
-}
 
 struct CorridorPoint
 {
@@ -154,30 +140,6 @@ CorridorPoint CorridorPointAt(const c5r::heightfield::HeightGrid& g, int path, f
 	out.yaw = a.yaw + std::remainder(b.yaw - a.yaw, 6.28318530717958647692f) * t;
 	out.width = a.width + (b.width - a.width) * t;
 	return out;
-}
-
-float CorridorCurvatureAt(const c5r::heightfield::HeightGrid& g, int path, float s)
-{
-	const float d = 3.0f;
-	const CorridorPoint a = CorridorPointAt(g, path, s - d);
-	const CorridorPoint b = CorridorPointAt(g, path, s + d);
-	if(!a.valid || !b.valid)
-		return 0.0f;
-	return std::fabs(std::remainder(b.yaw - a.yaw, 6.28318530717958647692f)) / (2.0f * d);
-}
-
-float CorridorLookaheadCurvature(const c5r::heightfield::HeightGrid& g, int path, float s, float dir, float look)
-{
-	if(path < 0 || static_cast<size_t>(path) >= g.riverCorridors.size())
-		return 0.0f;
-	const auto& pts = g.riverCorridors[static_cast<size_t>(path)];
-	if(pts.size() < 2)
-		return 0.0f;
-	const float sLo = pts.front().along, sHi = pts.back().along;
-	float k = 0.0f;
-	for(float d = 0.0f; d <= look; d += 3.0f)
-		k = (std::max)(k, CorridorCurvatureAt(g, path, clampf(s + dir * d, sLo, sHi)));
-	return k;
 }
 
 inline int64_t KeyOf(int32_t owner, int32_t id)
@@ -314,11 +276,9 @@ public:
 		                     : 0.0f;
 		st.lastMs = m_now;
 
-		// ---- stock root smoothing -------------------------------------------------
-		// The EXE's position records arrive in steps (many frames hold the same root,
-		// then a jump up to ~7 world units): follow the root with a short EMA so the
-		// ship glides instead of jumping with each record.  A real teleport (or a new
-		// move) snaps the filter.
+		// The ship's ROOT is never overridden: it stays at the stock root, the same
+		// position the unit flag uses, so the flag and the model cannot drift apart.
+		// The root's motion is only used for the corridor target and the yaw.
 		float stepDist = 0.0f;
 		const bool hadRoot = st.haveRoot;
 		if(u.hasRoot)
@@ -333,26 +293,6 @@ public:
 					st.moveY = dy;
 					st.haveMove = true;
 				}
-				// A root that was idle and starts moving: align the bow at the departure
-				// instead of rate-limiting a 180-degree turnaround from the old dock yaw.
-				if(st.idleMs > 0.12f && stepDist > 0.5f)
-					st.alignYaw = true;
-			}
-			if(stepDist > 0.05f)
-				st.idleMs = 0.0f;
-			else
-				st.idleMs += dt;
-			if(!st.haveSmooth || !hadRoot || stepDist > 40.0f)
-			{
-				st.smoothX = u.rootX;
-				st.smoothY = u.rootY;
-				st.haveSmooth = true;
-			}
-			else
-			{
-				const float a = 1.0f - std::exp(-dt / kRootTau);
-				st.smoothX += (u.rootX - st.smoothX) * a;
-				st.smoothY += (u.rootY - st.smoothY) * a;
 			}
 			st.lastRootX = u.rootX;
 			st.lastRootY = u.rootY;
@@ -360,54 +300,40 @@ public:
 		}
 		else
 		{
-			// Dock / arrival: hand the ship back to the 5A anchor (or the stock placement).
+			// Dock / arrival: drop the override and hand the ship back to the 5A anchor.
 			st.haveRoot = false;
 			st.haveMove = false;
-			st.haveSmooth = false;
 			st.haveYaw = false;
 			st.corridorPath = -1;
 			st.haveTarget = false;
 			st.blendCur = 0.0f;
 			st.blendTarget = 0.0f;
 			st.riverActive = false;
-			st.idleMs = 0.0f;
-			st.sSpeed = 0.0f;
-			st.alignYaw = false;
 			st.lost = false;
 		}
 
-		// ---- river projection: only on a Great River plot -----------------------
-		// The previous model projected whenever the root was within half+margin of
-		// the corridor, even on ordinary plots: at t=16.4 s of the real trace that
-		// re-acquired at another arc length and turned the ship ~120 degrees.  Now a
-		// ship is projected only while its plot is a Great River plot; entering or
-		// leaving is blended over kBlendTime instead of by the root-to-stem distance.
-		if(boat && alive && u.hasRoot)
+		// Only Great River plots use the river heading; entering/leaving is a short
+		// time-based blend (never a position blend, never a root move).
+		if(boat && alive && u.hasRoot && onRiver)
 		{
-			if(onRiver)
-			{
-				st.riverActive = true;
-				st.blendTarget = 1.0f;
-			}
-			else
-				st.blendTarget = 0.0f;
+			st.riverActive = true;
+			st.blendTarget = 1.0f;
 		}
-		else if(!u.hasRoot)
-		{
+		else
 			st.blendTarget = 0.0f;
-		}
 		if(st.blendCur < st.blendTarget)
 			st.blendCur = (std::min)(st.blendTarget, st.blendCur + (kBlendTime > 1e-6f ? dt / kBlendTime : 1.0f));
 		else if(st.blendCur > st.blendTarget)
 			st.blendCur = (std::max)(st.blendTarget, st.blendCur - (kBlendTime > 1e-6f ? dt / kBlendTime : 1.0f));
 
+		// Corridor arc length is used ONLY for the yaw target.  The root stays put.
 		CorridorHit hit;
 		CorridorPoint cp;
 		bool haveCorridor = false;
-		if(boat && alive && u.hasRoot && m_grid && !m_grid->riverCorridors.empty() && st.blendCur > 0.0f)
+		if(boat && alive && u.hasRoot && onRiver && m_grid && !m_grid->riverCorridors.empty())
 		{
-			const bool needAcquire = onRiver && (st.corridorPath < 0 || !hadRoot || stepDist >= 40.0f || st.lost ||
-			                                    st.blendCur <= 0.001f);
+			const bool needAcquire = st.corridorPath < 0 || !hadRoot || stepDist >= 40.0f || st.lost ||
+			                         st.blendCur <= 0.001f;
 			if(needAcquire)
 			{
 				hit = NearestCorridor(*m_grid, u.rootX, u.rootY);
@@ -416,7 +342,6 @@ public:
 					st.corridorPath = hit.path;
 					st.targetS = hit.along;
 					st.corridorS = hit.along;
-					st.sSpeed = 0.0f;
 					st.haveTarget = true;
 					st.lost = false;
 					// Direction along the path from the root's motion, then facing.
@@ -461,22 +386,9 @@ public:
 			}
 			if(haveCorridor && st.corridorPath >= 0)
 			{
-				// Follow the target arc length with a curvature-limited speed: slow in
-				// bends (turn rate <= kOmega), catch up on straights (<= kVMax), with an
-				// acceleration limit.  The ship's arc length stays continuous even when
-				// the root records step or the nearest corridor point jumps.
+				// Smooth the yaw's arc-length coordinate a little; the root does not move.
 				const float ds = st.targetS - st.corridorS;
-				const float lookDir = ds >= 0.0f ? 1.0f : -1.0f;
-				const float kappa = CorridorLookaheadCurvature(*m_grid, st.corridorPath, st.corridorS, lookDir, kLookAhead);
-				const float vTurn = kOmega / (std::max)(kappa, 1e-4f);
-				// Allow a faster catch-up once the ship lags more than kLagSoft, so the
-				// bend slowdown does not accumulate into a large delay; kYawRate still
-				// caps the turn rate.
-				const float lag = std::fabs(ds);
-				const float vAllow = clampf((std::min)(kVMax, vTurn + kLagGain * (std::max)(0.0f, lag - kLagSoft)), kVMin, kVMax);
-				const float want = clampf(dt > 1e-5f ? ds / dt : 0.0f, -vAllow, vAllow);
-				st.sSpeed = moveToward(st.sSpeed, want, kAccel * dt);
-				const float step = clampf(ds, -std::fabs(st.sSpeed) * dt, std::fabs(st.sSpeed) * dt);
+				const float step = clampf(ds, -kSFollow * dt, kSFollow * dt);
 				st.corridorS += step;
 				if(std::fabs(ds) < 0.05f)
 					st.corridorS = st.targetS;
@@ -491,81 +403,34 @@ public:
 				}
 			}
 		}
-		if(!onRiver && st.blendCur <= 0.0f)
+		if(!onRiver)
 		{
 			st.corridorPath = -1;
 			st.haveTarget = false;
 		}
 
-		// ---- output: blend smoothed stock root/yaw <-> corridor position/tangent --
+		// Yaw only: the corridor tangent on a Great River plot, the stock facing
+		// elsewhere; blended over kBlendTime and rate-limited to kYawRate.  There is
+		// no root override and no departure snap: the ship starts at its stock facing
+		// and turns at the limit.
 		const float stockYaw = cu::facingYaw(u.facing);
-		if(haveCorridor && cp.valid)
+		if(boat && alive && u.hasRoot && st.riverActive)
 		{
-			const float corridorYaw = cp.yaw + (st.corridorDir < 0.0f ? 3.14159265358979323846f : 0.0f);
-			const float yawTarget = stockYaw + std::remainder(corridorYaw - stockYaw, 6.28318530717958647692f) * st.blendCur;
-			if(st.blendCur > 0.0f && st.haveSmooth)
+			float yawTarget = stockYaw;
+			if(haveCorridor && cp.valid)
 			{
-				io.root = true;
-				io.rootX = st.smoothX + (cp.x - st.smoothX) * st.blendCur;
-				io.rootY = st.smoothY + (cp.y - st.smoothY) * st.blendCur;
-				io.rootZ = cp.z;
-				io.riverWater = true;
-				st.active = true;
+				const float corridorYaw = cp.yaw + (st.corridorDir < 0.0f ? 3.14159265358979323846f : 0.0f);
+				yawTarget = stockYaw + std::remainder(corridorYaw - stockYaw, 6.28318530717958647692f) * st.blendCur;
 			}
 			if(!st.haveYaw)
 			{
 				st.haveYaw = true;
-				st.yawCur = yawTarget;
-				st.yawTarget = yawTarget;
-			}
-			else if(st.alignYaw)
-			{
-				st.yawCur = yawTarget;
-				st.yawTarget = yawTarget;
-				st.alignYaw = false;
-			}
-			else
-			{
-				st.yawTarget = yawTarget;
-				const float diff = std::remainder(st.yawTarget - st.yawCur, 6.28318530717958647692f);
-				const float maxStep = kYawRate * dt;
-				st.yawCur += clampf(diff, -maxStep, maxStep);
-			}
-			if(io.root)
-			{
-				io.heading = true;
-				io.yaw = st.yawCur;
-				st.active = true;
-			}
-		}
-		else if(boat && alive && u.hasRoot && st.riverActive && st.haveSmooth)
-		{
-			// Off the river, but this ship was on the river during this move: keep
-			// smoothing its stock root and stock facing (the root records still step).
-			io.root = true;
-			io.rootX = st.smoothX;
-			io.rootY = st.smoothY;
-			io.rootZ = 0.0f;
-			io.riverWater = false;
-			if(!st.haveYaw)
-			{
-				st.haveYaw = true;
 				st.yawCur = stockYaw;
-				st.yawTarget = stockYaw;
 			}
-			else if(st.alignYaw)
-			{
-				st.yawCur = stockYaw;
-				st.yawTarget = stockYaw;
-				st.alignYaw = false;
-			}
-			else
-			{
-				st.yawTarget = stockYaw;
-				const float diff = std::remainder(st.yawTarget - st.yawCur, 6.28318530717958647692f);
-				const float maxStep = kYawRate * dt;
-				st.yawCur += clampf(diff, -maxStep, maxStep);
-			}
+			st.yawTarget = yawTarget;
+			const float diff = std::remainder(st.yawTarget - st.yawCur, 6.28318530717958647692f);
+			const float maxStep = kYawRate * dt;
+			st.yawCur += clampf(diff, -maxStep, maxStep);
 			io.heading = true;
 			io.yaw = st.yawCur;
 			st.active = true;
@@ -606,11 +471,8 @@ public:
 				return true;
 			if(!s.active)
 				continue;
-			// The root smoothing, arc-length smoothing, blend and heading all keep
-			// changing between position records: ask for the next frame so the ship
-			// glides instead of holding a step.
-			if(s.haveSmooth && std::hypot(s.smoothX - s.lastRootX, s.smoothY - s.lastRootY) > 0.03f)
-				return true;
+			// The yaw's arc-length, blend and heading keep changing between position
+			// records: ask for the next frame so the turn/heading finishes smoothly.
 			if(s.haveTarget && std::fabs(s.targetS - s.corridorS) > 0.05f)
 				return true;
 			if(s.blendCur != s.blendTarget)
@@ -636,25 +498,20 @@ private:
 		double since = -1.0;      // frame clock (ms) when the ease began; -1: at the target already
 		bool haveRoot = false;    // the last frame carried a stock root
 		float lastRootX = 0, lastRootY = 0;
-		bool haveSmooth = false;  // the smoothed root (follows the stepped position records)
-		float smoothX = 0, smoothY = 0;
 		double lastMs = -1.0;     // previous frame clock (dt for the filters)
 		bool haveMove = false;    // a real movement vector was seen
 		float moveX = 0, moveY = 0;
-		float idleMs = 0;         // how long the root has been still (departure alignment)
-		bool riverActive = false; // on the river (or was, during this move): smooth the root
+		bool riverActive = false; // on the river (or was, during this move): apply the river heading
 		int corridorPath = -1;    // locked corridor path (-1: none)
 		bool haveTarget = false;
 		float targetS = 0;        // target arc length from the root projection
-		float corridorS = 0;      // smoothed ship arc length
-		float sSpeed = 0;         // signed arc-length speed (acceleration limited)
+		float corridorS = 0;      // arc length used for the yaw target
 		float corridorDir = 1;    // +1: path order, -1: against it
 		bool lost = false;        // the local corridor tracking failed this frame
 		float blendCur = 0, blendTarget = 0;   // time-based stock<->corridor blend
 		bool haveYaw = false;     // a heading is being followed (moving ship)
 		float yawCur = 0, yawTarget = 0;
-		bool alignYaw = false;    // a departure: start the heading at the target
-		bool active = false;      // this frame overrode the root/yaw
+		bool active = false;      // this frame overrode the yaw (root is never overridden)
 	};
 
 	static float EvalAt(const UnitState& s, double now)
