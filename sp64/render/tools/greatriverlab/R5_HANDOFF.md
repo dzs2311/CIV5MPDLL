@@ -492,3 +492,21 @@ python sp64/server/build_server.py --src sp64/interfaces `
   干净构建（无 trace）`stage5-root-ab-server` SHA-256
   `5EB136BDB5AE7A25018689B6BB0894D7AC4785EC2CED6660E9B4E343F9D7A4E0` 已就绪，确认后再部署并删除 enable。
 - **仍待实机验收**：起步/掉头是否不再出现船头反向；旗子同步与长路线滞后仍待看。
+
+### 2026-12-30 13:29 下河单位显示单艘运输船（controller 也换单成员 row）
+
+- 12:06 的 SQL art row 修复生效（重启后 `Civ5DebugDatabase.db` 有 5 行 SP row，Database.log 无
+  XMLSerializer 错误），但 `12:23` 运行出现新拒绝：`UnitRefused: unit (0,155665) UNIT_SPARTAN300:
+  BadInput: figure 1 of 1 (ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEY)`（`render.log` 12:25:49，
+  `refused=9420`）。原因是 `UnitsCore::inputOf()`（动画 controller 输入）仍用 stock 两成员 row
+  → controller 生成 figure 0/1；`buildList()` 只换了自己的 `ui.art_row` 为单成员 SP row →
+  `draw.cpp::prepare` 报 `figure 1 of 1`，整只单位不画。5A 只换了绘制侧。
+- 修复提交 `771221b3`：`RiverTransportArtRow()` 共用 helper；`inputOf()` 与 `buildList()` 在
+  `embarked && plot 的 riverAnchors 有效 && m_art->has_row(sp)` 时都换成单成员 SP row（缺行时
+  两边都保留 stock row=两艘船）；`build()` 记录 `m_frameGrid` 供同帧 `inputOf()` 使用；
+  `extraOverride()` 缩放 key 仍用 stock row。
+- 构建/部署：HEAD `771221b3` 干净 worktree release 构建 `stage5-rivertransport-server`，SHA-256
+  `A245D818654F5299881A4A1525ED8C83C5967A3F2DF6451A8A91617F816C1D0B`，13:29:13 部署；旧 trace
+  构建 `AFDFE4E5…` 备份 `server.exe.bak_before_rivertransport_20261230_132913`；本次构建无 trace
+  钩子，`river-ship-trace.enable` 已删；SQL/modinfo 保持 12:06 状态。
+- **待实机验收**：单位下大河显示一艘运输船，`render.log` 不再出现 `BadInput: figure 1 of 1`。

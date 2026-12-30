@@ -95,3 +95,44 @@
   UpdateDatabase”只说明条目在 `.modinfo` 里；实际该文件被引擎拒绝而从未生效。现在以 SQL 为准。
 - 同时期另一个会话在 `srv_unit_great_river_scale.cpp` 上做 root alpha-beta 平滑
   （`R5_STAGE5B_ROOT_MOTION_REPORT.md`，12:06:10 部署 `A6BC0474…`）；与本次 art 修复互不影响。
+
+## 6. 续：art row 进库后仍不显示——controller 与 draw 的成员数不一致（2026-12-30 13:29）
+
+`12:23` 运行（重启后，`Civ5DebugDatabase.db` 已有 5 行 SP art row，Database.log 无 XMLSerializer
+错误）里出现新的拒绝日志（`render.log` 12:25:49，`server.log` `[162.495]`）：
+
+```
+LOUD: units: UnitRefused: unit (0, 155665) UNIT_SPARTAN300:
+BadInput: figure 1 of 1 (ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEY): not drawn
+```
+
+本秒 `refused=9420`（该单位每帧被拒）。13:15 的运行 `UnitRefused=0` 是因为镜头里没有下河单位，缺陷仍在。
+
+原因：`UnitsCore::inputOf()`（动画控制器输入）对下河单位仍返回 **stock 两成员 row**
+（`ART_DEF_UNIT_GALLEY`，`NumMembers=2`），controller 按 `art.figures()` 生成 figure 0、1；
+`UnitsCore::buildList()`（绘制列表）只换了自己那份 `ui.art_row` 为 5A 的单成员
+`ART_DEF_UNIT_SP_RIVER_TRANSPORT_*`。`draw.cpp::prepare` 用 1 个 member 检查 controller 给的
+figures（含 figure 1）→ `BadInput: figure 1 of 1` → 该单位被跳过、整只不画。5A 只换了绘制侧，
+没换 controller 输入侧。
+
+修复提交 `771221b3`：
+
+- `srv_units_core.cpp` 新增共用 `RiverTransportArtRow(row)`（stock 5 个 row → 单成员 SP row）。
+- `inputOf()` 在 `embarked && m_frameGrid && plot 的 riverAnchors 有效` 时应用映射；
+  `m_frameGrid` 由 `build()` 记录同一帧的 height field（`beginBody` 先 `build` 再 `animFrame`，
+  controller 的 create 走 `inputOf`，同一帧同一 grid）。
+- `buildList()` 改为调用同一 helper；两处都只在 `m_art && m_art->has_row(sp)` 时换 row，否则两边
+  都保留 stock row（显示两艘船，而不是整只不画）。
+- `extraOverride()` 的缩放查表 key 仍为 stock row（`SP64_GreatRiverShipSize`），未改。
+
+构建/部署：
+
+- HEAD `771221b3` 的干净 worktree release 构建 `BuildTemp/RiverScene/stage5-rivertransport-server`，
+  `compile srv_units_core.cpp: rc=0`，SHA-256
+  `A245D818654F5299881A4A1525ED8C83C5967A3F2DF6451A8A91617F816C1D0B`。
+- 13:29:13 部署；被替换的旧 trace 构建 `AFDFE4E5…` 备份为
+  `server.exe.bak_before_rivertransport_20261230_132913`；`river-ship-trace.enable` 已删除；
+  本次构建不含 trace 钩子；`DB/GreatRiver/SP_GreatRiver_ArtDefines.sql` 与 `.modinfo` 保持 12:06 状态。
+- 单文件 `cl` 编译通过；完整 release 构建通过。
+- **待实机验收**：重启游戏后，单位下大河应显示**一艘**运输船；`render.log` 不应再出现
+  `BadInput: figure 1 of 1`，`units totals` 的 `UnitRefused` 应为 0。
