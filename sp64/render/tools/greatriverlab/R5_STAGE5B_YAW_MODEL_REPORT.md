@@ -1,0 +1,60 @@
+# R5 阶段 5B：只改船头的模型（root 跟随旗子）离线验证（2026-12-30）
+
+工具：`sp64/render/tools/greatriverlab/r5_ship_yaw_sim.py`  
+数据：真实 trace `BuildTemp/RiverScene/stage5-trace-view/river-ship-trace.csv`（6791 帧，单位 0/122893）  
+产物：`BuildTemp/RiverScene/stage5-trace-view/yaw_only_final/`
+
+## 1. 为什么要退回“只改船头”
+
+实机反馈：**旗子与模型不同步、轨迹依然奇怪**。检查 b19c8958 的实现：它把模型的 root
+平滑（0.04 s EMA）并投影到走廊；而真实 trace 里模型输出与 stock root 的最大距离达到
+**15.7 单位**（平均 3.24）。旗子/单位位置用的是 stock root，模型被移开/拖后，所以不同步。
+
+之前的 5A/5B 一直试图把船拉到河道中心线（stem），但**在不能移动旗子的前提下，模型 root
+必须留在 stock root**，否则一定和旗子分开。于是改成：
+
+- **root 始终等于 stock root**（和旗子同一位置）：不做 root 投影、不做 root 平滑、不改位置；
+- 只覆盖 **yaw**（船头方向）和原有 **scale**；
+- 船头在 onRiver 时取该处走廊切线（路径方向按行进方向翻转），用 0.3 s 时间 blend 进出大河；
+- 走廊弧长只用于取 yaw，按局部窗口跟踪并限速平滑（`s_speed=200`），不驱动 root；
+- 掉头/方向反转不再 0.26 s 原地甩，也不做 1 帧 snap，统一由 yaw 限速（模拟用 200°/s，
+  180° 约 0.9 s）；出发时从 stock facing 开始，不瞬间对齐。
+
+## 2. 离线验证结果（真实 trace，on-river 段）
+
+模拟参数：yaw 限速 200°/s，blend 0.3 s，s 跟踪 200 单位/s，船长 26.85。
+
+| 指标 | 旧 B（trace 实测） | 新 yaw-only 模型 |
+|---|---|---|
+| 模型 root 与 stock root 距离 | 平均 3.24，最大 **15.7** | **0**（同一 root，旗子同步） |
+| on-river 船头最大转向率 | 12 rad/s 限速，trace 中目标/实际差最大 176° | **200°/s**（限速内） |
+| on-river 船头 vs 河道切线（正常弯道） | 最大 ~120°（partial blend） | 平均 1.64°，最大 **19.66°**，无 >20° |
+| 出发/掉头 | 0.26 s 原地甩头 | 180° 约 0.9 s（偏离 >30° 仅 0.72 s / 0.82 s 两段，即掉头过程） |
+| root 位置台阶（旗子+模型共享） | 最大 7.37（模型跟随/额外平滑） | 最大 7.37，但旗子与模型共用同一 root |
+
+- on-river 段 1832 帧；yaw rate 最大 200°/s，平均 68.5°/s。
+- 两段 `|yawDev|>30°` 的区间：t≈4.6–5.3 s（出航对齐到河道方向）、t≈13.1–13.9 s（掉头）；
+  其余 1534 帧平均 1.64°、最大 19.66°。
+- **轨迹**：中心轨迹 = stock root 轨迹（即单位/旗子的轨迹），不再被拉向走廊或平滑拖后；
+  bow/stern 轨迹随船头沿河转动，弯道内摆幅明显小于旧 B。
+
+## 3. 图件
+
+- 静态图：`BuildTemp/RiverScene/stage5-trace-view/yaw_only_final/yaw_only_onriver.png`
+  - 左：root/flag 路径（灰）、on-river 点（绿）、船体轮廓、bow（橙）/stern（紫）轨迹；
+  - 右：yaw 目标 vs 船头、yaw rate、船头相对河道切线偏差、root 台阶（旗子+模型共享）。
+- 动图：`BuildTemp/RiverScene/stage5-trace-view/yaw_only_final/yaw_only_onriver.gif`
+  （10 fps，171 帧；黄旗始终在 root 上，船中心也在 root）。
+- 6 帧拼图：`.../yaw_only_onriver_contact.png`。
+
+## 4. 状态
+
+- **尚未实现到 server、尚未部署**。当前部署的 server 已从 b19c8958 退回上一版 B 构建
+  （`C78FB3D9…`，即 `server.exe.bak_before_trace_20261229_231929`），避免继续在旗子不同步的
+  版本上测试；b19c8958 构建备份为 `server.exe.bak_before_revert_20261230_114030`。
+- 如果确认这个“root 跟旗子、只改船头”的方向，下一步把 `GreatRiverShipScale` 改成：
+  - 删除 root 覆盖/EMA/走廊位置投影/位置 blend/off-river 位置平滑；
+  - 保留走廊 yaw 跟踪（局部窗口 + 弧长限速 + 方向）、0.3 s 进出 blend、yaw 限速（200°/s）与 scale；
+  - 重新构建部署，再实机确认旗子同步与弯道观感。
+- 注意：如果希望船模型仍贴着河道中心线，而旗子保持不动，那需要能同时移动旗子；当前
+  server 没有旗子位置的接口，所以这次选择让模型回到旗子/stock root 的位置。
