@@ -398,3 +398,14 @@ INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('
 INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('ART_DEF_UNIT_TRANSPORT', 40.98, 10.21);
 INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('ART_DEF_UNIT_U_POLYNESIAN_WAR_CANOE', 24.16, 16.45);
 INSERT OR IGNORE INTO SP64_GreatRiverShipSize (UnitType, Length, Beam) VALUES ('ART_DEF_UNIT_U_DANISH_LONGBOAT', 37.43, 18.21);
+
+-- SP64 Great River facility marker (MPDLL server, [Renderer] ServerGreatRiverFacilities): explicit list of the
+-- Great River facility GR2s the server may place and shadow. Model is the GR2 base name (case-insensitive). The
+-- server reads this table from the database copy; when the table exists, only the GR2s listed here are facilities
+-- (a missing table falls back to the legacy SPGR_* prefix). Add one row per facility asset, e.g.:
+--     INSERT OR REPLACE INTO SP_GreatRiverFacilities (Model) VALUES ('SPGR_New.gr2');
+CREATE TABLE IF NOT EXISTS SP_GreatRiverFacilities (
+    Model TEXT NOT NULL,
+    PRIMARY KEY (Model)
+);
+INSERT OR IGNORE INTO SP_GreatRiverFacilities (Model) VALUES ('SPGR_Stone.gr2');
