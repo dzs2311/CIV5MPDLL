@@ -382,3 +382,25 @@ python sp64/server/build_server.py --src sp64/interfaces `
   本次构建包含对方截至构建时的未提交改动（`pipeline.cpp`/`blendpass.cpp`/`bank_texture.h`/`srv_residency_source.*` 等）。
 - lab 回放：`river ship anchors 26/26`、水边净空 356、共享边 7/7、共享岸边 34、最大生成面积 30.56，与之前一致。
 - **仍待游戏内验收**：弯道转向、掉头、进出大河、长距离移动。
+
+### 2026-12-30 11:31 真实 trace 驱动的运动修正
+
+- 用临时 trace 版 server（`B214648F…`）抓了真实长距离移动（trace 存
+  `BuildTemp/RiverScene/stage5-trace-view/river-ship-trace.csv`，另有 11:28 的
+  `river-ship-trace-1128.csv`），发现：位置记录是台阶式的（4972 帧 step=0、1787 帧跳变，最大 7.37，
+  输出最大 8.75）；off-river 仍在投影并在 t≈16.4 s 重锁定到另一段河道、偏转约 120°；
+  on-river 有 4637/6759 帧 partial blend、船头最多偏离河道切线约 120°；首尾反转 12 rad/s 约 0.26 s 原地掉头。
+- 真实 trace 视图：`BuildTemp/RiverScene/stage5-trace-view/trace_current_*.png/.gif`；
+  分析见 `R5_STAGE5B_MOTION_SIM_REPORT.md` 第 6 节。
+- 修正提交 `b19c8958`：只在 onRiver 时投影；进出大河改 0.3 s 时间 blend；stock root 用 0.04 s EMA 平滑；
+  `corridorS` 带加速度限制、曲率前瞻限速（100°/s）、直道追回（240 单位/s）和滞后追回；
+  跟踪窗口以船当前 s 为中心；船头取走廊切线，掉头限速 3 rad/s（180° 约 1.05 s）；出发时对齐船头；
+  off-river 的 riverActive 船也平滑 root/yaw；`animating()` 在平滑未收敛时请求重绘；临时 trace 钩子已移除。
+- 报告：`R5_STAGE5B_MOTION_FIX_REPORT.md`。
+- 构建/部署：`BuildTemp/RiverScene/stage5-motion-server/bin/server.exe`，SHA-256
+  `558994851F39CB18A4D20BC9880D2301A344D9F8F6FCD8E899857ACB37BE9E96`；旧 trace 构建备份
+  `server.exe.bak_before_motion_20261230_113111`（`B214648F…`）；SQL/modinfo/SP64Options.ini 未变；
+  `Logs\SP64\river-ship-trace.enable` 已删除。
+- lab 回放：`river ship anchors 26/26`、水边净空 356、共享边 7/7、共享岸边 34、最大生成面积 30.56，与之前一致。
+- **尚未实现**：用 `kUnitMoved` 路径取终点、按整段行程归一化的路线感知时间扭曲；到港 settle。
+- **仍待游戏内验收**：off-river 不再被拉向河道、位置台阶变平滑、yaw 不再偏转、掉头变慢、长多弯路线是否落后。
