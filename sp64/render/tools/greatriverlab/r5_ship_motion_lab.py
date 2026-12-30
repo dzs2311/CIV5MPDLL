@@ -354,10 +354,49 @@ def old_b_series(rows):
     return out
 
 
-def yaw_series(rows):
-    rr = [dict(r) for r in rows]
-    rr = yawsim.simulate(rr, 200.0, 0.30, 200.0)
-    return rr
+def yaw_series(rows, rate_deg=360.0, speed_min=10.0):
+    """Heading follows the actual direction of travel (the alpha-beta velocity).
+
+    The old corridor-only target kept the stock facing off the Great River and
+    could stay on one heading for a whole off-river leg; this target is valid on
+    and off the river.  When the ship is (nearly) stopped the last heading is
+    kept, and the turn is rate-limited to rate_deg/s.
+    """
+    yaw_rate = rate_deg * D2R
+    m = Model("ab", a=0.5, b=0.15)
+    out = []
+    yaw = target = None
+    have = False
+    prevt = None
+    for r in rows:
+        t = r["time_ms"]
+        dt = 0.0 if prevt is None else max(0.0, min(0.1, (t - prevt) / 1000.0))
+        prevt = t
+        rec = dict(r)
+        if not r["hasRoot"]:
+            have = False
+            yaw = target = None
+            rec["simYaw"] = 0.0
+            out.append(rec)
+            continue
+        m.step(t, r["rootX"], r["rootY"])
+        stock_yaw = yawsim.facing_yaw(r["facing"])
+        if not have:
+            have = True
+            yaw = stock_yaw
+            target = stock_yaw
+        sp = math.hypot(m.vx, m.vy)
+        if sp >= speed_min:
+            # model front is (sin yaw, -cos yaw); to point it along (vx, vy):
+            target = math.atan2(m.vy, m.vx) + math.pi / 2.0
+        diff = math.remainder(target - yaw, 2.0 * math.pi)
+        mx = yaw_rate * dt
+        yaw += max(-mx, min(mx, diff))
+        rec["simYaw"] = yaw
+        rec["simYawTarget"] = target
+        rec["simYawSpeed"] = sp
+        out.append(rec)
+    return out
 
 
 def draw_time_panel(dr, box, title, samples, series_list, t_ref, ymax=None, ymin=0.0, rnd=1):
@@ -650,7 +689,7 @@ def gif(out_path, rows, records, interp, models, yaw_rows, t0, t1, fps, right_mo
             dr.ellipse([rx - 3, ry - 3, rx + 3, ry + 3], fill=(30, 30, 30))
             err = math.hypot(root[0] - truth[0], root[1] - truth[1])
             label = ("old B: outRoot + old yaw" if name == "old" else
-                     ("hold (latest stock root)" if name == "hold" else "alpha-beta root + river yaw (new)"))
+                     ("hold (latest stock root)" if name == "hold" else "alpha-beta root + travel-direction yaw (new)"))
             dr.text((x0 + 12, y0 + 10), label, fill=(20, 20, 20), font=f14)
             dr.text((x0 + 12, y0 + h - 44), f"t={tt:.2f}s  err vs flag={err:.2f}  root=({root[0]:.1f},{root[1]:.1f})", fill=(30, 30, 30), font=f12)
             if name == "old":
@@ -674,6 +713,8 @@ def main():
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--unit", type=int, default=None)
     ap.add_argument("--gif-fps", type=float, default=20.0)
+    ap.add_argument("--yaw-rate", type=float, default=360.0, help="heading turn rate, deg/s")
+    ap.add_argument("--heading-min-speed", type=float, default=10.0, help="below this speed keep the last heading")
     ap.add_argument("--no-gif", action="store_true")
     ap.add_argument("--no-gif-old", action="store_true")
     args = ap.parse_args()
@@ -684,7 +725,7 @@ def main():
     interp = make_interp(records)
     samples = make_samples(rows)
     models = run_models(rows)
-    yaw_rows = yaw_series(rows)
+    yaw_rows = yaw_series(rows, args.yaw_rate, args.heading_min_speed)
     summary = {}
     for name in models:
         summary[name] = evaluate(rows, records, interp, samples, models[name])
@@ -701,13 +742,13 @@ def main():
     if not args.no_gif:
         # full route: old B vs new (AB + yaw)
         gif(out / "ship_old_vs_new_full.gif", rows, records, interp, models, yaw_rows, 0.35, 19.9, args.gif_fps,
-            "ab", left_model="old", title="real trace, full route: old B (outRoot + old yaw) vs new (alpha-beta root + river yaw)")
+            "ab", left_model="old", title="real trace, full route: old B (outRoot + old yaw) vs new (alpha-beta root + travel-direction yaw)")
         # zoom A: start of the long bend (hold vs AB)
         gif(out / "ship_hold_vs_ab_bend.gif", rows, records, interp, models, yaw_rows, 4.4, 8.0, 30.0,
-            "ab", left_model="hold", title="real trace 4.4-8.0 s: hold (latest stock root) vs alpha-beta root + yaw")
+            "ab", left_model="hold", title="real trace 4.4-8.0 s: hold (latest stock root) vs alpha-beta root + travel-direction yaw")
         # zoom B: fast stretch + reversal
         gif(out / "ship_hold_vs_ab_fast.gif", rows, records, interp, models, yaw_rows, 15.8, 19.2, 30.0,
-            "ab", left_model="hold", title="real trace 15.8-19.2 s: hold vs alpha-beta root + yaw (flag at stock position)")
+            "ab", left_model="hold", title="real trace 15.8-19.2 s: hold vs alpha-beta root + travel-direction yaw (flag at stock position)")
 
 
 if __name__ == "__main__":

@@ -122,7 +122,7 @@ ab 在三个单位上误差仍在 0.3–0.6 平均、最大 2.1 以内；最大�
 ## 5. 图件
 
 - `root_models.png`：真实 trace 的 60 fps 步长/同步误差曲线、指标表、全程路线与 15.6–18.8 s 放大。
-- `ship_old_vs_new_full.gif`：全程旧 B（红，`outRoot` + 旧 yaw）vs 新模型（绿，ab root + 200°/s yaw）；
+- `ship_old_vs_new_full.gif`：全程旧 B（红，`outRoot` + 旧 yaw）vs 新模型（绿，ab root + 运动方向 yaw 360°/s）；
   黄旗固定在 stock 插值位置。旧 B 的轨迹在 4 s、16 s 附近明显偏离旗子，新模型沿旗子路径平滑跟随。
 - `ship_hold_vs_ab_bend.gif`（4.4–8.0 s，30 fps）与 `ship_hold_vs_ab_fast.gif`（15.8–19.2 s，30 fps）：
   hold vs ab，旗子固定在 stock 位置，船体按 yaw-only 走廊模型朝向；底栏实时显示同步误差和单帧步长。
@@ -140,8 +140,8 @@ ab 在三个单位上误差仍在 0.3–0.6 平均、最大 2.1 以内；最大�
   本 extra 不再覆盖 root/heading，并复位 ab 状态；普通船（`io.root=false`）才平滑 stock root。
 - 输出：`io.root=true; io.rootX/Y=abX/Y`；若 `onRiver && cp.valid`，
   `io.rootZ=cp.z; io.riverWater=true`（大河水面上），离河后按正常地形高度。
-- **yaw 不变**：`e18fd1b7` 的 200°/s 限速、0.3 s 进出 blend、局部弧长窗口跟踪 200 单位/s、
-  方向按行进方向、出发不 snap；corridor 只服务 yaw，不再拉 root。
+- **yaw 改为沿实际运动方向**（见 `R5_STAGE5B_HEADING_REPORT.md`）：`abVX/abVY` 的方向，
+  360°/s 限速，速度 <10 保持上一朝向；河上/河下都生效，不再用走廊切线（corridor 只保留给 rootZ 水面高程）。
 - scale 逻辑不变；`animating()` 增加 ab 未收敛判断
   （`|ab-root|>0.02` 或 `|v|>0.5`），保证位置记录间隙继续重绘。
 - 临时 trace 钩子保持移除。
@@ -151,11 +151,12 @@ ab 在三个单位上误差仍在 0.3–0.6 平均、最大 2.1 以内；最大�
 - 构建：主工作区当前树（含另一位 agent 截至构建时的 stage3 岸滩未提交渲染改动）执行
   `build_server.py --src sp64/interfaces --out BuildTemp/RiverScene/stage5-root-ab-server --config release ...`，
   `compile srv_unit_great_river_scale.cpp: rc=0`；release `server.exe` SHA-256
-  **8A919C4864403A2DB4CC261A1CC25B9679B54B3C0073F3B4AECAAD0A2F890DCD**。
-- 部署：2026-12-30 12:08:45（部署前确认无 Civilization/server 进程），已替换
+  **35622D942736EB1B23F3FE79691B68168978CA1205069BD16DB44C64513CFCE1**。
+- 部署：2026-12-30 12:17:14（部署前确认无 Civilization/server 进程），已替换
   `E:\Documents\My Games\Sid Meier's Civilization 5\MODS\(1) CIV5MPDLL (v 72)\DLL\SP64\server.exe`；
   旧 stage3-meadow 构建 `3E424F7D…` 备份为 `server.exe.bak_before_rootab_20261230_120610`；
-  未带 `rootTaken` 保护的中间构建 `A6BC0474…` 备份为 `server.exe.bak_before_rootab2_20261230_120845`。
+  未带 `rootTaken` 保护的中间构建 `A6BC0474…` 备份为 `server.exe.bak_before_rootab2_20261230_120845`；
+  root 平滑 + 旧走廊 yaw 的 `8A919C48…` 备份为 `server.exe.bak_before_heading_20261230_121714`。
   SQL / modinfo / `SP64Options.ini` 未变；`river-ship-trace.enable` 不存在。
 - lab 回放（stage5-root-ab-server/replay）：`river ship anchors 26/26`、水边净空 356、
   共享边 7/7、共享岸边 34、最大生成面积 30.56，与改动前一致（本次只改移动船 root 输出）。
@@ -164,7 +165,7 @@ ab 在三个单位上误差仍在 0.3–0.6 平均、最大 2.1 以内；最大�
 
 - 实机验收：旗子与船体是否同步；长距离多弯路线是否明显落后；到港（`hasRoot=false`）切换
   5A 锚点时是否还有小落点；快速 7.37 单位跳变处（18.3 s）是否仍有可感知的单帧加速。
-- ab 不改变船体路线（不再拉向河道中心线）；yaw 仍跟随大河走廊切线，离河回 stock facing。
+- ab 不改变船体路线（不再拉向河道中心线）；yaw 跟随实际运动方向（河上/河下都生效），掉头约 0.4 s 反向过渡。
 - 如实机仍嫌最大单帧步长 10.8 大，可在 ab 输出加 350–400 单位/s 限速（离线代价：误差 max 5.5–6.6）。
 - 路线感知时间扭曲（用 `kUnitMoved` 路径取终点并按整段行程归一化）仍未实现；本轮优先解决
   root 光滑与旗子同步。

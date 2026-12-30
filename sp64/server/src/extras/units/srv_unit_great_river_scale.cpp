@@ -25,8 +25,9 @@ namespace {
 
 const float kEaseMs = 300.0f;              // entering or leaving the river: ease over 0.3 s
 const float kBlendTime = 0.30f;            // entering/leaving the river: time-based blend (s)
-const float kYawRate = 200.0f * 0.017453292519943295f; // maximum ship yaw rate (rad/s); 180 deg takes ~0.9 s
-const float kSFollow = 200.0f;             // arc-length follow speed used only for the yaw target (world units/s)
+const float kYawRate = 360.0f * 0.017453292519943295f; // maximum ship yaw rate (rad/s); 180 deg takes ~0.5 s
+const float kHeadingSpeedMin = 10.0f;      // below this root speed the last heading is kept (world units/s)
+const float kSFollow = 200.0f;             // local corridor arc-length follow speed (water surface height; world units/s)
 const float kAbAlpha = 0.5f;               // root alpha-beta filter: position correction per frame
 const float kAbBeta = 0.15f;               // root alpha-beta filter: velocity correction per frame
 const float kRootTeleport = 30.0f;         // a stock-root jump larger than this snaps the filter (teleport / re-root)
@@ -374,7 +375,8 @@ public:
 		else if(st.blendCur > st.blendTarget)
 			st.blendCur = (std::max)(st.blendTarget, st.blendCur - (kBlendTime > 1e-6f ? dt / kBlendTime : 1.0f));
 
-		// Corridor arc length is used ONLY for the yaw target; the root is not pulled to it.
+		// Corridor arc length is used only for the local water-surface height; the
+		// root is not pulled to it and the heading now follows the travel direction.
 		CorridorHit hit;
 		CorridorPoint cp;
 		bool haveCorridor = false;
@@ -457,24 +459,22 @@ public:
 			st.haveTarget = false;
 		}
 
-		// Heading: the corridor tangent on a Great River plot, the stock facing
-		// elsewhere; blended over kBlendTime and rate-limited to kYawRate. There is
-		// no departure snap: the ship starts at its stock facing and turns at the limit.
+		// Heading follows the actual direction of travel, on and off the river:
+		// the alpha-beta velocity points where the ship is moving. The corridor
+		// tangent is NOT used as the heading target (off the Great River plots it
+		// left the ship on its stock facing for a whole leg); when the ship is
+		// almost stopped the last heading is kept, and turns are rate-limited.
 		const float stockYaw = cu::facingYaw(u.facing);
-		if(boat && alive && u.hasRoot && st.riverActive && !rootTaken)
+		if(boat && alive && u.hasRoot && st.haveAb && !rootTaken)
 		{
-			float yawTarget = stockYaw;
-			if(haveCorridor && cp.valid)
-			{
-				const float corridorYaw = cp.yaw + (st.corridorDir < 0.0f ? 3.14159265358979323846f : 0.0f);
-				yawTarget = stockYaw + std::remainder(corridorYaw - stockYaw, 6.28318530717958647692f) * st.blendCur;
-			}
 			if(!st.haveYaw)
 			{
 				st.haveYaw = true;
 				st.yawCur = stockYaw;
+				st.yawTarget = stockYaw;
 			}
-			st.yawTarget = yawTarget;
+			if(std::hypot(st.abVX, st.abVY) >= kHeadingSpeedMin)
+				st.yawTarget = std::atan2(st.abVY, st.abVX) + 1.5707963267948966f;
 			const float diff = std::remainder(st.yawTarget - st.yawCur, 6.28318530717958647692f);
 			const float maxStep = kYawRate * dt;
 			st.yawCur += clampf(diff, -maxStep, maxStep);

@@ -95,5 +95,5 @@
   0.69/1.31/4.37（平均/p90/max；old B 4.45/12.95/16.92，hold 0.66/1.53/4.47），
   加速度 p90 6780（hold 9399），>6/>7/>8 步长帧数 15/5/2（hold 25/7/5）。
 - 构建/部署：`stage5-root-ab-server`，SHA-256
-  `8A919C4864403A2DB4CC261A1CC25B9679B54B3C0073F3B4AECAAD0A2F890DCD`，12:08:45 部署；
-  旧 stage3-meadow `3E424F7D…` 备份 `server.exe.bak_before_rootab_20261230_120610`；中间构建 `A6BC0474…` 备份 `server.exe.bak_before_rootab2_20261230_120845`。
+  `35622D942736EB1B23F3FE79691B68168978CA1205069BD16DB44C64513CFCE1`，12:17:14 部署；
+  旧 stage3-meadow `3E424F7D…` 备份 `server.exe.bak_before_rootab_20261230_120610`；中间构建 `A6BC0474…` 备份 `server.exe.bak_before_rootab2_20261230_120845`；root 平滑 + 旧走廊 yaw 的 `8A919C48…` 备份 `server.exe.bak_before_heading_20261230_121714`。

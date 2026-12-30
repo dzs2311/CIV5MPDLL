@@ -445,7 +445,26 @@ python sp64/server/build_server.py --src sp64/interfaces `
   合成 coarse_20ms 卡顿 1 vs hold 62；burst_gap 加速度峰值 16895 vs hold 31957。
 - 构建/部署：主工作区当前树（含另一位 agent 的 stage3 岸滩未提交渲染改动）构建
   `BuildTemp/RiverScene/stage5-root-ab-server`，release SHA-256
-  `8A919C4864403A2DB4CC261A1CC25B9679B54B3C0073F3B4AECAAD0A2F890DCD`；12:08:45 部署；
+  `35622D942736EB1B23F3FE79691B68168978CA1205069BD16DB44C64513CFCE1`；12:17:14 部署；
   旧 stage3-meadow `3E424F7D…` 备份 `server.exe.bak_before_rootab_20261230_120610`；中间构建 `A6BC0474…` 备份 `server.exe.bak_before_rootab2_20261230_120845`。
   lab 回放：锚点 26/26、水边净空 356、共享边 7/7、共享岸边 34、最大面积 30.56，与之前一致。
 - **仍待实机验收**：旗子/模型同步、长多弯是否落后、到港小落点、18.3 s 跳变处的观感。
+
+### 2026-12-30 12:17 船头改为沿实际运动方向（修正“船头不朝航行方向”）
+
+- 反馈：船头没有朝向航行方向，整段一直一个方向。原因：yaw-only 只在 Great River 地块用走廊切线，
+  离河回到 stock facing；真实 trace 的 19.4 s 移动只有 4.6–16.0 s 在 Great River 地块上，
+  16.0 s 之后（含 16.6–18.0 s 快速段）全是 off-river；走廊切线在弯道也与运动方向差到 110°。
+- 新 yaw：目标 = `atan2(abVY, abVX) + π/2`（alpha-beta root 速度方向），`kYawRate=360°/s`，
+  速度 < `kHeadingSpeedMin=10` 保持上一朝向；河上/河下都生效；不再用走廊切线；corridor 只保留给
+  onRiver 的 rootZ 水面高程/`riverWater`；仍尊重前序 extra 的 `rootTaken`。
+- 离线（真实 trace，移动帧 n=2284，偏差 vs stock 运动方向 ±3 ms）：
+  corridor yaw-only（e18fd1b7）mean 25.2 / p90 69.8 / max 173，>30° 696 帧、>60° 332 帧，
+  离河 16.67–17.86 s 一直偏 66°；movement yaw 360 mean 6.9 / p90 1.8 / max 178，离河平均 1.3°；
+  仅 3 段 >30°：起步 0.07 s（59°）和两次掉头 0.42 s / 0.36 s（178°，360°/s 转身中）。
+  工具 `r5_ship_heading_lab.py`，图/动图 `BuildTemp/RiverScene/stage5-trace-view/heading_lab/`，
+  报告 `R5_STAGE5B_HEADING_REPORT.md`。
+- 构建/部署：`stage5-root-ab-server`（同 root 平滑构建），release SHA-256
+  `35622D942736EB1B23F3FE79691B68168978CA1205069BD16DB44C64513CFCE1`，12:17:14 部署；
+  上一版 `8A919C48…` 备份 `server.exe.bak_before_heading_20261230_121714`。
+- **仍待实机验收**：船头是否沿航行方向（尤其离河快速段）、掉头 0.4–0.5 s 反向过渡是否可接受、根平滑/旗子同步。
