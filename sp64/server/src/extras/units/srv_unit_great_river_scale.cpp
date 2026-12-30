@@ -25,8 +25,9 @@ namespace {
 
 const float kEaseMs = 300.0f;              // entering or leaving the river: ease over 0.3 s
 const float kBlendTime = 0.30f;            // entering/leaving the river: time-based blend (s)
-const float kYawRate = 360.0f * 0.017453292519943295f; // maximum ship yaw rate (rad/s); 180 deg takes ~0.5 s
+const float kYawRate = 720.0f * 0.017453292519943295f; // maximum in-motion yaw rate (rad/s); 180 deg takes ~0.25 s
 const float kHeadingSpeedMin = 10.0f;      // below this root speed the last heading is kept (world units/s)
+const float kHeadingIdleSnap = 0.20f;      // after this much rest, a new departure turns the bow to the new course at once (s)
 const float kSFollow = 200.0f;             // local corridor arc-length follow speed (water surface height; world units/s)
 const float kAbAlpha = 0.5f;               // root alpha-beta filter: position correction per frame
 const float kAbBeta = 0.15f;               // root alpha-beta filter: velocity correction per frame
@@ -315,6 +316,9 @@ public:
 					st.haveAb = false;
 					st.abVX = 0.0f;
 					st.abVY = 0.0f;
+					st.haveYaw = false;
+					st.headingMoved = false;
+					st.headingIdle = 0.0f;
 				}
 				else
 				{
@@ -326,6 +330,12 @@ public:
 						st.abY = u.rootY;
 						st.abVX = 0.0f;
 						st.abVY = 0.0f;
+						if(teleport)
+						{
+							st.haveYaw = false;
+							st.headingMoved = false;
+							st.headingIdle = 0.0f;
+						}
 					}
 					else
 					{
@@ -350,6 +360,8 @@ public:
 			st.haveRoot = false;
 			st.haveMove = false;
 			st.haveYaw = false;
+			st.headingMoved = false;
+			st.headingIdle = 0.0f;
 			st.corridorPath = -1;
 			st.haveTarget = false;
 			st.blendCur = 0.0f;
@@ -462,8 +474,10 @@ public:
 		// Heading follows the actual direction of travel, on and off the river:
 		// the alpha-beta velocity points where the ship is moving. The corridor
 		// tangent is NOT used as the heading target (off the Great River plots it
-		// left the ship on its stock facing for a whole leg); when the ship is
-		// almost stopped the last heading is kept, and turns are rate-limited.
+		// left the ship on its stock facing for a whole leg). After the ship has
+		// been at rest for kHeadingIdleSnap, a new departure starts on the new
+		// course at once (turning in place while stopped); while moving, turns are
+		// rate-limited (720 deg/s) and below kHeadingSpeedMin the last heading is kept.
 		const float stockYaw = cu::facingYaw(u.facing);
 		if(boat && alive && u.hasRoot && st.haveAb && !rootTaken)
 		{
@@ -473,11 +487,30 @@ public:
 				st.yawCur = stockYaw;
 				st.yawTarget = stockYaw;
 			}
-			if(std::hypot(st.abVX, st.abVY) >= kHeadingSpeedMin)
-				st.yawTarget = std::atan2(st.abVY, st.abVX) + 1.5707963267948966f;
-			const float diff = std::remainder(st.yawTarget - st.yawCur, 6.28318530717958647692f);
-			const float maxStep = kYawRate * dt;
-			st.yawCur += clampf(diff, -maxStep, maxStep);
+			const float speed = std::hypot(st.abVX, st.abVY);
+			if(speed >= kHeadingSpeedMin)
+			{
+				const float target = std::atan2(st.abVY, st.abVX) + 1.5707963267948966f;
+				const bool snap = !st.headingMoved || st.headingIdle >= kHeadingIdleSnap;
+				st.yawTarget = target;
+				if(snap)
+					st.yawCur = target;   // departure from rest: face the new course before moving
+				else
+				{
+					const float diff = std::remainder(st.yawTarget - st.yawCur, 6.28318530717958647692f);
+					const float maxStep = kYawRate * dt;
+					st.yawCur += clampf(diff, -maxStep, maxStep);
+				}
+				st.headingMoved = true;
+				st.headingIdle = 0.0f;
+			}
+			else
+			{
+				st.headingIdle = (std::min)(st.headingIdle + dt, 10.0f);
+				const float diff = std::remainder(st.yawTarget - st.yawCur, 6.28318530717958647692f);
+				const float maxStep = kYawRate * dt;
+				st.yawCur += clampf(diff, -maxStep, maxStep);
+			}
 			io.heading = true;
 			io.yaw = st.yawCur;
 			st.active = true;
@@ -581,6 +614,8 @@ private:
 		bool lost = false;        // the local corridor tracking failed this frame
 		float blendCur = 0, blendTarget = 0;   // time-based stock<->corridor blend
 		bool haveYaw = false;     // a heading is being followed (moving ship)
+		bool headingMoved = false; // the ship has moved at least once (the first movement may snap to its course)
+		float headingIdle = 0.0f;  // time spent below kHeadingSpeedMin (s); a departure after kHeadingIdleSnap snaps
 		float yawCur = 0, yawTarget = 0;
 		bool active = false;      // this frame overrode the yaw (root is never overridden)
 	};

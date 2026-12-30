@@ -53,7 +53,7 @@ def corridor_yaw(rows):
     return [r["simYaw"] for r in rr]
 
 
-def movement_yaw(rows, rate=360.0):
+def movement_yaw(rows, rate=720.0):
     return [r["simYaw"] for r in L.yaw_series(rows, rate, 10.0)]
 
 
@@ -149,7 +149,7 @@ def chart(out_path, rows, interp, yaws, stats):
     if len(travel_pts) > 1:
         dr.line(travel_pts, fill=(170, 170, 170), width=1)
     for label, yaws2, col in (("corridor yaw-only (e18fd1b7)", yaws["corridor"], (60, 110, 230)),
-                              ("movement yaw 360 deg/s", yaws["move360"], (20, 130, 40))):
+                              ("movement yaw 720 deg/s (snap after rest)", yaws["move720"], (20, 130, 40))):
         pts = []
         for k, r in enumerate(rows):
             if not r["hasRoot"]:
@@ -171,7 +171,7 @@ def chart(out_path, rows, interp, yaws, stats):
         dr.text((8, yy - 7), str(v), fill=(110, 110, 110), font=f12)
     for label, yaws2, col in (("old B (trace outYaw)", yaws["oldb"], (220, 40, 40)),
                               ("corridor yaw-only (e18fd1b7)", yaws["corridor"], (60, 110, 230)),
-                              ("movement yaw 360 deg/s", yaws["move360"], (20, 130, 40))):
+                              ("movement yaw 720 deg/s (snap after rest)", yaws["move720"], (20, 130, 40))):
         pts = []
         for k, r in enumerate(rows):
             if not r["hasRoot"] or yaws2[k] is None:
@@ -184,7 +184,7 @@ def chart(out_path, rows, interp, yaws, stats):
             pts.append(T(tt, dev, y0, h, 0, 180))
         if len(pts) > 1:
             dr.line(pts, fill=col, width=1)
-    dr.text((40, 716), "legend: red = old B (trace), blue = corridor yaw-only (e18fd1b7), green = movement yaw 360 (new); grey = actual travel direction",
+    dr.text((40, 716), "legend: red = old B (trace), blue = corridor yaw-only (e18fd1b7), green = movement yaw 720 / snap at departure (new); grey = actual travel direction",
             fill=(40, 40, 40), font=f12)
     # table
     dr.text((30, 760), "Deviation from travel direction on moving frames (deg):", fill=(20, 20, 20), font=f14)
@@ -194,16 +194,16 @@ def chart(out_path, rows, interp, yaws, stats):
     for name, x in cols:
         dr.text((x, yy), name, fill=(70, 70, 70), font=mono)
     yy += 22
-    for key in ("oldb", "corridor", "move200", "move300", "move360", "move450"):
+    for key in ("oldb", "corridor", "move360", "move540", "move720", "move900"):
         s = stats[key]
         cl = ", ".join(f"{a:.1f}-{b:.1f}({mx:.0f})" for a, b, mx in s["clusters"])
         vals = [s["name"], str(s["n"]), f"{s['mean']:.1f}", f"{s['p90']:.1f}", f"{s['p99']:.1f}", f"{s['max']:.0f}",
                 str(s["gt30"]), str(s["gt60"]), f"{s['on_mean']:.1f}/{s['on_max']:.0f}",
                 f"{s['off_mean']:.1f}/{s['off_max']:.0f}", cl]
         for (_, x), v in zip(cols, vals):
-            dr.text((x, yy), v, fill=(20, 20, 20) if key == "move360" else (60, 60, 60), font=mono)
+            dr.text((x, yy), v, fill=(20, 20, 20) if key == "move720" else (60, 60, 60), font=mono)
         yy += 21
-    dr.text((30, H - 28), "360 deg/s: 180 deg reversal takes ~0.5 s; normal travel p90 deviation is 1.8 deg; the only >30 clusters are the initial turn and two reversals.",
+    dr.text((30, H - 28), "720 deg/s moving turns; after >=0.2 s at rest the bow snaps to the new course before moving.  Normal travel p90 is ~1 deg; only the departure frame can lag.",
             fill=(70, 70, 70), font=f12)
     img.save(out_path)
 
@@ -296,25 +296,25 @@ def main():
     yaws = {
         "oldb": old_b_yaw(rows),
         "corridor": corridor_yaw(rows),
-        "move200": movement_yaw(rows, 200.0),
-        "move300": movement_yaw(rows, 300.0),
         "move360": movement_yaw(rows, 360.0),
-        "move450": movement_yaw(rows, 450.0),
+        "move540": movement_yaw(rows, 540.0),
+        "move720": movement_yaw(rows, 720.0),
+        "move900": movement_yaw(rows, 900.0),
     }
-    names = {"oldb": "old B (trace outYaw)", "corridor": "corridor yaw-only (e18fd1b7)", "move200": "movement yaw 200",
-             "move300": "movement yaw 300", "move360": "movement yaw 360", "move450": "movement yaw 450"}
+    names = {"oldb": "old B (trace outYaw)", "corridor": "corridor yaw-only (e18fd1b7)", "move360": "movement yaw 360",
+             "move540": "movement yaw 540", "move720": "movement yaw 720 (snap)", "move900": "movement yaw 900 (snap)"}
     stats = {k: metrics(rows, interp, yaws[k], names[k]) for k in yaws}
-    for k in ("oldb", "corridor", "move360"):
+    for k in ("oldb", "corridor", "move720"):
         s = stats[k]
         print(f"{s['name']:28s} mean {s['mean']:.1f} p90 {s['p90']:.1f} p99 {s['p99']:.1f} max {s['max']:.0f} "
               f">30 {s['gt30']} >60 {s['gt60']} | on {s['on_mean']:.1f}/{s['on_max']:.0f} off {s['off_mean']:.1f}/{s['off_max']:.0f} "
               f"| clusters {[(round(a,2),round(b,2),round(mx)) for a,b,mx in s['clusters']]}")
     chart(out / "heading_models.png", rows, interp, yaws, stats)
     if not args.no_gif:
-        heading_gif(out / "heading_old_vs_new_fast.gif", rows, records, interp, yaws["corridor"], yaws["move360"],
-                    "old: corridor tangent yaw (e18fd1b7)", "new: heading follows travel (360 deg/s)", 15.8, 19.2, 30.0)
-        heading_gif(out / "heading_old_vs_new_bend.gif", rows, records, interp, yaws["corridor"], yaws["move360"],
-                    "old: corridor tangent yaw (e18fd1b7)", "new: heading follows travel (360 deg/s)", 4.4, 8.0, 30.0)
+        heading_gif(out / "heading_old_vs_new_fast.gif", rows, records, interp, yaws["corridor"], yaws["move720"],
+                    "old: corridor tangent yaw (e18fd1b7)", "new: heading follows travel (720 deg/s, snap after rest)", 15.8, 19.2, 30.0)
+        heading_gif(out / "heading_old_vs_new_bend.gif", rows, records, interp, yaws["corridor"], yaws["move720"],
+                    "old: corridor tangent yaw (e18fd1b7)", "new: heading follows travel (720 deg/s, snap after rest)", 4.4, 8.0, 30.0)
 
 
 if __name__ == "__main__":

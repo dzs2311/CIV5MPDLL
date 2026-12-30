@@ -354,19 +354,23 @@ def old_b_series(rows):
     return out
 
 
-def yaw_series(rows, rate_deg=360.0, speed_min=10.0):
+def yaw_series(rows, rate_deg=720.0, speed_min=10.0, idle_snap=0.20):
     """Heading follows the actual direction of travel (the alpha-beta velocity).
 
     The old corridor-only target kept the stock facing off the Great River and
     could stay on one heading for a whole off-river leg; this target is valid on
-    and off the river.  When the ship is (nearly) stopped the last heading is
-    kept, and the turn is rate-limited to rate_deg/s.
+    and off the river.  After the ship has rested for idle_snap seconds a new
+    departure turns the bow to the new course at once (while stopped); while
+    moving, the turn is rate-limited to rate_deg/s, and below speed_min the
+    last heading is kept.
     """
     yaw_rate = rate_deg * D2R
     m = Model("ab", a=0.5, b=0.15)
     out = []
     yaw = target = None
     have = False
+    moved = False
+    idle = 0.0
     prevt = None
     for r in rows:
         t = r["time_ms"]
@@ -375,6 +379,8 @@ def yaw_series(rows, rate_deg=360.0, speed_min=10.0):
         rec = dict(r)
         if not r["hasRoot"]:
             have = False
+            moved = False
+            idle = 0.0
             yaw = target = None
             rec["simYaw"] = 0.0
             out.append(rec)
@@ -388,10 +394,22 @@ def yaw_series(rows, rate_deg=360.0, speed_min=10.0):
         sp = math.hypot(m.vx, m.vy)
         if sp >= speed_min:
             # model front is (sin yaw, -cos yaw); to point it along (vx, vy):
-            target = math.atan2(m.vy, m.vx) + math.pi / 2.0
-        diff = math.remainder(target - yaw, 2.0 * math.pi)
-        mx = yaw_rate * dt
-        yaw += max(-mx, min(mx, diff))
+            new_target = math.atan2(m.vy, m.vx) + math.pi / 2.0
+            snap = (not moved) or idle >= idle_snap
+            target = new_target
+            if snap:
+                yaw = target
+            else:
+                diff = math.remainder(target - yaw, 2.0 * math.pi)
+                mx = yaw_rate * dt
+                yaw += max(-mx, min(mx, diff))
+            moved = True
+            idle = 0.0
+        else:
+            idle = min(idle + dt, 10.0)
+            diff = math.remainder(target - yaw, 2.0 * math.pi)
+            mx = yaw_rate * dt
+            yaw += max(-mx, min(mx, diff))
         rec["simYaw"] = yaw
         rec["simYawTarget"] = target
         rec["simYawSpeed"] = sp
@@ -713,7 +731,7 @@ def main():
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--unit", type=int, default=None)
     ap.add_argument("--gif-fps", type=float, default=20.0)
-    ap.add_argument("--yaw-rate", type=float, default=360.0, help="heading turn rate, deg/s")
+    ap.add_argument("--yaw-rate", type=float, default=720.0, help="heading turn rate, deg/s")
     ap.add_argument("--heading-min-speed", type=float, default=10.0, help="below this speed keep the last heading")
     ap.add_argument("--no-gif", action="store_true")
     ap.add_argument("--no-gif-old", action="store_true")

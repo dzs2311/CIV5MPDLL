@@ -468,3 +468,27 @@ python sp64/server/build_server.py --src sp64/interfaces `
   `35622D942736EB1B23F3FE79691B68168978CA1205069BD16DB44C64513CFCE1`，12:17:14 部署；
   上一版 `8A919C48…` 备份 `server.exe.bak_before_heading_20261230_121714`。
 - **仍待实机验收**：船头是否沿航行方向（尤其离河快速段）、掉头 0.4–0.5 s 反向过渡是否可接受、根平滑/旗子同步。
+
+### 2026-12-30 13:10 实机 trace 验证 + “静止后起步 snap” 航向修正
+
+- 13:03 运行（server `689123C7…`，movement yaw 360°/s、无 snap）抓到
+  `Logs\SP64\river-ship-trace.csv`，副本 `BuildTemp/RiverScene/stage5-trace-view/river-ship-trace-1307.csv`
+  （94,900 行，5 单位；只有 131086 运输船有 root：hasRoot/heading/root 各 17103，rootTaken=0）。
+- 结论：方向源正确（`yawTarget` 与 `atan2(abVY,abVX)+π/2` 偏差 mean 0.001°）；on-river 正常航行偏差
+  p90 1.1–1.7°，off-river 加速段 p50 0.1–0.9°；**所有 >30° 都在“从静止起步后新航向与旧船头相反”的转身窗口**：
+  7.90–8.17 s（0.26 s >30°，max 176°）、57.19–57.61 s、58.77–59.18 s（两次起步，max 180°）；
+  360°/s 转 180° 要 0.5 s，船已按新方向高速移动但船头还朝旧方向。
+- 修正：`kYawRate` 360→720°/s；新增 `kHeadingIdleSnap=0.20 s`、`headingMoved/headingIdle` 状态；
+  静止 ≥0.2 s 后重新出发（或第一次移动）时起步帧直接把船头对齐新航向（在静止中转向），
+  航行中按 720°/s 限速；到港/teleport/rootTaken 复位。
+  对 13:03 trace 离线重放：mean 13.63→0.81°、p90 56.53→1.34°、>30° 180 帧→3 个单帧（AB 速度未更新的起步帧）；
+  原 12/29 trace：mean 0.5°、p90 1.1°、p99 2.1°、>30° 1 帧。
+  工具 `r5_ship_heading_lab.py`（`--yaw-rate` 720，snap），报告 `R5_STAGE5B_HEADING_REPORT.md`。
+- root 在同份 trace：60 fps 移动帧 outRoot 步长 p50 4.20 / p90 9.03 / p99 12.12 / max 12.55
+  （该段最高速度 ~847 单位/s），同步误差 mean 0.46 / p90 0.87 / max 2.34；root-stock 差 mean 0.06 / p99 1.65 / max 5.12。
+- 部署：临时 trace 构建（含 snap 720）`stage5-trace-heading-server` SHA-256
+  `AFDFE4E536BF70701230F0372D0021F0A61B6727B6F1951EC40BE6D53DCFE663`，13:10:52 部署，
+  trace enable 仍存在；上一版 trace `689123C7…` 备份 `server.exe.bak_before_snap_20261230_131052`。
+  干净构建（无 trace）`stage5-root-ab-server` SHA-256
+  `5EB136BDB5AE7A25018689B6BB0894D7AC4785EC2CED6660E9B4E343F9D7A4E0` 已就绪，确认后再部署并删除 enable。
+- **仍待实机验收**：起步/掉头是否不再出现船头反向；旗子同步与长路线滞后仍待看。

@@ -148,16 +148,16 @@ ab 在三个单位上误差仍在 0.3–0.6 平均、最大 2.1 以内；最大�
 
 ## 7. 构建 / 部署
 
-- 构建：主工作区当前树（含另一位 agent 截至构建时的 stage3 岸滩未提交渲染改动）执行
-  `build_server.py --src sp64/interfaces --out BuildTemp/RiverScene/stage5-root-ab-server --config release ...`，
-  `compile srv_unit_great_river_scale.cpp: rc=0`；release `server.exe` SHA-256
-  **35622D942736EB1B23F3FE79691B68168978CA1205069BD16DB44C64513CFCE1**。
-- 部署：2026-12-30 12:17:14（部署前确认无 Civilization/server 进程），已替换
-  `E:\Documents\My Games\Sid Meier's Civilization 5\MODS\(1) CIV5MPDLL (v 72)\DLL\SP64\server.exe`；
-  旧 stage3-meadow 构建 `3E424F7D…` 备份为 `server.exe.bak_before_rootab_20261230_120610`；
-  未带 `rootTaken` 保护的中间构建 `A6BC0474…` 备份为 `server.exe.bak_before_rootab2_20261230_120845`；
-  root 平滑 + 旧走廊 yaw 的 `8A919C48…` 备份为 `server.exe.bak_before_heading_20261230_121714`。
-  SQL / modinfo / `SP64Options.ini` 未变；`river-ship-trace.enable` 不存在。
+- 构建：主工作区当前树执行 `build_server.py ... --out BuildTemp/RiverScene/stage5-root-ab-server --config release`，
+  `compile srv_unit_great_river_scale.cpp: rc=0`。root 平滑 + 航向修正的最终**干净构建**（无 trace）
+  SHA-256 **`5EB136BDB5AE7A25018689B6BB0894D7AC4785EC2CED6660E9B4E343F9D7A4E0`**，已就绪。
+- 当前部署的是**临时 trace 构建**（含同样的 root/heading 修复 + 13:03 trace 诊断后的“静止后起步 snap”），
+  SHA-256 **`AFDFE4E536BF70701230F0372D0021F0A61B6727B6F1951EC40BE6D53DCFE663`**，13:10:52 部署，
+  `river-ship-trace.enable` 存在；上一版 trace 构建 `689123C7…` 备份
+  `server.exe.bak_before_snap_20261230_131052`。更早备份：`3E424F7D…` →
+  `server.exe.bak_before_rootab_20261230_120610`；`A6BC0474…` → `server.exe.bak_before_rootab2_20261230_120845`；
+  `8A919C48…` → `server.exe.bak_before_heading_20261230_121714`。
+- 航向修正与 13:03 trace 验证见 `R5_STAGE5B_HEADING_REPORT.md`；干净构建部署后再删除 trace enable 文件。
 - lab 回放（stage5-root-ab-server/replay）：`river ship anchors 26/26`、水边净空 356、
   共享边 7/7、共享岸边 34、最大生成面积 30.56，与改动前一致（本次只改移动船 root 输出）。
 
@@ -165,7 +165,8 @@ ab 在三个单位上误差仍在 0.3–0.6 平均、最大 2.1 以内；最大�
 
 - 实机验收：旗子与船体是否同步；长距离多弯路线是否明显落后；到港（`hasRoot=false`）切换
   5A 锚点时是否还有小落点；快速 7.37 单位跳变处（18.3 s）是否仍有可感知的单帧加速。
-- ab 不改变船体路线（不再拉向河道中心线）；yaw 跟随实际运动方向（河上/河下都生效），掉头约 0.4 s 反向过渡。
+- ab 不改变船体路线（不再拉向河道中心线）；yaw 跟随实际运动方向（河上/河下都生效）；
+  停船 ≥0.2 s 后重新出发时船头在静止中直接对齐新航向，航行中转向限速 720°/s。
 - 如实机仍嫌最大单帧步长 10.8 大，可在 ab 输出加 350–400 单位/s 限速（离线代价：误差 max 5.5–6.6）。
 - 路线感知时间扭曲（用 `kUnitMoved` 路径取终点并按整段行程归一化）仍未实现；本轮优先解决
   root 光滑与旗子同步。
