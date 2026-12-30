@@ -949,6 +949,7 @@ void AnimFeed::close(const UnitsCore& core, double tMs, int64_t frameId, ca::Tim
 		m_held.insert(key);
 		m_unformed.erase(key);
 		m_heldEmbarked[key] = (ev.unit.flags & cu::kFlagEmbarked) != 0;
+		m_heldArt[key] = ev.unit.art_row;
 		owners.insert(owner);
 		m_face[key] = ev.unit.facing;   // issue 4772
 		endWalk(key);
@@ -963,6 +964,7 @@ void AnimFeed::close(const UnitsCore& core, double tMs, int64_t frameId, ca::Tim
 			m_c.removes++;
 		}
 		m_heldEmbarked.erase(key);
+		m_heldArt.erase(key);
 		m_face.erase(key);   // issue 4772
 		endWalk(key);
 	};
@@ -1223,6 +1225,32 @@ void AnimFeed::close(const UnitsCore& core, double tMs, int64_t frameId, ca::Tim
 		auto he = m_heldEmbarked.find(key);
 		const bool tableEmbarked = (r.flags & cu::kFlagEmbarked) != 0;
 		if(he != m_heldEmbarked.end() && he->second != tableEmbarked)
+		{
+			doRemove(owner, id);
+			if(doCreate(owner, id))
+				m_c.rereads++;
+		}
+	}
+	// SP64 Great River: the single-member transport art row depends on the unit's plot (a Great River plot: the
+	// ART_DEF_UNIT_SP_RIVER_TRANSPORT_* row from UnitsCore::inputOf; elsewhere the stock two-ship row), while the
+	// controller keeps the art row it resolved at create: crossing the river boundary does not change the embarked bit.
+	// Follow the table for every held unit: when its art row changed, remove and create it again, or its figure count
+	// no longer fits the draw art (figure 1 of 1 entering the river, no pose program ... figure 1 leaving it).
+	for(int64_t key : std::vector<int64_t>(m_held.begin(), m_held.end()))
+	{
+		const int32_t owner = (int32_t)(key >> 32), id = (int32_t)(uint32_t)key;
+		if(!m_held.count(key) || m_hold.named(owner, id) || m_returning.count(std::make_pair(owner, id)))
+			continue;   // a fighter / a walk back keeps its instance
+		auto ha = m_heldArt.find(key);
+		if(ha == m_heldArt.end())
+			continue;
+		SrvFeed::UnitRecord r;
+		if(!core.record(owner, id, r))
+			continue;
+		if(ha->second.empty() && (r.flags & cu::kFlagEmbarked) == 0)
+			continue;   // neither the controller's art nor the table's unit is embarked: the row cannot differ
+		cu::UnitInput fresh;
+		if(core.inputOf(r, fresh) && fresh.art_row != ha->second)
 		{
 			doRemove(owner, id);
 			if(doCreate(owner, id))

@@ -122,7 +122,7 @@ struct AnimCounters
 	uint64_t ownerZeroEnds = 0;       // a fight's OwnerEnd sent with its event id still unknown (LOUD; the shell cannot pass it)
 	// issue 4739: the controller follows the table at each close for the units the frame touched (AnimFeed::close)
 	uint64_t recreated = 0;           // a unit the table lists and the controller did not hold, created again
-	uint64_t rereads = 0;             // a held unit whose embarked bit differs from the table's, removed and created again
+	uint64_t rereads = 0;             // a held unit whose embarked bit or river transport art row differs from the table's, removed and created again
 	uint64_t retriesWaiting = 0;      // closes where a unit whose create was not formed waited for its record to change
 	uint64_t returnsFreed = 0;        // ticket 5066 (b): kept walk-back views freed by a kind 12 given back at the fight's end
 	// ticket 5066 (a) (mode exe, AnimFeed::setFightAfterWalk): the mover's combat waits behind its open walk
@@ -448,6 +448,7 @@ private:
 	// issue 4739: per held unit the embarked bit of the input it was created with (or its last embark event); per unit
 	// whose create was not formed, the table record's seq it was refused at (tried again only when the record changes)
 	std::map<int64_t, bool> m_heldEmbarked;
+	std::map<int64_t, std::string> m_heldArt;   // SP64 Great River: the art row of the input each held unit was created with ("" = resolved from the unit type)
 	std::map<int64_t, uint32_t> m_unformed;
 	std::map<int32_t, std::string> m_builds;
 	std::map<int32_t, std::string> m_playerKey;   // the last PlayerInput given per player (colour|style|era)
