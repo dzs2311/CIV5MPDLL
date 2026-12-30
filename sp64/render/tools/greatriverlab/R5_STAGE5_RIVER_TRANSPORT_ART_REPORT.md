@@ -136,3 +136,60 @@ figures（含 figure 1）→ `BadInput: figure 1 of 1` → 该单位被跳过、
 - 单文件 `cl` 编译通过；完整 release 构建通过。
 - **待实机验收**：重启游戏后，单位下大河应显示**一艘**运输船；`render.log` 不应再出现
   `BadInput: figure 1 of 1`，`units totals` 的 `UnitRefused` 应为 0。
+
+## 7. 续：水域 ↔ 大河 跨界时 controller 的 art row 不更新（2026-12-30 19:45）
+
+实机反馈（部署 `362D30BC…` 之后）：
+
+1. 单位在大河下水显示一条船，从大河进入水域后**没有船**，回到大河又一条船。
+2. 单位在水域下水显示两条船，进入大河后**只有移动时显示一条船，停下不显示船**。
+
+日志证据（同一构建 `362d30bc`，`built 2026-12-30T13:33:10`）：
+
+- `20261230-192624-46808-1`（19:26–19:32）：`UnitRefused: unit (0,155665) UNIT_SPARTAN300`、
+  `(0,163858) UNIT_SPEARMAN`、`(0,221209) UNIT_TASKFORCE_141`，均为
+  `BadInput: figure 1 of 1 (ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEY)`；totals `UnitRefused=18837`。
+- `20261230-193434-59740-1`（19:34–19:39）：`UnitRefused: unit (0,40960) UNIT_MILITIA_ANCIENT:
+  BadInput: no pose program for unit (0, 40960) figure 1`；totals `UnitRefused=20823`。
+
+两种错误是同一件事的两个方向：
+
+- **controller 的 art row 是创建时定下的**：`AnimFeed::doCreate` → `createOf` → `core.inputOf(r, u)`
+  得到 `ev.unit.art_row`，此后 controller 一直按这份 art 生成 figure（`controller.cpp` 的
+  `u->art.figures()`）。已有的重读只在 `kFlagEmbarked` 变化时发生（`m_heldEmbarked` 对比），
+  而大河 ↔ 水域跨界只改 `plot`、不改 embarked 位，所以 controller 不会重读。
+- 在大河上创建（SP row，1 成员 → 1 个 figure）→ 进入水域后 draw 用 stock 两成员 row
+  （GALLEY，2 个成员）→ 第 2 个成员没有 controller 的 pose program →
+  `no pose program ... figure 1` → 整只拒绝（现象 1：水域里没船；回大河两边又都是 1 → 一条船）。
+- 在水域创建（stock row，2 成员 → figure 0、1）→ 进入大河后 draw 换用 SP row（1 成员）→
+  controller 仍给 figure 1；`draw.cpp::prepare` 报 `figure 1 of 1` → 拒绝（现象 2）。移动时
+  figure 1 的 program 常不是 single（fade/移动中），`AnimRunner::fillFigures` 只带 single 的
+  figure，`u.figures` 不含 figure 1，所以移动时恰好没触发拒绝、只画 figure 0（一条船）；
+  停下后两个 figure 都是 single，触发 `figure 1 of 1` 拒绝 → 不显示。这与用户描述一致。
+
+修复提交 `2bb19b6b`（`srv_units_anim.cpp/.h`）：
+
+- `AnimFeed` 记录每个 held unit 创建时的 `art_row`（`m_heldArt`，`doCreate` 写入、`doRemove` 清除）。
+- `close()` 在已有 touched 循环之后，对每个 held unit 用 `core.inputOf(r, fresh)` 重算当前 art row
+  （`m_frameGrid` 是本帧 `build()` 的 grid；同帧 `beginBody` 先 `build` 再 `animFrame`）；
+  若与 `m_heldArt` 不同 → `doRemove` + `doCreate` 重建 controller 的该单位，让 figure 数跟随
+  当前 art row（`m_c.rereads++`）。只对“controller 或表里至少一边是 embarked”的单位做，
+  非下河单位跳过；战斗中（`m_hold.named`）和走回中的保留单位跳过。
+- 这样：大河上 controller 用 SP row（1 figure）↔ draw 用 SP row（1 成员）= 一条船（移动/静止一致）；
+  水域 controller/draw 都用 stock row（2 figures/2 成员）= 两条船；跨界当帧重建。
+- `inputOf` 的 SP swap（`771221b3`）保留；`buildList` 的 swap + `has_row` 回退也保留。
+
+构建/部署：
+
+- HEAD `2bb19b6b` 的干净 worktree release 构建 `BuildTemp/RiverScene/stage5-rivertransport3-server`，
+  `compile srv_units_anim.cpp: rc=0`、`compile srv_units_core.cpp: rc=0`，SHA-256
+  `22D5DD80D6B29C5187236D635581611395A0A1B532F70B6F446497DF759E65A0`，19:45:20 部署。
+- 部署前 server `362D30BC…` 备份 `server.exe.bak_before_rivertransport2_20261230_194418`
+  （中途 19:44:18 的 `349D2B98…` 备份 `server.exe.bak_before_rivertransport3_20261230_194520`）；
+  本次构建无 trace 钩子，`river-ship-trace.enable` 已删；SQL/modinfo 不变。
+- **待实机验收**：
+  - 单位在大河上（无论移动/停下）始终显示一艘运输船；
+  - 从大河进入水域后显示两艘运输船，回到大河恢复一艘；
+  - 从水域进入大河后，停下也显示一艘（不再消失）；
+  - `render.log` 不再出现 `BadInput: figure 1 of 1` 或 `no pose program ... figure 1`，
+    `UnitRefused` 应为 0。

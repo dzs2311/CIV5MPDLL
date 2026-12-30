@@ -510,3 +510,26 @@ python sp64/server/build_server.py --src sp64/interfaces `
   构建 `AFDFE4E5…` 备份 `server.exe.bak_before_rivertransport_20261230_132913`；本次构建无 trace
   钩子，`river-ship-trace.enable` 已删；SQL/modinfo 保持 12:06 状态。
 - **待实机验收**：单位下大河显示一艘运输船，`render.log` 不再出现 `BadInput: figure 1 of 1`。
+
+### 2026-12-30 19:45 水域↔大河跨界时重建 controller 单位（单/双船 art row 跟随）
+
+- 实机反馈（`362D30BC…`）：① 大河下水一条船，进水域后没船，回大河一条船；② 水域下水两条船，
+  进大河只有移动时一条船、停下没船。日志（19:26 与 19:34 运行）：`figure 1 of 1
+  (ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEY)`（`UNIT_SPARTAN300`/`UNIT_SPEARMAN`/`UNIT_TASKFORCE_141`，
+  totals `UnitRefused=18837`）与 `no pose program ... figure 1`（`UNIT_MILITIA_ANCIENT`，
+  totals `UnitRefused=20823`）。
+- 原因：controller 的 art row 在创建时定下（`AnimFeed::doCreate` → `core.inputOf`），跨大河边界
+  只改 plot、不改 `kFlagEmbarked`，已有的“embarked 位变化才重读”不会触发。大河上创建（SP 单成员
+  →1 figure）进水域后 draw 用 stock 两成员 → `no pose program ... figure 1`；水域创建（stock
+  2 figures）进大河后 draw 用 SP 单成员 → `figure 1 of 1`（移动时 figure 1 不是 single 不出现在
+  `u.figures`，所以偶尔能画 1 条；停下后触发拒绝）。
+- 修复提交 `2bb19b6b`：`AnimFeed` 记录每个 held unit 创建时的 `art_row`（`m_heldArt`）；每帧
+  `close()` 用 `core.inputOf(r, fresh)` 重算（`m_frameGrid` 已由同帧 `build()` 设置），
+  art row 变化就 `doRemove` + `doCreate` 重建（跳过战斗/走回中的单位）；embarked 位/era 等已有
+  重读逻辑保留。
+- 构建/部署：HEAD `2bb19b6b` 干净 worktree release 构建 `stage5-rivertransport3-server`，
+  SHA-256 `22D5DD80D6B29C5187236D635581611395A0A1B532F70B6F446497DF759E65A0`，19:45:20 部署；
+  旧 `362D30BC…` 备份 `server.exe.bak_before_rivertransport2_20261230_194418`；无 trace 钩子；
+  SQL/modinfo 不变。
+- **待实机验收**：大河上移动/静止都 1 条船；水域 2 条；水域↔大河往返后仍正确；
+  `render.log` 不再有 `figure 1 of 1` / `no pose program ... figure 1`。
