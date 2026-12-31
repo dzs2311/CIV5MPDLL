@@ -1408,8 +1408,12 @@ private:
 				d.instanceCount=1;
 				if(it==layout->plots.end()) { d.instRow=at; out.push_back(d); continue; }
 				int art=-1,era=-1;
-				const bool modern=SrvFeed::RiverStyle(uint32_t(plot),art,era) &&
+				SrvFeed::PlotRecord record{};
+				const bool modern=SrvFeed::RiverStyle(uint32_t(plot),art,era,&record) &&
 					m_riverEra.count(era) && m_riverEra.at(era)>=2;
+				d.canalPillaged=spcanal::damaged(record.improvement,spcanal::improvement().load(),
+					record.flags,record.improvementState,record.fow);
+				d.canalSmoke=d.canalPillaged && (record.fow&2);
 				// Retain the tapped wrap copy, but discard the EXE's random rotation.
 				const int row=plot/layout->grid.w;
 				const float cx=layout->grid.ox+(plot%layout->grid.w-(row>>1))*layout->grid.xx+row*layout->grid.yx;

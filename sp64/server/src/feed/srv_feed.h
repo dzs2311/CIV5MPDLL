@@ -462,7 +462,7 @@ void CopyPlayers(std::vector<PlayerRecord>& out);                       // every
 // River art needs player styles even with the unit event stream off.
 void WantRiverStyles(bool on);
 bool RiverStylesWanted();
-bool RiverStyle(uint32_t plot, int& art, int& era);
+bool RiverStyle(uint32_t plot, int& art, int& era, PlotRecord* record = nullptr);
 // A consistent copy of the game database for the render side's unit art (MC #2105 Q5: SQLite's backup API or an
 // in-memory copy, never immutable=1 on the file the DLL writes). Written by 4452 at game start (and after a mod or
 // database change), read by the scene (4454); gen + 1 per new copy.

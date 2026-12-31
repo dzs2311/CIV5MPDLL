@@ -344,7 +344,7 @@ namespace {
 
 // The id program: its input mirrors the VS's output signature (as terrainreplay's id_ps, render/tools/terrainreplay),
 // its output the item index from b13.
-Status idProgram(ID3D11Device* dev, const std::vector<uint8_t>& vs, ID3D11PixelShader** out, ID3D11GeometryShader** fire=nullptr,bool lamp=false) {
+Status idProgram(ID3D11Device* dev, const std::vector<uint8_t>& vs, ID3D11PixelShader** out, ID3D11GeometryShader** fire=nullptr,bool lamp=false,bool smoke=false) {
     ID3D11ShaderReflection* r = nullptr;
     if (FAILED(D3DReflect(vs.data(), vs.size(), IID_ID3D11ShaderReflection, reinterpret_cast<void**>(&r))))
         return Status::fail(Err::Device, "D3DReflect of a BuildingShader VS");
@@ -407,6 +407,14 @@ float4 main(Particle i):SV_Target {
     return float4(color,intensity*lerp(.34,.89,i.spark));
 })";
     }
+    else if(smoke) src=R"(
+struct Particle { float4 p:SV_Position; float2 uv:TEXCOORD0; nointerpolation float spark:TEXCOORD1; };
+float4 main(Particle i):SV_Target {
+    float2 q=i.uv;
+    float r=saturate(1-dot(q,q));
+    float cloud=r*r*(.84+.16*sin(6*q.x+3*q.y)*cos(7*q.y-4*q.x));
+    return float4(lerp(float3(.068,.065,.063),float3(.013,.012,.011),r),cloud*.32);
+})";
     else if(lamp) src += "};\nfloat4 main(In i):SV_Target {return float4(1,.62,.19,.94);}";
     else src += "};\nuint main(In i) : SV_Target { return g_id; }\n";
     ID3DBlob* code = nullptr;
@@ -576,6 +584,9 @@ Status ModelRenderer::init(ID3D11Device* dev, BuildingPrograms& programs, ModelL
         rt.DestBlendAlpha=D3D11_BLEND_ONE;
         rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
         dev->CreateBlendState(&state.blend,&fireBlend_);
+        rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+        dev->CreateBlendState(&state.blend,&smokeBlend_);
+        (void)idProgram(dev,*programs.vsBytes(Material::Instanced),&smokePs_,nullptr,false,true);
         dev->CreateDepthStencilState(&state.depth,&fireDepth_);
         dev->CreateRasterizerState(&state.raster,&fireRaster_);
     }
@@ -626,7 +637,7 @@ void ModelRenderer::release() {
     depth_.clear();
     raster_.clear();
     idPs_.clear();
-    rel(lampPs_); rel(firePs_); rel(fireGs_); rel(fireDepth_); rel(fireBlend_); rel(fireRaster_);
+    rel(smokePs_); rel(smokeBlend_); rel(lampPs_); rel(firePs_); rel(fireGs_); rel(fireDepth_); rel(fireBlend_); rel(fireRaster_);
     rel(idDepth_);
     rel(idBlend_);
     rel(maskRaster_);
@@ -688,7 +699,8 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
         const auto& model=lib_->files()[file];
         if(s.ok() && model.layout.form==VertexForm::Half20 && model.gr2.find("spgr_canal")==0) {
             adjusted=b->vertices;
-            if(!g.fire.prepare(model.gr2,adjusted)) adjusted.clear();
+            if(!g.fire.prepare(model.gr2,adjusted)) adjusted=b->vertices;
+            g.smoke.prepare(model.gr2,adjusted);
         }
         const auto& vb=adjusted.empty()?b->vertices:adjusted;
         if (s.ok() && !vb.empty())
@@ -1140,21 +1152,32 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             b.vertexBuffers(ctx, 2, vbs, strides, offs);
             ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
             auto& fire=g->fire;
-            if(!ids && (fire.lamp?lampPs_!=nullptr:firePs_ && fireGs_ && !fire.bowls.empty()) && fireDepth_ && fireRaster_ && fireBlend_ && view.riverSeconds>=0 && m==Material::Instanced) {
+            auto& smoke=g->smoke;
+            const bool damaged=it.canalPillaged;
+            const bool pane=!damaged && fire.lamp;
+            const bool active=damaged ? (it.canalSmoke && !smoke.vertices.empty()) : !fire.vertices.empty();
+            auto* effectPs=damaged?smokePs_:(pane?lampPs_:firePs_);
+            auto* effectBlend=damaged?smokeBlend_:fireBlend_;
+            if(!ids && active && effectPs && (pane || fireGs_) && fireDepth_ && fireRaster_ &&
+               effectBlend && view.riverSeconds>=0 && m==Material::Instanced) {
                 const auto tick=static_cast<int64_t>(view.riverSeconds*30);
-                if(!fire.lamp && tick!=fire.tick) {
-                    fire.tick=tick;
-                    fire.animate(view.riverSeconds);
-                    const UINT start=fire.first*20;
-                    D3D11_BOX box={start,0,0,start+UINT(fire.vertices.size()),1,1};
-                    ctx->UpdateSubresource(g->vb,0,&box,fire.vertices.data(),0,0);
+                auto& previous=damaged?smoke.tick:fire.tick;
+                const auto& vertices=damaged?smoke.vertices:fire.vertices;
+                const UINT first=damaged?smoke.first:fire.first;
+                if(!pane && tick!=previous) {
+                    previous=tick;
+                    if(damaged) smoke.animate(view.riverSeconds);
+                    else fire.animate(view.riverSeconds);
+                    const UINT start=first*20;
+                    D3D11_BOX box={start,0,0,start+UINT(vertices.size()),1,1};
+                    ctx->UpdateSubresource(g->vb,0,&box,vertices.data(),0,0);
                 }
-                ctx->GSSetShader(fire.lamp?nullptr:fireGs_,nullptr,0);
-                ctx->OMSetBlendState(fireBlend_,nullptr,0xffffffffu);
+                ctx->GSSetShader(pane?nullptr:fireGs_,nullptr,0);
+                ctx->OMSetBlendState(effectBlend,nullptr,0xffffffffu);
                 ctx->OMSetDepthStencilState(fireDepth_,0);
                 ctx->RSSetState(fireRaster_);
-                ctx->PSSetShader(fire.lamp?lampPs_:firePs_,nullptr,0);
-                ctx->DrawInstanced(UINT(fire.vertices.size()/20),it.instanceCount,fire.first,0);
+                ctx->PSSetShader(effectPs,nullptr,0);
+                ctx->DrawInstanced(UINT(vertices.size()/20),it.instanceCount,first,0);
                 ctx->GSSetShader(nullptr,nullptr,0);
                 ctx->OMSetBlendState(blend_[sk],nullptr,0xffffffffu);
                 ctx->OMSetDepthStencilState(depth_[sk],0);

@@ -21,25 +21,39 @@ int main(int argc,char** argv){
  std::string path=argv[i];
  auto name=path.substr(path.find_last_of("/\\")+1);
  for(auto& c:name)c=char(std::tolower(static_cast<unsigned char>(c)));
- const auto original=b.vertices;
+
  canal_fire::Fire fire;
  bool has=fire.prepare(name,b.vertices);
  bool ancient=name.find("spgr_canala")==0;
  if(!has)return 5;
+ auto packed=b.vertices;
+ auto lit=fire.vertices;
+ canal_fire::Smoke smoke;
+ smoke.prepare(name,packed);
+ if(name.find("end.gr2")!=std::string::npos) {
+    if(!smoke.vertices.empty() || packed!=b.vertices)return 12;
+ } else {
+    if(smoke.first*20!=b.vertices.size() || smoke.vertices.size()!=32*60)return 13;
+    auto prev=smoke.vertices;
+    smoke.animate(2.57);
+    if(prev==smoke.vertices || prev.size()!=smoke.vertices.size() ||
+       fire.vertices!=lit || !std::equal(b.vertices.begin(),b.vertices.end(),packed.begin()))return 14;
+    printf("%s smoke OK, two vents\n",name.c_str());
+ }
  if(!ancient) {
     size_t lights=name=="spgr_canaliend.gr2"?2:4;
     if(!fire.lamp || fire.vertices.size()!=lights*4*120)return 11;
     printf("%s %zu warm lamps\n",name.c_str(),lights);
     continue;
  }
- if(!has){if(original!=b.vertices)return 6;continue;}
+
  const bool end=name=="spgr_canalaend.gr2";
  if(fire.bowls.size()!=(end?2:4))return 7;
  for(auto p:fire.bowls)if(p.z<1.98f || p.z>2.05f || (end && std::fabs(p.x+5.7f)>.001f))return 8;
  auto initial=fire.vertices;
  fire.animate(.317);
  if(initial.size()!=fire.bowls.size()*24*60 || initial==fire.vertices || initial.size()!=fire.vertices.size() ||
-    b.vertices.size()!=original.size()+fire.vertices.size())return 9;
+    b.vertices.size()!=size_t(fire.first)*20+fire.vertices.size())return 9;
  printf("%s %zu bowls, %zu particles\n",name.c_str(),fire.bowls.size(),initial.size()/60);
  }
  return argc==7?0:10;

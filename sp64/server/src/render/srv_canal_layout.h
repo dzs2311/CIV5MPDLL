@@ -10,6 +10,11 @@
 namespace spcanal {
 // The landmark layer knows database IDs. The terrain layer owns solved water and bank positions.
 inline std::atomic<int>& improvement() { static std::atomic<int> id{-1}; return id; }
+// The route-pillage bit is independent. Only a revealed improvement can
+// suppress lights, and smoke is live information limited to visible tiles.
+inline bool damaged(int actual,int expected,unsigned flags,int state,unsigned fow) {
+    return expected>=0 && actual==expected && (fow&1) && ((flags&2) || state==3);
+}
 struct Pose { int shape; float x,y,z, ax,ay, width,height; float dz=0,dy=0; };
 struct Layout {
     srvextras::RiverPlotGrid grid;

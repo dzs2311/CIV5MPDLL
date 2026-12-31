@@ -431,9 +431,10 @@ bool SetCombatResult(uint32_t seq, uint32_t returned)
 
 void WantRiverStyles(bool on) { InterlockedExchange(&g_riverStyles, on ? 1 : 0); }
 bool RiverStylesWanted() { return g_riverStyles != 0; }
-bool RiverStyle(uint32_t plot, int& art, int& era)
+bool RiverStyle(uint32_t plot, int& art, int& era, PlotRecord* record)
 {
 	AcquireSRWLockShared(&g_lock);
+	if(record) *record=plot<g_plots.size()?g_plots[plot]:PlotRecord{};
 	const int p = plot < g_plots.size() ? g_plots[plot].owner : -1;
 	const bool ok = p >= 0 && p < 64 && g_playerSet[p];
 	if(ok) { art = g_players[p].artStyle; era = g_players[p].era; }

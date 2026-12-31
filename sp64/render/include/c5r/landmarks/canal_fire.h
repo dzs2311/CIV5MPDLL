@@ -9,6 +9,41 @@ namespace c5r { namespace landmarks { namespace canal_fire {
 using DirectX::PackedVector::XMConvertHalfToFloat;
 using DirectX::PackedVector::XMConvertFloatToHalf;
 struct Bowl { float x,y,z; };
+// Smoke occupies its own vertex range. Intact and damaged instances can
+// share the same building buffer without rewriting one another's lights.
+struct Smoke {
+    unsigned first=0;
+    int64_t tick=-1;
+    Bowl vents[2]{};
+    std::vector<uint8_t> vertices;
+    void prepare(const std::string& name,std::vector<uint8_t>& mesh) {
+        const bool bend=name.find("bent.gr2")!=std::string::npos;
+        if(!bend && name.find("straight.gr2")==std::string::npos) return;
+        const bool industrial=name.find("spgr_canali")==0;
+        vents[0]=bend?Bowl{4.7f,-6.2f,industrial?5.9f:3.1f}:Bowl{20.f,3.8f,industrial?5.9f:3.1f};
+        vents[1]=bend?Bowl{-2.1f,5.1f,2.f}:Bowl{0,5.f,2.f};
+        first=unsigned(mesh.size()/20);
+        animate(0);
+        mesh.insert(mesh.end(),vertices.begin(),vertices.end());
+    }
+    void animate(double seconds) {
+        vertices.clear();
+        for(auto v:vents) for(int i=0;i<16;++i) {
+            const double t=seconds/3.6+i/16.+v.x*.033;
+            float u=float(t-std::floor(t)),phase=float(std::floor(t)*2.3+i*1.63);
+            float radius=(1.05f+u*3.3f)*(std::min)(1.f,u*12)*(std::min)(1.f,(1-u)*3);
+            float x=v.x+u*(3.6f+.8f*std::sin(phase+u*5));
+            float y=v.y+u*(1.f+.9f*std::cos(phase+u*4));
+            float z=v.z+u*10.5f;
+            for(int j=0;j<3;++j) {
+                uint16_t a[10]={XMConvertFloatToHalf(x+(j==1?radius:0)),XMConvertFloatToHalf(y),
+                    XMConvertFloatToHalf(z+(j==2?radius*1.6f:0)),0,0,0,0x3c00,0,0,0};
+                const auto* p=reinterpret_cast<const uint8_t*>(a);
+                vertices.insert(vertices.end(),p,p+20);
+            }
+        }
+    }
+};
 struct Fire {
     std::vector<Bowl> bowls;
     std::vector<uint8_t> vertices;

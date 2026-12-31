@@ -15,6 +15,13 @@ int main(){
     g.hexToWorld[12]=g.hexToWorld[13]=32;
     std::vector<SrvFeed::PlotRecord> p(25);
     const int id=42;
+    CHECK(!damaged(id,id,0,2,3));
+    CHECK(damaged(id,id,2,3,3));
+    CHECK(damaged(id,id,2,-1,3));
+    CHECK(damaged(id,id,0,3,3));
+    CHECK(!damaged(id,id,4,2,3)); // damaged road, repaired canal
+    CHECK(!damaged(id+1,id,2,3,3));
+    CHECK(!damaged(id,id,2,3,0));
     RiverPlan plan;
     for(int a=0;a<6;++a) for(int delta:{2,3}) {
         for(auto& r:p) { r.feature=-1; r.improvement=-1; r.fow=3; r.plotType=2; }
