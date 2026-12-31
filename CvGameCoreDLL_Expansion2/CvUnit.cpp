@@ -13692,7 +13692,8 @@ bool CvUnit::canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible,
 		const ImprovementTypes type = pkBuildInfo->isRepair() ? pPlot->getImprovementType() : (ImprovementTypes)pkBuildInfo->getImprovement();
 		if(type == NO_IMPROVEMENT || (pkBuildInfo->isRepair() && !pPlot->IsImprovementPillaged())) return false;
 		const CvImprovementEntry* info = GC.getImprovementInfo(type);
-		if(!info || (!info->IsGreatRiverFerry() && !info->IsGreatRiverBridge())) return false;
+		if(!info || (!info->IsGreatRiverFerry() && !info->IsGreatRiverBridge() &&
+                     strcmp(info->GetType(), "IMPROVEMENT_SPGR_FISHING") != 0)) return false;
 	}
 
 	// If prophet has started spreading religion, can't do other functions

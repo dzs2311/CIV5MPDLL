@@ -270,6 +270,13 @@ Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, 
         // the separate animated net. Do not change unit or landmark assets.
         if (s.ok() && f.cls == ModelClass::Unknown) {
             for (auto& mat : info.materials) {
+                // Resource meshes at the private scenery scale only. Native
+                // animated resource draws keep their own layouts and palettes.
+                if (mat.shader_set == "BuildingShader_Skinned" &&
+                    (f.gr2 == "fish.gr2" || f.gr2 == "fish_industrial.gr2" || f.gr2 == "crab.gr2")) {
+                    mat.shader_set = "BuildingShader";
+                    continue;
+                }
                 if (mat.shader_set != "UnitShader_Skinned") continue;
                 mat.shader_set = "BuildingShader";
                 for (auto& map : mat.maps) {

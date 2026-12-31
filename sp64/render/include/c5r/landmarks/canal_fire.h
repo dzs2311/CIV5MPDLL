@@ -16,6 +16,12 @@ struct Smoke {
     int64_t tick=-1;
     Bowl vents[2]{};
     std::vector<uint8_t> vertices;
+    void bank(std::vector<uint8_t>& mesh) {
+        vents[0]={0,0,1.3f}; vents[1]={-2.f,1.5f,.8f};
+        first=unsigned(mesh.size()/20);
+        animate(0);
+        mesh.insert(mesh.end(),vertices.begin(),vertices.end());
+    }
     void prepare(const std::string& name,std::vector<uint8_t>& mesh) {
         const bool bend=name.find("bent.gr2")!=std::string::npos;
         if(!bend && name.find("straight.gr2")==std::string::npos) return;

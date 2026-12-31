@@ -275,6 +275,10 @@ public:
 		if(o.greatriverFacilities)
 			ports = {"harbor_anc.gr2","harbor_mid.gr2","harbor_ind.gr2","harbor_mod.gr2"};
 		if(ferry) ports.insert(ports.end(),boats.begin(),boats.end());
+		const std::array<std::string,3> fishFiles={{"fish.gr2","fish_industrial.gr2","crab.gr2"}};
+		std::vector<c5m::DbRow> fishRows;
+		const bool fishing=ferry && m_db.query("SELECT ID FROM Improvements WHERE Type='IMPROVEMENT_SPGR_FISHING'",fishRows,&e) && !fishRows.empty();
+		if(fishing) ports.insert(ports.end(),fishFiles.begin(),fishFiles.end());
 		const bool canal=o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2");
 		const char* pieces[]={"spgr_canalastraight.gr2","spgr_canalabent.gr2","spgr_canalaend.gr2",
 							  "spgr_canalistraight.gr2","spgr_canalibent.gr2","spgr_canaliend.gr2"};
@@ -355,6 +359,16 @@ public:
 			}
 			if(ferry) RNote("models: Great River ferry boats=%d/%d/%d/%d",
 				m_houses.boats[0],m_houses.boats[1],m_houses.boats[2],m_houses.boats[3]);
+			if(fishing)
+			{
+				for(const auto& name:fishFiles)
+				{
+					const int fi=m_lib.fileIndex(name,1.f);
+					if(fi>=0) m_houses.selectFishing(fi,m_lib.files()[fi]);
+				}
+				RNote("models: fishing fleet loaded=%d skiff=%d motor=%d net=%d",m_houses.loaded.file,
+				      m_houses.skiff.file,m_houses.motor.file,m_houses.net.file);
+			}
 			m_riverCulture.clear();
 			m_riverEra.clear();
 			std::vector<c5m::DbRow> rows;
@@ -691,7 +705,7 @@ public:
 		m_offlineBits = f.latchedBits | droppedBits;
 		// Capture the houses in held as well as seen so the history store cannot
 		// replay a second copy. Each group inherits the parent bridge's tapDraw.
-		if(!houseWidths.empty())
+		if(!houseWidths.empty() || (m_greatriverFacilities && m_houses.loaded.file>=0))
 		{
 			const size_t before = s.items.size();
 			m_houses.append(s, m_lib.files(), houseWidths, m_prepared);
@@ -1501,10 +1515,17 @@ private:
 					riverhouses::Pose pose{r.width,3,bridge->defaultEra};
 					int art=-1, era=-1;
 					const int plot=pl->grid.plot(in[12],in[13]);
-					if(plot>=0 && SrvFeed::RiverStyle((uint32_t)plot,art,era))
+					SrvFeed::PlotRecord record{};
+					if(plot>=0 && SrvFeed::RiverStyle((uint32_t)plot,art,era,&record))
 					{
 						if(m_riverCulture.count(art)) pose.culture=m_riverCulture.at(art);
 						if(m_riverEra.count(era)) pose.era=m_riverEra.at(era);
+					}
+					if(record.fow&1)
+					{
+						if((record.flags&2) || record.improvementState==3) pose.state=3;
+						else if(record.improvementState==1) pose.state=1;
+						pose.visible=(record.fow&2)!=0;
 					}
 					houseWidths[(uint32_t)at]=pose;
 				}

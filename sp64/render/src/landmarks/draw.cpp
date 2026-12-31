@@ -701,6 +701,9 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
             adjusted=b->vertices;
             if(!g.fire.prepare(model.gr2,adjusted)) adjusted=b->vertices;
             g.smoke.prepare(model.gr2,adjusted);
+        } else if(s.ok() && model.layout.form==VertexForm::Half20 && model.gr2.find("spgr_")==0) {
+            adjusted=b->vertices;
+            g.smoke.bank(adjusted);
         }
         const auto& vb=adjusted.empty()?b->vertices:adjusted;
         if (s.ok() && !vb.empty())
@@ -1150,7 +1153,7 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             const UINT strides[2] = {stride0, 64};
             const UINT offs[2] = {0, it.instRow * 16u};
             b.vertexBuffers(ctx, 2, vbs, strides, offs);
-            ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
+            if(!it.riverSmokeOnly) ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
             auto& fire=g->fire;
             auto& smoke=g->smoke;
             const bool damaged=it.canalPillaged;

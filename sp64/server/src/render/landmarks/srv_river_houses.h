@@ -26,7 +26,7 @@ inline const Bridge* bridge(const std::string& name)
 	return nullptr;
 }
 
-struct Pose { float width; int culture, era; };
+struct Pose { float width; int culture, era; int state=2; bool visible=false; };
 using Poses = std::map<uint32_t, Pose>;
 
 struct Set
@@ -88,6 +88,102 @@ struct Houses
 	std::set<int> resources;
 	std::array<int,4> docks{{-1,-1,-1,-1}};
 	std::array<int,4> boats{{-1,-1,-1,-1}};
+	// The three fishing FXS rows use distinct, exactly representable GR2 scales.
+	// The renderer consumes these markers before the visibility history is built.
+	static int fishingState(const ModelFile& file)
+	{
+		if(file.gr2!="spgr_ferry.gr2") return 0;
+		if(file.scale==.125f) return 1;
+		if(file.scale==.25f) return 2;
+		if(file.scale==.375f) return 3;
+		return 0;
+	}
+	struct Piece { int file=-1; uint32_t part=0; float cx=0,cy=0,length=1; };
+	Piece loaded, skiff, motor, net;
+	void selectFishing(int index,const ModelFile& f)
+	{
+		if(!f.ok || f.layout.form!=VertexForm::Half20 || f.cls!=ModelClass::Unknown) return;
+		for(uint32_t p=0;p<f.layout.parts.size();++p)
+		{
+			const auto& m=f.layout.parts[p];
+			if(m.skinned || m.t0.empty()) continue;
+			if(m.mesh=="Workboat_Net") net={index,p,-231.2f,44.2f,192};
+			else if(m.mesh=="FISH_Fishing_Boat_IND") motor={index,p,-92.9f,48.8f,310};
+			else if(m.mesh=="Model_Workboat01")
+				(f.gr2=="crab.gr2"?skiff:loaded)={index,p,-93.44f,65.24f,219};
+			else continue;
+			resources.insert(index);
+		}
+	}
+	void appendFishing(ModelScene& s,DrawItem parent,const Pose& pose,Float4 origin,float x,float y,
+	                   int state,const std::vector<bool>& prepared) const
+	{
+		auto ready=[&](int file){return file>=0 && size_t(file)<prepared.size() && prepared[file];};
+		const int era=(std::max)(0,(std::min)(3,pose.era));
+		const float w=pose.width>0?(std::max)(8.f,pose.width):18.f, span=(std::min)(w,26.f);
+		const float bank=-w*.5f;
+		const int fallback=era>=2 && ready(boats[2]) ? 2 : 0;
+		const Piece work={boats[fallback],0,0,fallback?-.25f:-1.1f,fallback?316.f:220.f};
+		auto place=[&](Piece piece,float u,float v,float angle,float size,float z,bool drift=false,bool wreck=false)
+		{
+			if(!ready(piece.file)) return;
+			DrawItem draw=parent;
+			draw.file=uint32_t(piece.file); draw.part=piece.part;
+			draw.instRow=uint32_t(s.rows.size()); draw.instanceCount=1;
+			if(drift){draw.ferryTravel=span*.018f; draw.ferryPeriod=12.f;}
+			const float scale=size/piece.length;
+			const float dx=x*std::cos(angle)-y*std::sin(angle),dy=y*std::cos(angle)+x*std::sin(angle);
+			const float roll=wreck?.88f:0.f;
+			const float a=scale*std::cos(roll), b=scale*std::sin(roll);
+			s.rows.push_back({dx*a,dy*a,b,0});
+			s.rows.push_back({-dy*scale,dx*scale,0,0});
+			s.rows.push_back({-dx*b,-dy*b,a,0});
+			s.rows.push_back({origin.x+u*x-v*y-dx*a*piece.cx+dy*scale*piece.cy,
+			                  origin.y+u*y+v*x-dy*a*piece.cx-dx*scale*piece.cy,
+			                  origin.z+z-b*piece.cx,origin.w});
+			s.items.push_back(draw);
+		};
+		Piece tender=era==3 || !ready(skiff.file)?work:skiff;
+		if(state==2)
+		{
+			// Keep the right third of the channel clear. Offsets refer to hull
+			// centres, not the off-centre origins of the resource GR2 files.
+			Piece main=era>=2?motor:loaded;
+			if(era==1 && ready(boats[1])) main={boats[1],0,0,-11.f,175.f};
+			if(!ready(main.file)) main=work;
+			place(main,bank+.505f*span,.10f*span,-.33f,span*(era==1?.32f:.28f),.07f,true);
+			place(net,bank+.265f*span,.11f*span,0,span*(era==1?.225f:.19f),.05f);
+		}
+		place(tender,bank+(state==3?.08f:.16f)*span,-.17f*span,state==3?-.3f:.87f,
+		      span*(era==3?.245f:.21f),state==3?-.40f:.05f,false,state==3);
+		if(!(pose.width>0)) return; // No river section yet: no reliable shoreline.
+		const Set* village=nullptr;
+		for(auto key:{std::make_pair(pose.culture,era),std::make_pair(3,era),std::make_pair(3,0)})
+		{
+			auto it=styles.find(key);
+			if(it!=styles.end() && ready(it->second.file)){village=&it->second;break;}
+		}
+		if(!village) return;
+		static const float homes[][3]={{4,0,.2f},{8.7f,2.4f,-.24f},{4,-5,.1f},{4.6f,5.2f,-.33f},
+		                               {9.2f,-3.1f,.52f},{9.7f,7.5f,.15f},{5.2f,-10,-.16f}};
+		const int count=state==2?7:(state==1?2:3);
+		for(int i=0;i<count;++i)
+		{
+			const int g=i%4;
+			const float scale=village->scale[g]*.88f;
+			const float angle=homes[i][2],cs=std::cos(angle),sn=std::sin(angle);
+			const float u=bank-homes[i][0]-scale*(cs*village->cx[g]-sn*village->cy[g]);
+			const float v=homes[i][1]-scale*(sn*village->cx[g]+cs*village->cy[g]);
+			DrawItem draw=parent;
+			draw.material=Material::Blocks;draw.file=uint32_t(village->file);
+			draw.instRow=uint32_t(s.rows.size());draw.instanceCount=1;
+			const float dx=(x*cs-y*sn)*scale,dy=(y*cs+x*sn)*scale;
+			s.rows.push_back({dx,dy,0,0});s.rows.push_back({-dy,dx,0,0});
+			s.rows.push_back({0,0,scale,0});
+			s.rows.push_back({origin.x+u*x-v*y,origin.y+u*y+v*x,origin.z,origin.w});
+			for(auto p:village->parts[g]){draw.part=p;s.items.push_back(draw);}
+		}
+	}
 	void selectBoat(size_t slot,int index,const ModelFile& f)
 	{
 		if(!f.ok || slot>=boats.size() || f.layout.form!=VertexForm::Half20 ||
@@ -143,7 +239,9 @@ struct Houses
 	void append(ModelScene& s, const std::vector<ModelFile>& files,
 	            const Poses& widths, const std::vector<bool>& prepared) const
 	{
-		if(widths.empty()) return;
+		if(widths.empty() && std::none_of(s.items.begin(),s.items.end(),[&](const DrawItem& d){
+			return d.file<files.size() && fishingState(files[d.file])!=0;
+		})) return;
 		std::set<std::pair<uint32_t,uint32_t>> seen;
 		const size_t count = s.items.size();
 		for(size_t i = 0; i < count; ++i)
@@ -154,12 +252,13 @@ struct Houses
 			const auto& name = files[parent.file].gr2;
 			const auto* type=bridge(name);
 			if(!type) continue;
+			const int fishing=fishingState(files[parent.file]);
 			const uint32_t first = parent.instRow, instances = parent.instanceCount;
 			for(uint32_t k = 0; k < instances; ++k)
 			{
 				const uint32_t at = first + 4*k;
 				auto width = widths.find(at);
-				if(width == widths.end() || !seen.emplace(parent.target, at).second) continue;
+				if((width == widths.end() && !fishing) || !seen.emplace(parent.target, at).second) continue;
 				// Never inherit the preceding instance's city-block material or mesh.
 				DrawItem item = parent;
 				const Float4 axis = s.rows[at], origin = s.rows[at+3];
@@ -168,13 +267,32 @@ struct Houses
 				const float x = axis.x/len, y = axis.y/len;
 				// Keep houses square, even where the placer stretches the bridge.
 				// Leave the central approach and the stockade's wider palisades clear.
-				const Pose& pose=width->second;
-				if(type->ferry) appendBoats(s,item,pose,origin,x,y,len,prepared);
+				const Pose pose=width==widths.end()?Pose{0,3,0}:width->second;
+				if(pose.visible && (fishing?fishing:pose.state)==3)
+				{
+					// Use one unscaled local frame at the bank, independent of the
+					// marker scale, bridge stretch and number of tapped mesh parts.
+					DrawItem smoke=parent;
+					smoke.riverSmokeOnly=smoke.canalSmoke=smoke.canalPillaged=true;
+					smoke.instanceCount=1;
+					smoke.instRow=uint32_t(s.rows.size());
+					const float u=-pose.width*.5f, v=fishing?-3.f:type->edge*.5f;
+					s.rows.push_back({x,y,0,0}); s.rows.push_back({-y,x,0,0});
+					s.rows.push_back({0,0,1,0});
+					s.rows.push_back({origin.x+x*u-y*v,origin.y+y*u+x*v,origin.z,origin.w});
+					s.items.push_back(smoke);
+				}
+				if(fishing)
+				{
+					appendFishing(s,item,pose,origin,x,y,fishing,prepared);
+					continue;
+				}
+				if(type->ferry && pose.state==2) appendBoats(s,item,pose,origin,x,y,len,prepared);
 				const float edge = type->edge;
 				float quaySetback = 11.8f;
 				int slot=(std::min)(3,pose.era);
 				while(slot>=0 && (docks[slot]<0 || !prepared[docks[slot]])) --slot;
-				if(slot>=0)
+				if(slot>=0 && pose.state==2)
 				{
 					// Native harbor footprints differ substantially. Fit +X (piers)
 					// across the bank and leave at least 24% of the channel open.
@@ -216,7 +334,7 @@ struct Houses
 					item.instRow = (uint32_t)s.rows.size();
 					// Two staggered rows per corner. Leave the waterside column
 					// free on the quay diagonal. Batch five homes per mesh.
-					item.instanceCount = 5;
+					item.instanceCount = pose.state==2 ? 5 : (pose.state==1 ? 1 : 2);
 					for(uint32_t back = 0; back < item.instanceCount; ++back)
 					{
 						const bool outer = back>=(a==b ? 2u : 3u);
@@ -241,6 +359,58 @@ struct Houses
 				}
 			}
 		}
+		s.items.erase(std::remove_if(s.items.begin(),s.items.end(),[&](const DrawItem& d){
+			return !d.riverSmokeOnly && d.file<files.size() && fishingState(files[d.file])!=0;
+		}),s.items.end());
+		// A pair of timber staging platforms leaves the main span open. Replace
+		// only the parent geometry, after placing the bridge-specific scenery.
+		if(std::none_of(widths.begin(),widths.end(),[](const auto& p){return p.second.state==1;})) return;
+		size_t staging=0;
+		for(; staging<files.size(); ++staging)
+			if(files[staging].gr2=="spgr_ferry.gr2" && files[staging].scale==1.f &&
+			   prepared[staging] && !files[staging].layout.parts.empty()) break;
+		if(staging==files.size()) return;
+		seen.clear();
+		std::vector<DrawItem> result;
+		result.reserve(s.items.size());
+		for(const auto& d:s.items)
+		{
+			const auto* b=d.file<files.size()?bridge(files[d.file].gr2):nullptr;
+			if(!b || b->ferry || d.material!=Material::Instanced || d.riverSmokeOnly)
+			{
+				result.push_back(d);
+				continue;
+			}
+			// A batch can contain both finished and unfinished bridges.
+			uint32_t start=0;
+			auto keep=[&](uint32_t end){
+				if(end<=start) return;
+				auto copy=d;
+				copy.instRow+=4*start;
+				copy.instanceCount=end-start;
+				result.push_back(copy);
+			};
+			for(uint32_t k=0;k<d.instanceCount;++k)
+			{
+				const uint32_t at=d.instRow+4*k;
+				const auto pose=widths.find(at);
+				if(pose==widths.end() || pose->second.state!=1) continue;
+				keep(k);
+				start=k+1;
+				if(!seen.emplace(d.target,at).second) continue;
+				auto work=d;
+				work.file=uint32_t(staging);
+				work.instRow=at;
+				work.instanceCount=1;
+				for(uint32_t part=0;part<files[staging].layout.parts.size();++part)
+				{
+					work.part=part;
+					result.push_back(work);
+				}
+			}
+			keep(d.instanceCount);
+		}
+		s.items.swap(result);
 	}
 };
 }}
