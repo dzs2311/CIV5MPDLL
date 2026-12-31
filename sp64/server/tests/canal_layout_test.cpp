@@ -1,0 +1,130 @@
+// Standalone regression test. Link with c5render.lib using the server render compile flags.
+#include "srv_canal_water.h"
+#include <cstdio>
+#define CHECK(x) do { if(!(x)) { std::printf("check failed at %d: %s\n",__LINE__,#x);return 1; } } while(false)
+int main(){
+    using namespace srvrender::greatriver;
+    using namespace spcanal;
+    for(int i=0;i<25;++i) for(int d=0;d<6;++d) {
+        int j=neighbour(i,d,5,5,true);
+        if(j>=0) CHECK(neighbour(j,(d+3)%6,5,5,true)==i);
+    }
+    c5r::heightfield::HeightGrid g;
+    g.mapW=g.mapH=5; g.samplesX=g.samplesY=384;
+    g.hexToWorld[0]=64; g.hexToWorld[4]=32; g.hexToWorld[5]=64;
+    g.hexToWorld[12]=g.hexToWorld[13]=32;
+    std::vector<SrvFeed::PlotRecord> p(25);
+    const int id=42;
+    RiverPlan plan;
+    for(int a=0;a<6;++a) for(int delta:{2,3}) {
+        for(auto& r:p) { r.feature=-1; r.improvement=-1; r.fow=3; r.plotType=2; }
+        p[12].improvement=id;
+        for(int d:{a,(a+delta)%6}) p[neighbour(12,d,5,5,false)].plotType=3;
+        g.h.assign(384*384,4000);
+        std::unordered_map<size_t,uint32_t> saved;
+        c5r::water::Mesh water,mesh;
+        CHECK(buildCanals(p.data(),5,5,id,g,plan,water,saved));
+        auto layout=std::atomic_load(&current());
+        const auto& poses=layout->plots.at(12);
+        CHECK(poses.size()==3 && poses[0].shape==(delta==2?1:0));
+        // Equal-level outlets use the first port. The lock sits on local +X
+        // for straight meshes, and on (+.5,-.866) for either handed bend.
+        const auto& body=poses[0];
+        float vx=body.ax,vy=body.ay;
+        if(delta==2) {
+            float hand=body.width<0?-1.f:1.f;
+            vx=.5f*body.ax+.8660254f*hand*body.ay;
+            vy=.5f*body.ay-.8660254f*hand*body.ax;
+        }
+        const auto& down=poses[1];
+        CHECK(vx*down.ax+vy*down.ay<0);
+        CHECK(std::fabs(vx*down.ay-vy*down.ax)<.001f);
+        CHECK(poses[1].shape==2 && poses[2].shape==2);
+        CHECK(std::fabs(poses[0].z-.28f*poses[0].height-.04f)<.001f && std::fabs(poses[0].dz)<.001f);
+        CHECK(layout->mouths.size()==6 && layout->coastGaps.size()==4);
+        for(int d:{a,(a+delta)%6}) {
+            int j=neighbour(12,d,5,5,false);
+            float q[2]; c5r::arc::plotToWorldXY(g,j%5,j/5,q);
+            bool aligned=false;
+            for(int k=1;k<=2;++k) {
+                const auto& pose=poses[k];
+                const float x=q[0]-160,y=q[1]-160*g.sy;
+                aligned|=std::fabs(pose.ax*y-pose.ay*x)<.05f && pose.ax*x+pose.ay*y<0;
+                CHECK(std::fabs(pose.z-.28f*pose.height-14.1f*pose.dz-.04f)<.001f);
+            }
+            CHECK(aligned);
+        }
+        std::vector<std::array<float,3>> mouths;
+        c5r::decal::DecalSet bank;
+        clearCanalBanks(bank,g,mouths);
+        CHECK(mouths.size()==6);
+        CHECK(layout->grid.plot(poses[0].x,poses[0].y)==12);
+        appendCanalWater(mesh,water);
+        CHECK(mesh.draws.size()==1 && mesh.draws[0].indexCount==48);
+        const auto* verts=reinterpret_cast<const float*>(water.vb.data());
+        CHECK(std::fabs(verts[5])<.001f);
+        CHECK(mesh.canalLast && std::fabs(verts[12*8+5]-.09f)<.001f); // sea lip is already translucent
+        CHECK(std::fabs(verts[47*8+5])<.001f);
+        if(a==0 && delta==3) {
+            const float verge=RiverTerrainZ(g,{160.f+20.f*poses[0].ax,160*g.sy+8.63f*poses[0].width});
+            CHECK(verge>.04f && verge<poses[0].z+.09f*poses[0].height);
+        }
+        if(a==0 && delta==2) {
+            // Outside the turn, beyond both rectangular strips.
+            CHECK(g.h[164*384+158]<4000);
+            CHECK(g.h[164*384+158]==0);
+            CHECK(g.h[180*384+150]>0 && g.h[180*384+150]<4000);
+            CHECK(g.h[203*384+150]==4000);
+        }
+        for(auto& kv:saved)g.h[kv.first]=uint16_t(kv.second);
+        CHECK(std::count(g.h.begin(),g.h.end(),4000)==int(g.h.size()));
+    }
+    for(auto& r:p) r.plotType=2;
+    p[13].feature=5;
+    srvrender::LiveTerrainFeatureArtTagSeen(5,"ART_DEF_FEATURE_SP_GREAT_RIVER");
+    plan.paths.resize(1);
+    plan.sections={{{{224,160*g.sy},{1,0},0,1,2}}};
+    p[11].improvement=id;
+    p[10].plotType=3;
+    std::unordered_map<size_t,uint32_t> saved;
+    c5r::water::Mesh mesh;
+    CHECK(buildCanals(p.data(),5,5,id,g,plan,mesh,saved));
+    auto layout=std::atomic_load(&current());
+    CHECK(layout->plots.at(12).size()==2 && layout->plots.at(11).size()==2);
+    const auto& left=layout->plots.at(11)[0];
+    const auto& right=layout->plots.at(12)[0];
+    CHECK(left.ax<0 && right.ax<0);
+    CHECK(.04f<left.z && left.z<right.z && right.z<2.03f);
+    CHECK(std::fabs(left.z-24*left.dz-right.z-24*right.dz)<.001f);
+    CHECK(layout->plots.at(12)[1].ax<0);
+    const auto& mouth=layout->plots.at(12)[1];
+    CHECK(std::fabs(mouth.z-.28f*mouth.height-14.1f*mouth.dz-2.03f)<.001f);
+    CHECK(std::fabs(mouth.x-14.1f*mouth.ax-(224.f-.25f*8.f))<.001f);
+    // Sparse river samples straddle the outlet, both outside the old lateral cutoff.
+    plan.sections={{{{224,160*g.sy-14},{1,0},0,1,1},{{224,160*g.sy+14},{1,0},28,1,3}}};
+    g.h.assign(384*384,4000);
+    saved.clear();
+    g.mat.assign(g.h.size(),1);
+    size_t sand=160*384+224;
+    g.mat[sand]=8;
+    saved[sand]=uint32_t(g.h[sand])|(1u<<16);
+    c5r::water::Mesh sparse;
+    CHECK(buildCanals(p.data(),5,5,id,g,plan,sparse,saved));
+    auto solved=std::atomic_load(&current());
+    CHECK(solved->plots.at(12).size()==2);
+    const auto& outlet=solved->plots.at(12)[1];
+    CHECK(std::fabs(outlet.z-.28f*outlet.height-14.1f*outlet.dz-2.03f)<.001f);
+    const auto* waterVerts=reinterpret_cast<const float*>(sparse.vb.data());
+    bool crossed=false;
+    for(size_t k=0;k<sparse.vb.size()/32;++k) {
+        const float* v=waterVerts+8*k;
+        if(v[0]>224 && v[5]<.001f) crossed=true;
+    }
+    CHECK(crossed && g.mat[sand]==1);
+    CHECK(RiverTerrainZ(g,{224,160*g.sy})<1.3f);
+    p[12].improvement=p[11].improvement=-1;
+    CHECK(!canalHash(p.data(),5,5,false,id));
+    CHECK(!buildCanals(p.data(),5,5,-1,g,plan,mesh,saved));
+    CHECK(!std::atomic_load(&current()));
+    puts("Canal layout OK");
+}

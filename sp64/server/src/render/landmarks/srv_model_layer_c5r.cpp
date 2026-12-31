@@ -50,6 +50,7 @@
 #include "c5r/landmarks/library.h"
 #include "c5r/landmarks/tap.h"
 #include "srv_river_houses.h"
+#include "srv_canal_layout.h"
 #include "feed/srv_feed.h"
 #include "c5r/cities/catalogue.h"
 #include "c5r/gamefs/gamefiles.h"
@@ -274,6 +275,10 @@ public:
 		if(o.greatriverFacilities)
 			ports = {"harbor_anc.gr2","harbor_mid.gr2","harbor_ind.gr2","harbor_mod.gr2"};
 		if(ferry) ports.insert(ports.end(),boats.begin(),boats.end());
+		const bool canal=o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2");
+		const char* pieces[]={"spgr_canalastraight.gr2","spgr_canalabent.gr2","spgr_canalaend.gr2",
+							  "spgr_canalistraight.gr2","spgr_canalibent.gr2","spgr_canaliend.gr2"};
+		if(canal) for(int i=1;i<6;++i) ports.push_back(pieces[i]);
 		C5R_TRY(m_lib.load(m_files, m_db, m_art, ports));
 		m_index.reset(new WireIndex(m_lib, m_files));
 		C5R_TRY(m_index->build());
@@ -305,6 +310,24 @@ public:
 		m_facilitiesOnly = o.greatriverFacilities && !o.landmarks;
 		m_citiesEnabled = o.cities;
 		m_houses = riverhouses::Houses();
+		m_canal.fill(-1);
+		spcanal::improvement().store(-1);
+		if(canal)
+		{
+			bool ok=true;
+			for(int i=0;i<6;++i)
+			{
+				const int fi=m_lib.fileIndex(pieces[i],1.f);
+				if(fi<0 || !m_lib.files()[fi].ok || m_lib.files()[fi].layout.parts.size()!=1) { ok=false; break; }
+				m_canal[i]=fi;
+				m_facilityFiles.insert(pieces[i]);
+			}
+			std::vector<c5m::DbRow> rows;
+			if(ok && m_db.query("SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_CANAL'",rows,&e)
+			   && rows.size()==1 && rows[0].size()==1)
+				spcanal::improvement().store(std::atoi(rows[0][0].text.c_str()));
+			RNote("models: SPGR canal improvement %d",spcanal::improvement().load());
+		}
 		if(o.greatriverFacilities)
 		{
 			for(const auto& cs : m_art.citySets())
@@ -440,7 +463,9 @@ public:
 			const uint32_t f = (uint32_t)m_next++;
 			if(!m_lib.files()[f].ok)
 				continue;
-			if(!inScope(m_lib.files()[f]) && !m_houses.resources.count((int)f))
+			if(!inScope(m_lib.files()[f]) && !m_houses.resources.count((int)f)
+			   // Private variants need GPU buffers but have no EXE tap key.
+			   && !(m_greatriverFacilities && std::find(m_canal.begin(),m_canal.end(),int(f))!=m_canal.end()))
 				continue;
 			// [Renderer] ServerGreatRiverFacilities: the facility switch owns the SPGR_* files. With ServerLandmarks = 1
 			// and ServerGreatRiverFacilities = 0 the full landmark layer takes every other landmark and leaves the
@@ -635,7 +660,10 @@ public:
 		// the facility-only and the full landmark layer. With ID47 off it keeps the EXE's own pose and shadow.
 		riverhouses::Poses houseWidths;
 		if(m_greatriverFacilities)
+		{
 			placeGreatRiverFacilities(s, houseWidths);
+			placeCanals(s);
+		}
 		checkMissed(f, s);   // ticket 0789: the residual flash of the frame drawn before this tap
 		// ticket 0789: the keys this tap DROPPED (the offline stand-in for the published sets, R5), and the classes it
 		// dropped (with the header's latch: the offline stand-in for the server's mode bits)
@@ -1354,6 +1382,58 @@ private:
 		s.cpuItems.swap(keep);
 	}
 
+	// Expand each visible anchor in the tapped pass into the body and up to two mouths.
+	void placeCanals(ModelScene& s)
+	{
+		if(m_canal[0]<0 || spcanal::improvement().load()<0) return;
+		const auto layout=std::atomic_load(&spcanal::current());
+		if(!layout || layout->plots.empty()) return;
+		for(int fi:m_canal) if(fi<0 || !m_prepared[fi]) return;
+		bool present=false;
+		for(const auto& item:s.items) if(int(item.file)==m_canal[0]) { present=true; break; }
+		if(!present) return;
+		std::vector<DrawItem> out;
+		out.reserve(s.items.size());
+		for(const DrawItem& item:s.items)
+		{
+			if(item.material!=Material::Instanced || int(item.file)!=m_canal[0]) { out.push_back(item); continue; }
+			for(uint32_t k=0;k<item.instanceCount;++k)
+			{
+				const uint32_t at=item.instRow+4*k;
+				if(size_t(at)+3>=s.rows.size()) break;
+				const Float4 o=s.rows[at+3];
+				const int plot=layout->grid.plot(o.x,o.y);
+				const auto it=layout->plots.find(plot);
+				DrawItem d=item;
+				d.instanceCount=1;
+				if(it==layout->plots.end()) { d.instRow=at; out.push_back(d); continue; }
+				int art=-1,era=-1;
+				const bool modern=SrvFeed::RiverStyle(uint32_t(plot),art,era) &&
+					m_riverEra.count(era) && m_riverEra.at(era)>=2;
+				// Retain the tapped wrap copy, but discard the EXE's random rotation.
+				const int row=plot/layout->grid.w;
+				const float cx=layout->grid.ox+(plot%layout->grid.w-(row>>1))*layout->grid.xx+row*layout->grid.yx;
+				const float period=layout->grid.w*layout->grid.xx;
+				const float wrap=layout->grid.wrap && std::fabs(period)>1 ? std::round((o.x-cx)/period)*period : 0.f;
+				for(const auto& pose:it->second)
+				{
+					const float len=std::sqrt(pose.ax*pose.ax+pose.ay*pose.ay);
+					if(len<.0001f) continue;
+					d.mirrored=pose.width<0;
+					d.file=uint32_t(m_canal[pose.shape+(modern?3:0)]);
+					d.part=0;
+					d.instRow=uint32_t(s.rows.size());
+					s.rows.push_back({pose.ax,pose.ay,pose.dz,0});
+					s.rows.push_back({-pose.ay*pose.width/len,pose.ax*pose.width/len,pose.dy,0});
+					s.rows.push_back({0,0,pose.height,0});
+					s.rows.push_back({pose.x+wrap,pose.y,pose.z,o.w});
+					out.push_back(d);
+				}
+			}
+		}
+		s.items.swap(out);
+	}
+
 	// [Renderer] ServerGreatRiverFacilities (ID47): the Great River's own landmark facilities (the SPGR_*.gr2 bridge) are
 	// drawn on the final river cross-section instead of at the plot centre. For each tapped instanced landmark record of
 	// such a file, the placer (published by the render scene from its RiverPlan) returns new world rows: moved to the
@@ -1381,6 +1461,7 @@ private:
 		{
 			if(it.material != Material::Instanced) continue;
 			if(it.file >= m_lib.files().size() || !IsFacilityFile(m_lib.files()[it.file])) continue;
+			if(int(it.file)==m_canal[0]) continue;
 			if(!done.insert(std::make_pair(it.instRow, it.instanceCount)).second) continue;
 			for(uint32_t k = 0; k < it.instanceCount; ++k)
 			{
@@ -1776,6 +1857,7 @@ private:
 	bool m_facilitiesOnly = false;         // landmark scope limited to Great River facilities
 	bool m_citiesEnabled = false;
 	riverhouses::Houses m_houses;
+	std::array<int,6> m_canal;
 	std::map<int,int> m_riverCulture, m_riverEra;
 	unsigned m_grHouseNotes = 0;
 	bool m_greatriverFacilities = false;   // ID47: the marked facilities are placed and cast the server shadow

@@ -38,6 +38,7 @@
 // Every call is on the render thread. The module sits behind WaterModule so that the stand-in tests
 // (server/tests/render/water/water_scene_test.cpp) run the scene's decisions without a GPU.
 #pragma once
+#include <array>
 #include "srv_render_common.h"
 #include "srv_water_tap.h"
 #include "c5r/water/water.h"
@@ -270,6 +271,8 @@ private:
 	c5r::water::WaveObject m_waveObj;
 	std::vector<c5r::water::WaveRecord> m_waves;
 	uint32_t m_waveChunks = 0;
+    std::vector<c5r::water::WaveChunk> m_stockWaves;
+    std::vector<std::array<float,3>> m_waveGaps;
 	double m_waveLastMs = -1;
 	std::string m_lastWaveError;
 };

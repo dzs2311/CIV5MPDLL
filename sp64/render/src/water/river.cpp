@@ -190,6 +190,8 @@ struct RiverRenderer::Impl {
     ID3D11ShaderResourceView* given[14] = {};
     ID3D11ShaderResourceView* colorKey[5] = {};
     ID3D11ShaderResourceView* givenColorKey = nullptr;
+    ID3D11ShaderResourceView* canalMask=nullptr;
+    bool canalLast=false;
     inlet::Art inletArt;
     ID3D11ShaderResourceView* inletViews[2] = {};
     ID3D11RasterizerState* rs = nullptr;
@@ -212,6 +214,7 @@ struct RiverRenderer::Impl {
         for (auto& x : mine) rel(x);
         for (auto& x : given) rel(x);
         for (auto& x : colorKey) rel(x);
+        rel(canalMask);
         rel(givenColorKey);
         rel(rs);
         rel(dss);
@@ -372,9 +375,39 @@ Status RiverRenderer::setMesh(const Mesh& m) {
         std::memcpy(&ix, m.ib.data() + i * isz, isz);
         if (ix >= vertices) return Status::fail(Err::BadLayout, "river setMesh: index " + std::to_string(i) + " past the vertex buffer");
     }
+    if (m.canalLast && !p_->canalMask) {
+        // U=.5 inside the masonry, .35 at the lip, zero in the receiver.
+        // Roll off the corners first and keep the throat completely covered.
+        uint32_t pixels[128*64];
+        auto smooth=[](float t) {
+            t=(std::max)(0.f,(std::min)(1.f,t));
+            return t*t*(3.f-2.f*t);
+        };
+        for(int y=0;y<64;++y) for(int x=0;x<128;++x) {
+            float u=float(x)/127.f, v=std::abs(float(y)/63.f*2-1);
+            float a=smooth((u-.02f-.16f*v*v)/.35f)*smooth((1-v)/.29f);
+            pixels[y*128+x]=0xffffffu|(uint32_t(a*255+.5f)<<24);
+        }
+        C5R_TRY(tex2d(p_->dev,DXGI_FORMAT_R8G8B8A8_UNORM,128,64,pixels,512,&p_->canalMask));
+    }
     if (!m.inlets.empty()) {
         inlet::Atlas atlas;
-        if (atlas.bake(m,p_->inletArt)) {
+        // Atlas baking takes the trunk only. Keep canal indices separate.
+        Mesh trunk;
+        const Mesh* source=&m;
+        if(m.canalLast && m.draws.size()==2) {
+            trunk=m;
+            trunk.draws.pop_back();
+            trunk.ib.resize(size_t(m.draws.back().startIndex)*4);
+            trunk.canalLast=false;
+            source=&trunk;
+        }
+        if (atlas.bake(*source,p_->inletArt)) {
+            if(source==&trunk) {
+                atlas.mesh.ib.insert(atlas.mesh.ib.end(),m.ib.begin()+trunk.ib.size(),m.ib.end());
+                atlas.mesh.draws.push_back(m.draws.back());
+                atlas.mesh.canalLast=true;
+            }
             ID3D11ShaderResourceView *mask=nullptr,*color=nullptr;
             // The upload mesh has no inlet metadata. Reuse normal validation
             // and atomic buffer replacement, falling back on any GPU failure.
@@ -407,6 +440,7 @@ Status RiverRenderer::setMesh(const Mesh& m) {
         return st;
     }
     p_->dropMesh();
+    p_->canalLast=m.canalLast;
     p_->vb = vb;
     p_->ib = ib;
     p_->ibFormat = static_cast<DXGI_FORMAT>(m.indexFormat);
@@ -490,6 +524,10 @@ Status RiverRenderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv
     int used = -1;
     for (const Mesh::Draw& d : p.draws) {
         if (n==1 && p.inletViews[0]) ctx->PSSetShaderResources(5,2,p.inletViews);
+        if(p.canalLast && n+1==p.draws.size() && p.canalMask) {
+            ID3D11ShaderResourceView* inputs[]={p.canalMask,srv[6]};
+            ctx->PSSetShaderResources(5,2,inputs);
+        }
         const int dp = pass >= 0 ? pass : (d.pass == 1 ? 1 : 4);
         ctx->PSSetShader(p.ps[dp], nullptr, 0);
         ctx->DrawIndexed(d.indexCount, d.startIndex, d.baseVertex);

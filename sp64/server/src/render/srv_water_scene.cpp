@@ -1,6 +1,8 @@
 // srv_water_scene.cpp - see srv_water_scene.h (epic 3600, issue 3607).
 // Written 2026-11-14 for this repository (GPL-3.0-or-later).
 #include "srv_water_scene.h"
+#include "srv_canal_layout.h"
+#include <DirectXPackedVector.h>
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/shaders/shadersection.h"
 #include <algorithm>
@@ -666,6 +668,8 @@ void WaterScene::useImage()
 		{
 			m_wavesOk = true;
 			m_waveChunks = (uint32_t)chunks.size();
+            m_stockWaves=std::move(chunks);
+            m_waveGaps.clear();
 			m_systems |= 1u << (unsigned)cw::System::Wave;
 		}
 		else
@@ -943,7 +947,38 @@ c5r::Status WaterScene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* r
 		if(!m_opt.freeze && m_waveLastMs >= 0)
 			dtMs = std::min(std::max(0.0, m_lastNowMs - m_waveLastMs), kWaveMaxDtMs);
 		m_waveLastMs = m_lastNowMs;
-		cw::WaveStats ws;
+		// Rebuild only when outlets change. Always start from the uncut wave mesh.
+        const auto layout=std::atomic_load(&spcanal::current());
+        const std::vector<std::array<float,3>> empty;
+        const auto& gaps=layout?layout->coastGaps:empty;
+        if(gaps!=m_waveGaps) {
+            auto chunks=m_stockWaves;
+            for(auto& chunk:chunks) for(size_t off=0;off+6<=chunk.ib.size();off+=6) {
+                uint16_t tri[3]; std::memcpy(tri,chunk.ib.data()+off,6);
+                float x=0,y=0;
+                bool valid=true;
+                for(auto id:tri) {
+                    size_t at=size_t(id)*12;
+                    if(at+4>chunk.vb.size()){ valid=false; break; }
+                    uint16_t p[2]; std::memcpy(p,chunk.vb.data()+at,4);
+                    x+=DirectX::PackedVector::XMConvertHalfToFloat(p[0])/3.f;
+                    y+=DirectX::PackedVector::XMConvertHalfToFloat(p[1])/3.f;
+                }
+                if(!valid) continue;
+                for(auto gap:gaps) {
+                    float dx=x-gap[0],dy=y-gap[1];
+                    float period=layout->grid.xx*layout->grid.w;
+                    if(layout->grid.wrap && period>0) dx-=period*std::round(dx/period);
+                    if(dx*dx+dy*dy<gap[2]*gap[2]) {
+                        tri[1]=tri[2]=tri[0];
+                        std::memcpy(chunk.ib.data()+off,tri,6);
+                        break;
+                    }
+                }
+            }
+            if(m_mod->setWaveChunks(chunks).ok()) m_waveGaps=gaps;
+        }
+        cw::WaveStats ws;
 		c5r::Status s2 = cw::updateWaves(m_waveObj, (float)(dtMs / 1000.0), m_waves);
 		if(s2.ok())
 			s2 = m_mod->drawWaves(ctx, rtv, dsv, m_waveObj, m_waterZ + 1.0f, m_waves, &ws);

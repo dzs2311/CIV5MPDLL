@@ -8,6 +8,7 @@
 #include "c5r/shaders/shadersection.h"   // issue 4308: the ice's programs
 #include "srv_options.h"                 // ticket 4938: SrvOptions() for the extras' effective state
 #include "srv_greatriver.h"              // procedural Great River ribbon
+#include "srv_canal_water.h"
 #include "srv_greatriver_weld.h"         // runtime local weld: main + stock thin rivers in one mesh
 #include "srv_greatriver_decals.h"       // Great River bank decals
 #include "srv_greatriver_shore.h"        // lake-shore bank material
@@ -1113,11 +1114,16 @@ void Scene::updateGreatRiver()
 	size_t n = 0;
 	uint32_t key = 0;
 	const SrvFeed::PlotRecord* p = m_fow.plotTable(n, key);
-	if (m_fieldLoadSeq != m_greatRiverFieldSeq)
-		srvextras::PublishGreatRiverFacilitySections({});   // a new load: no placement until its river plan is solved
+	if (m_fieldLoadSeq != m_greatRiverFieldSeq) {
+		spcanal::publish(nullptr);
+		srvextras::PublishGreatRiverFacilitySections({});
+	}   // a new load: no placement until its river plan is solved
 	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX) return;
 	const uint32_t stockRevision=m_water.stockRiverRevision();
-	const uint32_t mask = greatriver::GreatRiverMaskHash(p, n, m_fow.tableWidth(), m_grid.wrapX);
+	const int canalId=spcanal::improvement().load();
+	const uint32_t canals=m_fow.tableWidth()*size_t(m_fow.tableHeight())==n
+		? greatriver::canalHash(p,int(m_fow.tableWidth()),int(m_fow.tableHeight()),m_grid.wrapX!=0,canalId) : 0;
+	const uint32_t mask = canals ^ greatriver::GreatRiverMaskHash(p, n, m_fow.tableWidth(), m_grid.wrapX);
 	const uint32_t rillMask = greatriver::GreatRiverRillMaskHash(p, n);
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
 	const bool maskChanged = mask != m_greatRiverMask;
@@ -1135,6 +1141,7 @@ void Scene::updateGreatRiver()
 				auto bank = std::make_shared<c5r::decal::DecalSet>();
 				greatriver::BuildBankDecals(*m_greatRiverPlan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid,
 				                            *bank, &m_greatRiverMouths, false);
+				greatriver::clearCanalBanks(*bank,m_grid,m_greatRiverMouths);
 				m_greatRiverBankSet = bank;
 				m_greatRiverDecalsDirty = true;
 				RNote("Great River: rill eligibility changed; refreshed bank decals only");
@@ -1249,7 +1256,11 @@ void Scene::updateGreatRiver()
 		const bool carved = greatriver::CarveChannel(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal, nullptr, beach, m_res ? m_res->greatRiverBankRows() : nullptr);
 		const size_t edgeCleared = greatriver::LowerWaterEdgePokes(mesh, unifiedRivers ? generatedVertices : mesh.vb.size() / 32, m_grid, &m_riverOriginal);
 		if (edgeCleared) RNote("Great River: water-edge clearance lowered %zu ground samples", edgeCleared);
-		if (carved || restored || edgeCleared)
+		c5r::water::Mesh canalMesh;
+		const bool canalCut=greatriver::buildCanals(p,int(m_fow.tableWidth()),int(m_fow.tableHeight()),
+			canals ? canalId : -1,m_grid,plan,canalMesh,m_riverOriginal);
+		greatriver::clearCanalBanks(*bank,m_grid,m_greatRiverMouths);
+		if (carved || restored || edgeCleared || canalCut)
 		{
 			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
 			if (m_fieldTilePlots) applyField(m_fieldTilePlots);
@@ -1282,7 +1293,8 @@ void Scene::updateGreatRiver()
 			RNote("Great River: runtime local weld not applied (stock thin-river mesh empty or malformed); drawing the generated ribbons only");
 		}
 		greatriver::BuildShipAnchors(p,n,m_fow.tableWidth(),m_grid,mesh,unifiedRivers?generatedVertices:0,plan);
-		if (snapshot && !greatriver::WriteFinalRiverMesh(meshTag,mesh))
+		greatriver::appendCanalWater(mesh,canalMesh);
+        if (snapshot && !greatriver::WriteFinalRiverMesh(meshTag,mesh))
 			RNote("Great River: final mesh snapshot failed");
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());
 		RNote("Great River: %zu bank decals, %zu mouth samples", bank->decals.size(), m_greatRiverMouths.size());

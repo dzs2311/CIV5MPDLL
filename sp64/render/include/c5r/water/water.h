@@ -253,6 +253,7 @@ struct Mesh {
         int32_t baseVertex = 0;
     };
     std::vector<Draw> draws;
+    bool canalLast = false; // final draw uses the canal mouth opacity profile
     // Optional world-space centres of welded tributaries (not part of the tap).
     struct Inlet { float x, y, outwardX, outwardY, branchHalf, trunkU; };
     std::vector<Inlet> inlets;
