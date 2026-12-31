@@ -40,15 +40,15 @@ struct Strip {
 // Half20 local mast anchors and cloth bounds from the four rigid GR2s.
 // The free edge points along +X. Gold bands are separate geometry near the mast.
 inline std::vector<Strip> flags(const std::string& name, const std::vector<uint8_t>& bytes) {
-    struct Mast { float x,y,low,high,width,notch=0; };
+    struct Mast { float x,y,low,high,width; bool banded=false; };
     std::vector<Mast> poles;
     if (name=="spgr_stockade.gr2") {
-        for (float s : {-1.f,1.f}) poles.push_back({s*17.65625f,s*8.01f,13,15.1f,3.67f,s<0 ? 2.6171875f : 2.609375f});
+        for (float s : {-1.f,1.f}) poles.push_back({s*17.65625f,s*8.01f,13,15.1f,3.67f,true});
     } else if (name=="spgr_fort.gr2") {
-        poles.push_back({0,0,20.4f,23,4.32f,3.25390625f});
+        poles.push_back({0,0,20.4f,23,4.32f,true});
         for (float y : {-6.875f,6.875f}) {
-            poles.push_back({-20.6875f,y,14,16.2f,4.24f,3.3125f});
-            poles.push_back({20.6875f,y,14,16.2f,6.734375f,4.953125f});
+            poles.push_back({-20.6875f,y,14,16.2f,4.24f,true});
+            poles.push_back({20.6875f,y,14,16.2f,6.734375f,true});
         }
     } else if (name=="spgr_armouredrail.gr2") {
         for (float s : {-1.f,1.f}) poles.push_back({s*15.47f,s*7.77f,11.4f,13.1f,3.06f});
@@ -63,14 +63,14 @@ inline std::vector<Strip> flags(const std::string& name, const std::vector<uint8
         const float x=XMConvertHalfToFloat(xyz[0]), y=XMConvertHalfToFloat(xyz[1]), z=XMConvertHalfToFloat(xyz[2]);
         for (const auto& m : poles) {
             const float w=(x-m.x)/m.width;
-            if (!(w>(m.notch>0 ? .05f : .5f) && w<1.04f && std::abs(y-m.y)<.15f && z>=m.low && z<=m.high)) continue;
+            if (!(w>(m.banded ? .05f : .5f) && w<1.04f && std::abs(y-m.y)<.15f && z>=m.low && z<=m.high)) continue;
             if (strips.empty() || i>strips.back().first+strips.back().data.size()/20+32)
                 strips.push_back({i,{},{}});
             auto& strip=strips.back();
-            // The band spans the long triangles between mast and swallowtail.
-            // Interpolate from the fixed mast, rather than giving it a separate
-            // wave that can pull it through the cloth. Keep the tips flexible.
-            const float phaseAt = (std::max)(w,m.notch/m.width);
+            // A band crosses several cloth triangles. Use one phase per banded
+            // flag so displacement is linear in x on both meshes, including
+            // triangles running directly from the mast to either tip.
+            const float phaseAt = m.banded ? 1.f : w;
             strip.points.push_back({i-strip.first,y,z,w,m.x*.17f+m.y*.23f-4*phaseAt});
             strip.data.insert(strip.data.end(),bytes.data()+20*strip.first+strip.data.size(),bytes.data()+20*(i+1));
             break;
