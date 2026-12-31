@@ -360,6 +360,7 @@ public:
 
 	CvArea* area() const;
 	CvArea* waterArea() const;
+	CvArea* greatRiverSeaArea() const;
 	CvArea* secondWaterArea() const;
 
 	inline int getArea() const
@@ -462,7 +463,7 @@ public:
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 	bool isTerraFirma(const CvUnit* pUnit)     const
 	{
-		bool bTerraFirma = !isWater();
+		bool bTerraFirma = !isWater() && !(pUnit->getDomainType() == DOMAIN_SEA && isGreatRiverWater());
 		
 		if (pUnit->getDomainType() == DOMAIN_LAND) {
 #if defined(MOD_PROMOTIONS_CROSS_ICE)
@@ -497,7 +498,7 @@ public:
 	};
 	bool isRiver()          const
 	{
-		return m_iRiverCrossingCount > 0;
+		return m_iRiverCrossingCount > 0 || isGreatRiverBank();
 	}
 
 #if defined(MOD_GLOBAL_ADJACENT_BLOCKADES)
@@ -523,6 +524,10 @@ public:
 
 	bool IsAllowsWalkWater() const;
 	bool isBigRiver() const;
+	bool isGreatRiverWater() const { return isBigRiver(); }
+	bool isGreatRiverBank() const;
+	bool isGreatRiverSeaway(int minSize = -1) const;
+	bool isGreatRiverPortBank(int minSize) const;
 	// Movement only. Great River plots retain their land biome and area.
 	bool isEmbarkationWater() const { return (isWater() || isBigRiver()) && !IsAllowsWalkWater(); }
 	bool hasGreatRiverFerry() const;
@@ -1130,6 +1135,12 @@ protected:
 	mutable bool m_bIsAdjacentToWater:1;	// Cached value, do not serialize
 	mutable bool m_bIsLake:1;				// Cached value, do not serialize
 	mutable bool m_bIsFreshwater:1;			// Cached value, do not serialize
+	// Derived connectivity only. Never serialized.
+	static unsigned sm_riverRevision;
+	mutable unsigned m_riverRevision;
+	mutable int m_riverSeaSize;
+	mutable int m_riverOutletPlot;
+	mutable int m_riverBank;
 	mutable bool m_bWaterFlagsValid:1;		// Cached value, do not serialize
 
 	CvArchaeologyData m_kArchaeologyData;

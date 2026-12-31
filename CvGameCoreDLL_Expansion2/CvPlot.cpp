@@ -181,6 +181,7 @@ CvPlot* CvPlot::Provide(int x, int y) {
 //////////////////////////////////////////////////////////////////////////
 
 // Global stamp of the plot yield inputs, see CvPlot::GetYieldStamp()
+unsigned CvPlot::sm_riverRevision = 1;
 unsigned CvPlot::sm_uiYieldStamp = 0;
 
 CvPlot::CvPlot() :
@@ -287,6 +288,10 @@ void CvPlot::reset(int iX, int iY, bool bConstructorCall)
 	m_bIsAdjacentToWater = false;
 	m_bIsLake = false;
 	m_bIsFreshwater = false;
+	m_riverRevision = 0;
+	m_riverSeaSize = 0;
+	m_riverOutletPlot = -1;
+	m_riverBank = -1;
 	m_bWaterFlagsValid = false;
 
 	m_eOwner = NO_PLAYER;
@@ -1201,8 +1206,85 @@ bool CvPlot::isAdjacentToIce() const
 
 
 //	--------------------------------------------------------------------------------
+bool CvPlot::isGreatRiverBank() const
+{
+	if(m_riverBank < 0)
+	{
+		m_riverBank = 0;
+		if(!isWater() && !isGreatRiverWater())
+		{
+			for(int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+			{
+				const CvPlot* p = plotDirection(getX(), getY(), (DirectionTypes)i);
+				if(p && p->isGreatRiverWater())
+				{
+					m_riverBank = 1;
+					break;
+				}
+			}
+		}
+	}
+	return m_riverBank != 0;
+}
+
+bool CvPlot::isGreatRiverSeaway(int minSize) const
+{
+	if(!isGreatRiverWater()) return false;
+	if(m_riverRevision != sm_riverRevision)
+	{
+		// Follow navigable neighbours, including wrapped edges. Cache the largest
+		// reachable non-lake so different building size requirements can share it.
+		std::vector<const CvPlot*> reaches(1, this);
+		m_riverRevision = sm_riverRevision;
+		int largest = 0, outlet = -1;
+		for(size_t j = 0; j < reaches.size(); ++j)
+		{
+			const CvPlot* cur = reaches[j];
+			for(int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+			{
+				const CvPlot* p = plotDirection(cur->getX(), cur->getY(), (DirectionTypes)i);
+				if(!p) continue;
+				if(p->isGreatRiverWater())
+				{
+					if(p->m_riverRevision == sm_riverRevision) continue;
+					p->m_riverRevision = sm_riverRevision;
+					reaches.push_back(p);
+				}
+				else if(p->isWater())
+				{
+					CvLandmass* sea = GC.getMap().getLandmass(p->getLandmass());
+					if(sea && !sea->isLake() && (sea->getNumTiles() > largest ||
+						(sea->getNumTiles() == largest && p->GetPlotIndex() < outlet)))
+					{
+						largest = sea->getNumTiles();
+						outlet = p->GetPlotIndex();
+					}
+				}
+			}
+		}
+		for(size_t k = 0; k < reaches.size(); ++k)
+		{
+			reaches[k]->m_riverSeaSize = largest;
+			reaches[k]->m_riverOutletPlot = outlet;
+		}
+	}
+	return m_riverSeaSize >= GC.getMIN_WATER_SIZE_FOR_OCEAN() && m_riverSeaSize > 0 && m_riverSeaSize >= minSize;
+}
+
+bool CvPlot::isGreatRiverPortBank(int minSize) const
+{
+	if(!isGreatRiverBank()) return false;
+	for(int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+	{
+		const CvPlot* p = plotDirection(getX(), getY(), (DirectionTypes)i);
+		if(p && p->isGreatRiverSeaway(minSize)) return true;
+	}
+	return false;
+}
+
 bool CvPlot::isCoastalLand(int iMinWaterSize, bool bUseCachedValue) const
 {
+	if(isGreatRiverPortBank(iMinWaterSize)) return true;
 	CvPlot* pAdjacentPlot;
 	int iI;
 
@@ -1254,6 +1336,7 @@ bool CvPlot::isCoastalLand(int iMinWaterSize, bool bUseCachedValue) const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isCoastalArea(int iMinWaterSize) const
 {
+	if(isGreatRiverPortBank(iMinWaterSize)) return true;
 	CvPlot* pAdjacentPlot;
 	int iI;
 
@@ -1486,6 +1569,8 @@ void CvPlot::updateWaterFlags() const
 // Marks only this plot as needing a water flag rebuild (used by the per-turn safety net).
 void CvPlot::dirtyWaterFlags()
 {
+	m_riverBank = -1;
+	m_riverRevision = 0;
 	m_bWaterFlagsValid = false;
 }
 
@@ -1494,6 +1579,8 @@ void CvPlot::dirtyWaterFlags()
 // valid bit is flipped here, the actual recompute stays lazy.
 void CvPlot::invalidateWaterFlags()
 {
+	// A changed mouth can affect every upstream bank.
+	++sm_riverRevision;
 	for(int iDX = -1; iDX <= 1; ++iDX)
 	{
 		for(int iDY = -1; iDY <= 1; ++iDY)
@@ -1502,7 +1589,7 @@ void CvPlot::invalidateWaterFlags()
 
 			if(pLoopPlot != NULL)
 			{
-				pLoopPlot->m_bWaterFlagsValid = false;
+				pLoopPlot->dirtyWaterFlags();
 			}
 		}
 	}
@@ -1559,6 +1646,7 @@ bool CvPlot::isRiverCrossingFlowClockwise(DirectionTypes eDirection) const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isRiverSide() const
 {
+	if(isGreatRiverBank()) return true;
 	CvPlot* pLoopPlot;
 	int iI;
 
@@ -5163,80 +5251,39 @@ CvArea* CvPlot::area() const
 
 
 //	--------------------------------------------------------------------------------
-CvArea* CvPlot::waterArea() const
+CvArea* CvPlot::greatRiverSeaArea() const
 {
-	CvArea* pBestArea;
-	CvPlot* pAdjacentPlot;
-	int iValue;
-	int iBestValue;
-	int iI;
-
-	if(isWater())
-	{
-		return area();
-	}
-
-	iBestValue = 0;
-	pBestArea = NULL;
-
-	for(iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
-	{
-		pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
-
-		if(pAdjacentPlot != NULL)
-		{
-			if(pAdjacentPlot->isWater())
-			{
-				iValue = pAdjacentPlot->area()->getNumTiles();
-
-				if(iValue > iBestValue)
-				{
-					iBestValue = iValue;
-					pBestArea = pAdjacentPlot->area();
-				}
-			}
-		}
-	}
-
-	return pBestArea;
+	// Resolve on demand: area IDs can change when the map is recalculated.
+	if(!isGreatRiverSeaway()) return NULL;
+	CvPlot* outlet = GC.getMap().plotByIndex(m_riverOutletPlot);
+	return outlet && outlet->isWater() ? outlet->area() : NULL;
 }
 
-//	--------------------------------------------------------------------------------
+static CvArea* largestNearbyWaterArea(const CvPlot& plot, const CvArea* exclude)
+{
+	CvArea* best = NULL;
+	for(int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+	{
+		const CvPlot* p = plotDirection(plot.getX(), plot.getY(), (DirectionTypes)i);
+		if(!p) continue;
+		CvArea* candidate = p->isWater() ? p->area() : p->greatRiverSeaArea();
+		if(candidate && candidate != exclude && (!best || candidate->getNumTiles() > best->getNumTiles()))
+			best = candidate;
+	}
+	return best;
+}
+
+CvArea* CvPlot::waterArea() const
+{
+	if(isWater()) return area();
+	if(isGreatRiverWater()) return greatRiverSeaArea();
+	return largestNearbyWaterArea(*this, NULL);
+}
+
 CvArea* CvPlot::secondWaterArea() const
 {
-
-	CvArea* pWaterArea = waterArea();
-	CvArea* pBestArea;
-	CvPlot* pAdjacentPlot;
-	int iValue;
-	int iBestValue;
-	int iI;
-
 	CvAssert(!isWater());
-
-	iBestValue = 0;
-	pBestArea = NULL;
-
-	for(iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
-	{
-		pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
-
-		if(pAdjacentPlot != NULL)
-		{
-			if(pAdjacentPlot->isWater() && (pAdjacentPlot->getArea() != pWaterArea->GetID()))
-			{
-				iValue = pAdjacentPlot->area()->getNumTiles();
-
-				if(iValue > iBestValue)
-				{
-					iBestValue = iValue;
-					pBestArea = pAdjacentPlot->area();
-				}
-			}
-		}
-	}
-
-	return pBestArea;
+	return largestNearbyWaterArea(*this, waterArea());
 
 }
 
@@ -13540,9 +13587,10 @@ bool CvPlot::canTrain(UnitTypes eUnit, bool bContinue, bool bTestVisible) const
 
 				if(pLoopPlot != NULL)
 				{
-					if(pLoopPlot->isWater())
+					CvArea* launchArea = pLoopPlot->isWater() ? pLoopPlot->area() : pLoopPlot->greatRiverSeaArea();
+					if(launchArea)
 					{
-						if(pLoopPlot->area()->getNumTotalResources() > 0)
+						if(launchArea->getNumTotalResources() > 0)
 						{
 							bValid = true;
 							break;

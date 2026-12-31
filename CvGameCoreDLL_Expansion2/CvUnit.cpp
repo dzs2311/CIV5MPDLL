@@ -3831,7 +3831,7 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 
 	// A pretend embark flag from pathfinding cannot grant the technology.
 	if (getDomainType()==DOMAIN_LAND && enterPlot.isBigRiver() && !bAllowsWalkWater &&
-		!canMoveAllTerrain() && !IsHoveringUnit() && (!GET_TEAM(eTeam).canEmbark() || !CanEverEmbark()))
+		!canMoveAllTerrain() && !IsHoveringUnit() && !CanEverEmbark())
 		return false;
 
 	if(canEnterTerritory(enterPlot.getTeam(), false /*bIgnoreRightOfPassage*/, enterPlot.getPlotCity() != NULL, bMoveFlags & MOVEFLAG_DECLARE_WAR, enterPlot.getOwner()))
@@ -4839,16 +4839,16 @@ bool CvUnit::jumpToNearestValidPlot()
 						{
 #if defined(MOD_GLOBAL_PASSABLE_FORTS)
 #if defined(MOD_BUGFIX_NAVAL_NEAREST_WATER)
-							bool bCanEnter = getDomainType() != DOMAIN_SEA || (pLoopPlot->isFriendlyCityOrPassableImprovement(*this, true) && (MOD_GLOBAL_PASSABLE_FORTS_ANY || pLoopPlot->isCoastalLand())) || (pLoopPlot->isWater() && !pLoopPlot->isLake());
+							bool bCanEnter = getDomainType() != DOMAIN_SEA || pLoopPlot->isGreatRiverWater() || (pLoopPlot->isFriendlyCityOrPassableImprovement(*this, true) && (MOD_GLOBAL_PASSABLE_FORTS_ANY || pLoopPlot->isCoastalLand())) || (pLoopPlot->isWater() && !pLoopPlot->isLake());
 #else
-							bool bCanEnter = getDomainType() != DOMAIN_SEA || (pLoopPlot->isFriendlyCityOrPassableImprovement(*this, true) && (MOD_GLOBAL_PASSABLE_FORTS_ANY || pLoopPlot->isCoastalLand())) || pLoopPlot->isWater());
+							bool bCanEnter = getDomainType() != DOMAIN_SEA || pLoopPlot->isGreatRiverWater() || (pLoopPlot->isFriendlyCityOrPassableImprovement(*this, true) && (MOD_GLOBAL_PASSABLE_FORTS_ANY || pLoopPlot->isCoastalLand())) || pLoopPlot->isWater();
 #endif
 							if(bCanEnter)
 #else
 #if defined(MOD_BUGFIX_NAVAL_NEAREST_WATER)
-							if(getDomainType() != DOMAIN_SEA || (pLoopPlot->isFriendlyCity(*this, true) && pLoopPlot->isCoastalLand()) || (pLoopPlot->isWater() && !pLoopPlot->isLake()))
+							if(getDomainType() != DOMAIN_SEA || pLoopPlot->isGreatRiverWater() || (pLoopPlot->isFriendlyCity(*this, true) && pLoopPlot->isCoastalLand()) || (pLoopPlot->isWater() && !pLoopPlot->isLake()))
 #else
-							if(getDomainType() != DOMAIN_SEA || (pLoopPlot->isFriendlyCity(*this, true) && pLoopPlot->isCoastalLand()) || pLoopPlot->isWater())
+							if(getDomainType() != DOMAIN_SEA || pLoopPlot->isGreatRiverWater() || (pLoopPlot->isFriendlyCity(*this, true) && pLoopPlot->isCoastalLand()) || pLoopPlot->isWater())
 #endif
 #endif
 							{
@@ -6149,7 +6149,7 @@ bool CvUnit::canEmbark(const CvPlot* pPlot) const
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 	// Can we embark from this plot?
 	// Only if it's coastal land
-	bool bCanEmbark = pPlot->isCoastalLand();
+	bool bCanEmbark = pPlot->isGreatRiverBank() || pPlot->isCoastalLand();
 #if defined(MOD_PATHFINDER_CROSS_ICE)
 	// ... or an ice-floe
 	bCanEmbark = bCanEmbark || (canCrossIce() && pPlot->isIce());
@@ -6160,7 +6160,7 @@ bool CvUnit::canEmbark(const CvPlot* pPlot) const
 #endif
 	if(!bCanEmbark)
 #else
-	if(!pPlot->isCoastalLand())
+	if(!pPlot->isGreatRiverBank() && !pPlot->isCoastalLand())
 #endif
 	{
 		return false;
@@ -6298,7 +6298,7 @@ bool CvUnit::canEmbarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot, b
 		return false;
 	}
 
-	if (targetPlot.IsAllowsWalkWater() || (targetPlot.isBigRiver() && !GET_TEAM(getTeam()).canEmbark()))
+	if (targetPlot.IsAllowsWalkWater())
 	{
 		return false;
 	}
@@ -33053,7 +33053,7 @@ bool CvUnit::PlotValid(CvPlot* pPlot) const
 	switch(getDomainType())
 	{
 	case DOMAIN_SEA:
-		if(pPlot->isWater() || canMoveAllTerrain())
+		if(pPlot->isWater() || pPlot->isGreatRiverWater() || canMoveAllTerrain())
 		{
 			return true;
 		}

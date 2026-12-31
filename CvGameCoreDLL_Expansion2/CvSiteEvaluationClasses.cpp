@@ -151,11 +151,6 @@ bool CvCitySiteEvaluator::CanFound(CvPlot* pPlot, const CvPlayer* pPlayer, bool 
 
 	if(pPlot->isWater())
 	{
-		if (pPlot->isBigRiver())
-		{
-			bValid = true;
-			goto DONE_bValid;
-		}
 #ifdef MOD_TRAITS_CAN_FOUND_COAST_CITY
 		if (MOD_TRAITS_CAN_FOUND_COAST_CITY && pPlayer && pPlayer->GetCanFoundCoastCity() && !pPlot->isLake() && pPlot->isAdjacentToLand())
 		{
@@ -690,12 +685,6 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 		rtnValue += (int)rtnValue * (iPolyCoastCityValue + pPlayer->GetCurrentEra());
 	}
 #endif
-	if (pPlot->isBigRiver())
-	{
-		rtnValue += (int)rtnValue * (10 + pPlayer->GetCurrentEra());
-		rtnValue += 40;
-	}
-
 	if (pPlot->isCoastalLand(GC.getMIN_WATER_SIZE_FOR_OCEAN()))
 	{
 		// okay, coast used to have lots of gold so players settled there "naturally", it doesn't any more, so I am going to give it a nudge in that direction
