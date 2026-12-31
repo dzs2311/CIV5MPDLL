@@ -520,7 +520,7 @@ Status ModelRenderer::init(ID3D11Device* dev, BuildingPrograms& programs, ModelL
         return Status::fail(Err::Device, "creating the id states");
     for (Material m : {Material::Single, Material::Instanced, Material::Blocks, Material::Skinned})
         C5R_TRY(idProgram(dev, *programs.vsBytes(m), &idPs_[static_cast<int>(m)]));
-    // Great River facility shadow mask: material 4 pass 1's states (depth off, no blend, front faces culled as the
+    // Great River facility shadow mask: material 4 pass 1's states (depth off, scaled overwrite, front faces culled as the
     // stock unit mask pass) and a 22-row cb1 (rows 0-3 ShadowMatrix0, rows 4-21 the tapped constant).
     {
         D3D11_RASTERIZER_DESC mr = {};
@@ -532,7 +532,14 @@ Status ModelRenderer::init(ID3D11Device* dev, BuildingPrograms& programs, ModelL
         md.DepthEnable = FALSE;
         md.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
         D3D11_BLEND_DESC mb = {};
-        mb.RenderTarget[0].BlendEnable = FALSE;
+        // Scale once per fragment, never accumulate overlapping trusses or decks.
+        mb.RenderTarget[0].BlendEnable = TRUE;
+        mb.RenderTarget[0].SrcBlend = D3D11_BLEND_BLEND_FACTOR;
+        mb.RenderTarget[0].DestBlend = D3D11_BLEND_ZERO;
+        mb.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        mb.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+        mb.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+        mb.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
         mb.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         D3D11_BUFFER_DESC cb = {};
         cb.Usage = D3D11_USAGE_DYNAMIC;
@@ -1239,7 +1246,7 @@ Status ModelRenderer::drawFacilityMask(ID3D11DeviceContext* ctx, const ModelScen
     ctx->RSSetViewports(1, &vp);
     ctx->RSSetState(maskRaster_);
     ctx->OMSetDepthStencilState(maskDepth_, 0);
-    const float bf[4] = {0, 0, 0, 0};
+    const float bf[4] = {0.35f, 0.35f, 0.35f, 1.0f};
     ctx->OMSetBlendState(maskBlend_, bf, 0xFFFFFFFFu);
     ctx->HSSetShader(nullptr, nullptr, 0);
     ctx->DSSetShader(nullptr, nullptr, 0);

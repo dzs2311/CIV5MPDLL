@@ -3371,12 +3371,9 @@ bool Scene::unitShadowStep(ID3D11DeviceContext* ctx, const SceneFrame& f, c5t::O
 	ID3D11ShaderResourceView* merged = m_unitShadow->apply(
 	    ctx, op.shadow.srv, sf.quality, sf.rawWidth, sf.rawHeight,
 	    [&](ID3D11RenderTargetView* r, uint32_t rw, uint32_t rh) {
-		    if(!su->drawMask(ctx, r, rw, rh, sm0))
-			    maskOk = false;
-		    // [Renderer] ServerGreatRiverFacilities: the facility-only scope's SPGR_* bridge mask, with the same
-		    // ShadowMatrix0 and the same already-placed rows as its colour pass. Drawn after the units into the same
-		    // raw mask (or the quality-1 copy); UnitShadow's ShadowShader merge then adds it to the tapped map.
-		    if(m_models && m_models->on())
+		    // Only overwrite a cleared raw target. Q1 draws directly over existing world shadows.
+		    // Units draw last so a bridge never weakens a unit shadow.
+		    if(sf.quality > 1 && m_models && m_models->on())
 		    {
 			    srvmodels::FacilityShadowReport fr;
 			    if(m_models->drawFacilityShadowMask(ctx, r, rw, rh, sm0, &fr))
@@ -3384,6 +3381,8 @@ bool Scene::unitShadowStep(ID3D11DeviceContext* ctx, const SceneFrame& f, c5t::O
 			    else if(!fr.why.empty())
 				    facilityWhy = fr.why;
 		    }
+		    if(!su->drawMask(ctx, r, rw, rh, sm0))
+			    maskOk = false;
 	    },
 	    w, &fatal);
 	if(fatal)

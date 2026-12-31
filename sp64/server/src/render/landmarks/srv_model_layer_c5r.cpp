@@ -241,10 +241,8 @@ static bool IsGreatRiverFacilityFileByPrefix(const ModelFile& mf)
 	return true;
 }
 
-// [Renderer] ServerGreatRiverFacilities: the facility shadow mask is temporarily OFF (2026-12-31, user request: the
-// bridge shadow looked wrong). The colour placement and the compositor's drop of the EXE's old bridge-mask pass stay
-// active, so the bridge casts no shadow for now. Set true to re-enable the material 4 mask pass and its merge.
-static const bool kGreatRiverFacilityServerShadow = false;
+// The compositor still discards the old, unaligned EXE shadow.
+static const bool kGreatRiverFacilityServerShadow = true;
 
 class C5rLayer : public ModelLayer
 {
