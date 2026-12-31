@@ -525,6 +525,8 @@ public:
 	bool IsAllowsWalkWater() const;
 	bool isBigRiver() const;
 	bool isGreatRiverWater() const { return isBigRiver(); }
+	void setGreatRiverDownstream(int direction);
+	bool flowsInto(const CvPlot& other) const;
 	bool isGreatRiverBank() const;
 	bool isGreatRiverSeaway(int minSize = -1) const;
 	bool isGreatRiverPortBank(int minSize) const;
@@ -532,6 +534,7 @@ public:
 	bool isEmbarkationWater() const { return (isWater() || isBigRiver()) && !IsAllowsWalkWater(); }
 	bool hasGreatRiverFerry() const;
 	bool hasGreatRiverBridge() const;
+	RouteTypes networkRoute(TeamTypes team) const;
 
 	bool isRoughGround() const
 	{
@@ -1091,6 +1094,7 @@ protected:
 
 	FAutoArchiveClassContainer<CvPlot> m_syncArchive; // this must appear before the first auto variable in the class
 	FAutoVariable<char, CvPlot> /*FeatureTypes*/ m_eFeatureType;
+	FAutoVariable<char, CvPlot> m_riverDownstream; // direction + 1, zero for unspecified
 	char /*ResourceTypes*/ m_eResourceType;
 	char /*ImprovementTypes*/ m_eImprovementType;
 	char /*ImprovementTypes*/ m_eImprovementTypeUnderConstruction;

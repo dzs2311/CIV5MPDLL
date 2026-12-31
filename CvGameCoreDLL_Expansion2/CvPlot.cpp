@@ -59,7 +59,7 @@
 // Version 7
 //   * Added m_eImprovementTypeUnderConstruction variable to be serialized
 //------------------------------------------------------------------------------
-const int g_CurrentCvPlotVersion = 7;
+const int g_CurrentCvPlotVersion = 8;
 
 //	--------------------------------------------------------------------------------
 namespace FSerialization
@@ -187,6 +187,7 @@ unsigned CvPlot::sm_uiYieldStamp = 0;
 CvPlot::CvPlot() :
 	m_syncArchive(*this)
 	, m_eFeatureType("CvPlot::m_eFeatureType", m_syncArchive, true)
+	, m_riverDownstream("CvPlot::m_riverDownstream", m_syncArchive, true)
 {
 	FSerialization::plotsToCheck.insert(this);
 	m_paiBuildProgress = NULL;
@@ -256,6 +257,7 @@ void CvPlot::reset(int iX, int iY, bool bConstructorCall)
 	m_iArea = FFreeList::INVALID_INDEX;
 	m_iLandmass = FFreeList::INVALID_INDEX;
 	m_iFeatureVariety = 0;
+	m_riverDownstream = 0;
 	m_iOwnershipDuration = 0;
 	m_iImprovementDuration = 0;
 	m_iUpgradeProgress = 0;
@@ -1206,6 +1208,19 @@ bool CvPlot::isAdjacentToIce() const
 
 
 //	--------------------------------------------------------------------------------
+void CvPlot::setGreatRiverDownstream(int direction)
+{
+	m_riverDownstream = (char)(isGreatRiverWater() && direction >= 0 && direction < NUM_DIRECTION_TYPES ? direction + 1 : 0);
+}
+
+bool CvPlot::flowsInto(const CvPlot& other) const
+{
+	const int d = (int)m_riverDownstream.get() - 1;
+	return d >= 0 && d < NUM_DIRECTION_TYPES && isGreatRiverWater() &&
+		(other.isGreatRiverWater() || (other.isWater() && !other.isLake())) &&
+		plotDirection(getX(), getY(), (DirectionTypes)d) == &other;
+}
+
 bool CvPlot::isGreatRiverBank() const
 {
 	if(m_riverBank < 0)
@@ -3104,6 +3119,7 @@ bool CvPlot::canBuild(BuildTypes eBuild, PlayerTypes ePlayer, bool bTestVisible,
 	// Route
 	if(eRoute != NO_ROUTE)
 	{
+		if(isGreatRiverWater()) return false;
 		if(getRouteType() != NO_ROUTE)
 		{
 			if (isWater() && !thisBuildInfo.IsWater())
@@ -3718,6 +3734,8 @@ bool CvPlot::IsAllowsWalkWater() const
 {
 	if(isCity() && isBigRiver())
 		return true;
+	if(IsImprovementPillaged() && isGreatRiverWater())
+		return false;
 	ImprovementTypes eImprovement = getImprovementType();
 	if (eImprovement != NO_IMPROVEMENT)
 	{
@@ -3741,7 +3759,7 @@ bool CvPlot::hasGreatRiverFerry() const
 	ImprovementTypes eImprovement = getImprovementType();
 	if(eImprovement == NO_IMPROVEMENT)
 		return false;
-	return GC.getImprovementInfo(eImprovement)->IsGreatRiverFerry();
+	return !IsImprovementPillaged() && GC.getImprovementInfo(eImprovement)->IsGreatRiverFerry();
 }
 //	--------------------------------------------------------------------------------
 bool CvPlot::hasGreatRiverBridge() const
@@ -3749,9 +3767,19 @@ bool CvPlot::hasGreatRiverBridge() const
 	ImprovementTypes eImprovement = getImprovementType();
 	if(eImprovement == NO_IMPROVEMENT)
 		return false;
-	return GC.getImprovementInfo(eImprovement)->IsGreatRiverBridge();
+	return !IsImprovementPillaged() && GC.getImprovementInfo(eImprovement)->IsGreatRiverBridge();
 }
 //	--------------------------------------------------------------------------------
+// Physical routes remain separate for maintenance, rendering and worker builds.
+RouteTypes CvPlot::networkRoute(TeamTypes team) const
+{
+	if(!isGreatRiverWater()) return IsRoutePillaged() ? NO_ROUTE : getRouteType();
+	if(!hasGreatRiverBridge() && !isCity()) return NO_ROUTE;
+	const TechTypes rail = (TechTypes)GC.getInfoTypeForString("TECH_RAILROAD");
+	return team != NO_TEAM && rail != NO_TECH && GET_TEAM(team).GetTeamTechs()->HasTech(rail)
+		? ROUTE_RAILROAD : ROUTE_ROAD;
+}
+
 int CvPlot::getExtraMovePathCost() const
 {
 	return GC.getGame().getPlotExtraCost(getX(), getY());
@@ -7030,6 +7058,7 @@ void CvPlot::setFeatureType(FeatureTypes eNewValue, int iVariety)
 		}
 #endif
 
+		if(eOldFeature != eNewValue) m_riverDownstream = 0;
 		m_eFeatureType = eNewValue;
 
 		invalidateWaterFlags();
@@ -7694,6 +7723,41 @@ ImprovementTypes CvPlot::getImprovementTypeNeededToImproveResource(PlayerTypes e
 
 
 //	--------------------------------------------------------------------------------
+static void finishRoutesThroughPlot(const CvPlot& plot, DomainTypes domain)
+{
+	CvGameTrade* trade = GC.getGame().GetGameTrade();
+	if(!trade) return;
+	for(uint i = 0; i < trade->m_aTradeConnections.size(); ++i)
+	{
+		if(trade->IsTradeRouteIndexEmpty(i)) continue;
+		TradeConnection& connection = trade->m_aTradeConnections[i];
+		if(connection.m_eDomain != domain) continue;
+		const TradeConnectionPlotList& path = connection.m_aPlotList;
+		for(uint j = 0; j < path.size(); ++j)
+		{
+			if(path[j].m_iX == plot.getX() && path[j].m_iY == plot.getY())
+			{
+				connection.m_iCircuitsCompleted = connection.m_iCircuitsToComplete;
+				break;
+			}
+		}
+	}
+}
+
+static void refreshBridgeRoutes(CvPlot& plot)
+{
+	CvGameTrade* trade = GC.getGame().GetGameTrade();
+	if(trade) trade->InvalidateTradePathCache();
+	if(!plot.hasGreatRiverBridge()) finishRoutesThroughPlot(plot, DOMAIN_LAND);
+	if(!GC.getGame().isFinalInitialized()) return;
+	for(int i = 0; i < MAX_CIV_PLAYERS; ++i)
+	{
+		PlayerTypes player = (PlayerTypes)i;
+		if(GET_PLAYER(player).isAlive() && (player == plot.getOwner() || plot.IsTradeRoute(player)))
+			GET_PLAYER(player).GetCityConnections()->Update();
+	}
+}
+
 void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder)
 {
 	++sm_uiYieldStamp;
@@ -7766,30 +7830,8 @@ void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder
 
 
 #if defined(MOD_BUGFIX_MINOR)
-			if (eTradeRouteDomain != NO_DOMAIN) {
-				// Take away any trade routes of this domain that pass through the plot
-				CvGameTrade* pTrade = GC.getGame().GetGameTrade();
-				int iPlotX = getX();
-				int iPlotY = getY();
-
-				for (uint uiConnection = 0; uiConnection < pTrade->m_aTradeConnections.size(); uiConnection++) {
-					if (!pTrade->IsTradeRouteIndexEmpty(uiConnection)) {
-						TradeConnection* pConnection = &(pTrade->m_aTradeConnections[uiConnection]);
-
-						if (pConnection->m_eDomain == eTradeRouteDomain) {
-							TradeConnectionPlotList aPlotList = pConnection->m_aPlotList;
-
-							for (uint uiPlotIndex = 0; uiPlotIndex < aPlotList.size(); uiPlotIndex++) {
-								if (aPlotList[uiPlotIndex].m_iX == iPlotX && aPlotList[uiPlotIndex].m_iY == iPlotY) {
-									CUSTOMLOG("Cancelling trade route for domain %i in plot (%i, %i) as enabling improvement destroyed", eTradeRouteDomain, iPlotX, iPlotY);
-									pConnection->m_iCircuitsCompleted = pConnection->m_iCircuitsToComplete;
-									break;
-								}
-							}
-						}
-					}
-				}
-			}
+			if (eTradeRouteDomain != NO_DOMAIN && !(isGreatRiverWater() && oldImprovementEntry.IsGreatRiverBridge()))
+				finishRoutesThroughPlot(*this, eTradeRouteDomain);
 #endif
 			if(area())
 			{
@@ -7960,6 +8002,8 @@ void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder
 			}
 		}
 
+		const bool bridgeChanged = isGreatRiverWater() && !IsImprovementPillaged() &&
+			(hasGreatRiverBridge() != (eNewValue != NO_IMPROVEMENT && GC.getImprovementInfo(eNewValue)->IsGreatRiverBridge()));
 		m_eImprovementType = eNewValue;
 
 		invalidateWaterFlags();
@@ -8306,6 +8350,7 @@ void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder
 		// improvement's landmark (an ancient ruin) leaves the server's model store at once.
 		SP64_RENDER_EVENT(SP64_RENDER_EVENT_IMPROVEMENT_CHANGED, GetPlotIndex(), eNewValue, eOldImprovement, 0, 0);
 #endif
+		if(bridgeChanged) refreshBridgeRoutes(*this);
 	}
 
 	if (eOldImprovement != eNewValue )
@@ -8338,6 +8383,9 @@ void CvPlot::SetImprovementPillaged(bool bPillaged)
 	if(bPillaged != bWasPillaged)
 	{
 		m_bImprovementPillaged = bPillaged;
+		if(isGreatRiverWater() && getImprovementType() != NO_IMPROVEMENT &&
+			GC.getImprovementInfo(getImprovementType())->IsGreatRiverBridge())
+			refreshBridgeRoutes(*this);
 #if defined(MOD_GLOBAL_STACKING_RULES)
 		calculateAdditionalUnitsFromImprovement();
 #endif
@@ -12633,6 +12681,9 @@ void CvPlot::read(FDataStream& kStream)
 	kStream >> m_iY;
 	kStream >> m_iArea;
 	kStream >> m_iFeatureVariety;
+	char downstream = 0;
+	if(uiVersion >= 8) kStream >> downstream;
+	m_riverDownstream = downstream;
 	kStream >> m_iOwnershipDuration;
 	kStream >> m_iImprovementDuration;
 	kStream >> m_iUpgradeProgress;
@@ -12854,6 +12905,7 @@ void CvPlot::write(FDataStream& kStream) const
 	kStream << m_iY;
 	kStream << m_iArea;
 	kStream << m_iFeatureVariety;
+	kStream << m_riverDownstream.get();
 	kStream << m_iOwnershipDuration;
 	kStream << m_iImprovementDuration;
 	kStream << m_iUpgradeProgress;

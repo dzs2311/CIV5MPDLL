@@ -7,6 +7,35 @@
 #include "CvGameCoreUtils.h"
 #include "CvCityStateUAClasses.h"
 //	---------------------------------------------------------------------------
+bool CvUnitMovement::AffectedByRiverCurrent(const CvUnit& ship)
+{
+	if(ship.getDomainType() != DOMAIN_SEA) return false;
+	const CvUnitEntry& info = ship.getUnitInfo();
+	const int industrial = GC.getInfoTypeForString("ERA_INDUSTRIAL");
+	if(industrial < 0) return false;
+	bool known = false;
+	const int slots = GC.getNUM_UNIT_AND_TECH_PREREQS();
+	for(int i = -1; i < slots; ++i)
+	{
+		TechTypes tech = (TechTypes)(i < 0 ? info.GetPrereqAndTech() : info.GetPrereqAndTechs(i));
+		if(tech == NO_TECH) continue;
+		const CvTechEntry* entry = GC.getTechInfo(tech);
+		if(!entry || entry->GetEra() < 0 || entry->GetEra() >= industrial) return false;
+		known = true;
+	}
+	// The stock barbarian galley has no technology. Admirals remain neutral.
+	return known || ship.getUnitType() == GC.getInfoTypeForString("UNIT_BARBARIAN_GALLEY", true);
+}
+
+static int riverStepCost(const CvUnit& unit, const CvPlot& from, const CvPlot& to, int cost)
+{
+	if(unit.getDomainType() != DOMAIN_SEA || cost == INT_MAX) return cost;
+	const bool downstream = from.flowsInto(to);
+	const bool upstream = to.flowsInto(from);
+	if(downstream == upstream || !CvUnitMovement::AffectedByRiverCurrent(unit)) return cost;
+	return downstream ? std::max(1, cost / 2) : cost * 2;
+}
+
 void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot, int iBaseMoves, int& iRegularCost, int& iRouteCost, int& iRouteFlatCost)
 {
 	CvPlayerAI& kPlayer = GET_PLAYER(pUnit->getOwner());
@@ -86,25 +115,16 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 #endif
 	}
 
+	iRegularCost = riverStepCost(*pUnit, *pFromPlot, *pToPlot, iRegularCost);
 	iRegularCost = std::min(iRegularCost, (iBaseMoves * iMoveDenominator + pUnit->GetExtraMoveTimesXX()));
 
-	RouteTypes eFromRoute = pFromPlot->getRouteType();
-	RouteTypes eToRoute = pToPlot->getRouteType();
-	bool bFromRoute = pFromPlot->isValidRoute(pUnit);
-	bool bToRoute = pToPlot->isValidRoute(pUnit);
-	const bool bHasRail = kUnitTeam.GetTeamTechs()->HasTech((TechTypes)GC.getInfoTypeForString("TECH_RAILROAD"));
-	const RouteTypes eBridgeRoute = bHasRail ? ROUTE_RAILROAD : ROUTE_ROAD;
-	if(pFromPlot->hasGreatRiverBridge() || (pFromPlot->isCity() && pFromPlot->isBigRiver()))
-	{
-		eFromRoute = eBridgeRoute;
-		bFromRoute = true;
-	}
-	if(pToPlot->hasGreatRiverBridge() || (pToPlot->isCity() && pToPlot->isBigRiver()))
-	{
-		eToRoute = eBridgeRoute;
-		bToRoute = true;
-	}
-	if(bFromRoute && bToRoute && ((kUnitTeam.isBridgeBuilding() || !(pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot))))))
+	const RouteTypes eFromRoute = pFromPlot->networkRoute(eUnitTeam);
+	const RouteTypes eToRoute = pToPlot->networkRoute(eUnitTeam);
+	const bool bFromRoute = pFromPlot->isGreatRiverWater() ? eFromRoute != NO_ROUTE : pFromPlot->isValidRoute(pUnit);
+	const bool bToRoute = pToPlot->isGreatRiverWater() ? eToRoute != NO_ROUTE : pToPlot->isValidRoute(pUnit);
+	// A bridge carries traffic over the water. Its road must not speed up ships.
+	const bool riverShip = pUnit->getDomainType() == DOMAIN_SEA && (pFromPlot->isGreatRiverWater() || pToPlot->isGreatRiverWater());
+	if(!riverShip && bFromRoute && bToRoute && ((kUnitTeam.isBridgeBuilding() || !(pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot))))))
 	{
 		CvRouteInfo* pFromRouteInfo = GC.getRouteInfo(eFromRoute);
 		CvAssert(pFromRouteInfo != NULL);
@@ -199,7 +219,9 @@ bool CvUnitMovement::GetStepCost(const CvUnit* pUnit, const CvPlot* pFromPlot, c
 	}
 	else if(CostsOnlyOne(pUnit, pFromPlot, pToPlot))
 	{
-		iCost = GC.getMOVE_DENOMINATOR();
+		const int step = GC.getMOVE_DENOMINATOR();
+		iCost = riverStepCost(*pUnit, *pFromPlot, *pToPlot, step);
+		if(iCost > step) iCost = std::min(iCost, iBaseMoves * step + pUnit->GetExtraMoveTimesXX());
 		return true;
 	}
 	else if(bZOC && IsSlowedByZOC(pUnit, pFromPlot, pToPlot))

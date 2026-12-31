@@ -409,7 +409,7 @@ void CvBuilderTaskingAI::ConnectCitiesToCapital(CvCity* pPlayerCapital, CvCity* 
 			continue;
 		}
 
-		if(pPlot->getRouteType() == eRoute && !pPlot->IsRoutePillaged())
+		if(pPlot->networkRoute(m_pPlayer->getTeam()) == eRoute)
 		{
 			// if this is already a trade route or someone else built it, we can count is as free
 			if(pPlot->IsTradeRoute(m_pPlayer->GetID()) || pPlot->GetPlayerResponsibleForRoute() != m_pPlayer->GetID())
@@ -481,7 +481,7 @@ void CvBuilderTaskingAI::ConnectCitiesToCapital(CvCity* pPlayerCapital, CvCity* 
 			break;
 		}
 
-		if(pPlot->getRouteType() == eRoute && !pPlot->IsRoutePillaged())
+		if(pPlot->networkRoute(m_pPlayer->getTeam()) == eRoute)
 		{
 			continue;
 		}
@@ -556,7 +556,7 @@ void CvBuilderTaskingAI::ConnectCitiesForScenario(CvCity* pCity1, CvCity* pCity2
 			break;
 		}
 
-		if(pPlot->getRouteType() == eRoute && !pPlot->IsRoutePillaged())
+		if(pPlot->networkRoute(m_pPlayer->getTeam()) == eRoute)
 		{
 			continue;
 		}
@@ -1402,7 +1402,7 @@ void CvBuilderTaskingAI::AddRouteDirectives(CvUnit* pUnit, CvPlot* pPlot, int iM
 		return;
 	}
 
-	if(pPlot->getRouteType() == eBestRouteType && !pPlot->IsRoutePillaged())
+	if(pPlot->isGreatRiverWater() || pPlot->networkRoute(m_pPlayer->getTeam()) == eBestRouteType)
 	{
 		return;
 	}

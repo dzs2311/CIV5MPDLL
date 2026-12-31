@@ -520,6 +520,9 @@ int CvLuaPlot::lSetFeatureType(lua_State* L)
 	const int variety = luaL_optinteger(L, 3, -1);
 
 	pkPlot->setFeatureType((FeatureTypes)featureType, variety);
+	// Optional map-generator argument. Do not overload graphical variety.
+	if(lua_gettop(L) >= 4 && lua_isnumber(L, 4) && pkPlot->isGreatRiverWater())
+		pkPlot->setGreatRiverDownstream(lua_tointeger(L, 4));
 	return 0;
 }
 

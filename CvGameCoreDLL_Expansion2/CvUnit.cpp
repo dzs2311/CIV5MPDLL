@@ -9,6 +9,7 @@
 
 #include "CvGameCoreDLLPCH.h"
 #include "CvUnit.h"
+#include "CvUnitMovement.h"
 #include "CvArea.h"
 #include "CvPlot.h"
 #include "CvCity.h"
@@ -15297,6 +15298,8 @@ int CvUnit::GetTurnsToReachTargetEstimate(CvPlot* pTarget, int iFlags, int iTarg
 	// Cheapest possible cost of a single plot. Half of the standard cost leaves room for the
 	// double movement promotions; route movement can be cheaper still.
 	int iMinCost = GC.getMOVE_DENOMINATOR() / 2;
+	// A downstream step can also benefit from a double-move promotion.
+	if(CvUnitMovement::AffectedByRiverCurrent(*this)) iMinCost = std::max(1, iMinCost / 2);
 
 	if(getDomainType() == DOMAIN_LAND && !flatMovementCost())
 	{
@@ -33017,6 +33020,9 @@ int CvUnit::SearchRange(int iRange) const
 	{
 		return 0;
 	}
+
+	if(CvUnitMovement::AffectedByRiverCurrent(*this))
+		return iRange * baseMoves() * 2;
 
 	if(flatMovementCost() || (getDomainType() == DOMAIN_SEA))
 	{

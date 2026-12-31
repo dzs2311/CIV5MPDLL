@@ -2637,13 +2637,8 @@ int RouteValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* poi
 		}
 	}
 
-	RouteTypes eRouteType = pNewPlot->getRouteType();
+	RouteTypes eRouteType = pNewPlot->networkRoute(kPlayer.getTeam());
 	if(eRouteType == NO_ROUTE)
-	{
-		return FALSE;
-	}
-
-	if(pNewPlot->IsRoutePillaged())
 	{
 		return FALSE;
 	}
@@ -2824,7 +2819,7 @@ int WaterRouteValid(CvAStarNode* parent, CvAStarNode* node, int data, const void
 		return TRUE;
 	}
 
-	if(pNewPlot->isWater())
+	if(pNewPlot->isWater() || pNewPlot->isGreatRiverSeaway())
 	{
 		return TRUE;
 	}
@@ -2846,10 +2841,11 @@ int BuildRouteCost(CvAStarNode* parent, CvAStarNode* node, int data, const void*
 	iRoute = iRoute - 1;
 	RouteTypes eRoute = (RouteTypes)(iRoute);
 
-	if(pPlot->getRouteType() != NO_ROUTE)
+	const RouteTypes existing = pPlot->networkRoute(eTeam);
+	if(existing != NO_ROUTE)
 	{
 		int iReturnValue = PATH_BUILD_ROUTE_EXISTING_ROUTE_WEIGHT;
-		if(pPlot->getRouteType() == eRoute)
+		if(existing == eRoute)
 		{
 			iReturnValue = 1;
 		}
@@ -2899,7 +2895,7 @@ int BuildRouteValid(CvAStarNode* parent, CvAStarNode* node, int data, const void
 		return FALSE;
 	}
 
-	if(pNewPlot->isWater())
+	if(pNewPlot->isWater() || (pNewPlot->isGreatRiverWater() && !pNewPlot->hasGreatRiverBridge()))
 	{
 		return FALSE;
 	}
@@ -4063,12 +4059,14 @@ bool CanReachInXTurns(UnitHandle pUnit, CvPlot* pTarget, int iTurns, bool bIgnor
 	iDistance = plotDistance(pUnit->getX(), pUnit->getY(), pTarget->getX(), pTarget->getY());
 	// KWG: If the unit is a land unit that can embark, baseMoves() is only going to give correct value if the starting and ending locations
 	//		are in the same domain (LAND vs. SEA) and no transition occurs.
-	if(iTurns == 0 && iDistance >= pUnit->baseMoves())
+	// Do not reject downstream destinations before the directed search runs.
+	const int range = pUnit->baseMoves() * (CvUnitMovement::AffectedByRiverCurrent(*pUnit.pointer()) ? 2 : 1);
+	if(iTurns == 0 && iDistance >= range)
 	{
 		return false;
 	}
 
-	else if(iTurns > 0 && iDistance > (pUnit->baseMoves() * iTurns))
+	else if(iTurns > 0 && iDistance > (range * iTurns))
 	{
 		return false;
 	}
@@ -4247,7 +4245,8 @@ int TradeRouteLandPathCost(CvAStarNode* parent, CvAStarNode* node, int data, con
 	FeatureTypes eFeature = pToPlot->getFeatureType();
 
 	// super duper low costs for moving along routes
-	if (pFromPlot->getRouteType() != NO_ROUTE && pToPlot->getRouteType() != NO_ROUTE)
+	const TeamTypes team = pCacheData->getTeam().GetID();
+	if (pFromPlot->networkRoute(team) != NO_ROUTE && pToPlot->networkRoute(team) != NO_ROUTE)
 	{
 		iCost = iCost / 2;
 	}
@@ -4322,6 +4321,10 @@ int TradeRouteLandValid(CvAStarNode* parent, CvAStarNode* node, int data, const 
 
 	CvMap& kMap = GC.getMap();
 	CvPlot* pNewPlot = kMap.plotUnchecked(node->m_iX, node->m_iY);
+
+	// A ferry can carry units but cannot carry a continuous caravan route.
+	if(pNewPlot->isGreatRiverWater() && !pNewPlot->hasGreatRiverBridge())
+		return FALSE;
 
 #if !defined(MOD_BUGFIX_MINOR)
 	if(kMap.plotUnchecked(parent->m_iX, parent->m_iY)->getArea() != pNewPlot->getArea())
@@ -4408,7 +4411,7 @@ int TradeRouteWaterPathCost(CvAStarNode* parent, CvAStarNode* node, int data, co
 			iCost += 1000; // slewis - is this too prohibitive? Too cheap?
 		}
 
-		if (!pToPlot->isWater())
+		if (!pToPlot->isWater() && !pToPlot->isGreatRiverWater())
 		{
 #if defined(MOD_BUGFIX_MINOR)
 			// Due to the "times 100", this is only equivalent to 10 tiles, which for a water trade route is too few
@@ -4420,7 +4423,7 @@ int TradeRouteWaterPathCost(CvAStarNode* parent, CvAStarNode* node, int data, co
 		}
 		else
 		{
-			if (pToPlot->getTerrainType() != (TerrainTypes) GC.getSHALLOW_WATER_TERRAIN())	// Quicker isShallowWater test, since we already know the plot is water
+			if (!pToPlot->isGreatRiverWater() && pToPlot->getTerrainType() != (TerrainTypes) GC.getSHALLOW_WATER_TERRAIN())	// Quicker isShallowWater test, since we already know the plot is water
 			{
 				if (!pCacheData->CanEmbarkAllWaterPassage())
 				{
@@ -4460,12 +4463,13 @@ int TradeRouteWaterValid(CvAStarNode* parent, CvAStarNode* node, int data, const
 	if (!pNewPlot->isCity())
 #endif
 	{
-		if (!pNewPlot->isWater())
+		const bool river = pNewPlot->isGreatRiverSeaway();
+		if (!river && !pNewPlot->isWater())
 		{
 			return FALSE;
 		}
 
-		if (pNewPlot->getTerrainType() != (TerrainTypes) GC.getSHALLOW_WATER_TERRAIN())	// Quicker shallow water test since we know that the plot is water already
+		if (!river && pNewPlot->getTerrainType() != (TerrainTypes) GC.getSHALLOW_WATER_TERRAIN())	// Quicker shallow water test since we know that the plot is water already
 		{
 			if (!pCacheData->CanEmbarkAllWaterPassage())
 			{
@@ -4480,7 +4484,9 @@ int TradeRouteWaterValid(CvAStarNode* parent, CvAStarNode* node, int data, const
 		if (!pParentPlot->isCity())
 #endif
 		{
-			if(pParentPlot->getArea() != pNewPlot->getArea())
+			// The river is stored on a land area. Only its navigable edges
+			// may bypass the usual same-area check.
+			if(!river && !pParentPlot->isGreatRiverSeaway() && pParentPlot->getArea() != pNewPlot->getArea())
 			{
 				return FALSE;
 			}
