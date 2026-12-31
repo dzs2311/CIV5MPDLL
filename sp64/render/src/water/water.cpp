@@ -1107,6 +1107,10 @@ Status Renderer::setExtraRiverMesh(const Mesh& m) {
     return p_->riverExtra.setMesh(m);
 }
 
+ID3D11ShaderResourceView* Renderer::riverSlopeMap(bool rough) const {
+    return p_ ? p_->riverExtra.slopeMap(rough) : nullptr;
+}
+
 Status Renderer::setRiverTexture(RiverSlot slot, ID3D11ShaderResourceView* srv) {
     if (!p_) return Status::fail(Err::NotFound, "setRiverTexture: init not done");
     return p_->river.setTexture(slot, srv);

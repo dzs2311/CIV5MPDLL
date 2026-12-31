@@ -226,6 +226,7 @@ void CvLuaGame::RegisterMembers(lua_State* L)
 	Method(GetNumHumanPlayers);
 	Method(GetNumSequentialHumans);
 	Method(GetGameTurn);
+	Method(SPFloodLab);
 	Method(IsEconomicAidActive);
 	Method(GetEconomicAidWorldEra);
 	Method(GetEconomicAidRound);
@@ -1023,6 +1024,21 @@ int CvLuaGame::lGetNumSequentialHumans(lua_State* L)
 	return BasicLuaMethod(L, &CvGame::getNumSequentialHumans);
 }
 //------------------------------------------------------------------------------
+// Local visual preview only. Older hosts need no new import or network message.
+int CvLuaGame::lSPFloodLab(lua_State* L)
+{
+	int result = -1;
+#if defined(_WIN64)
+	typedef int (*FloodFn)(int, int, int, int, int);
+	static FloodFn send = reinterpret_cast<FloodFn>(GetProcAddress(GetModuleHandleW(NULL), "SPFloodLabV1"));
+	if (send && !GC.getGame().isGameMultiPlayer())
+		result = send(luaL_checkint(L, 1), luaL_checkint(L, 2), luaL_checkint(L, 3),
+			luaL_checkint(L, 4), luaL_checkint(L, 5));
+#endif
+	lua_pushinteger(L, result);
+	return 1;
+}
+
 //int getGameTurn();
 int CvLuaGame::lGetGameTurn(lua_State* L)
 {

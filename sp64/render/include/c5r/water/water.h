@@ -311,6 +311,8 @@ public:
     bool hasMesh() const;
     // Replaces a river input, or restores the module's own when srv is null. Errors: NotFound (init), BadLayout (slot).
     Status setTexture(RiverSlot slot, ID3D11ShaderResourceView* srv);
+    // Borrowed four-channel LEAN slope map, valid for the current draw only.
+    ID3D11ShaderResourceView* slopeMap(bool rough) const;
     // Draws every mesh draw with WaterFrame `frame` into rtv / dsv (depth test LESS_EQUAL with write, as stock). pass -1:
     // the draw's own pass (the tap's), else 4. Errors: NotFound (init, no mesh), BadLayout (ctx, rtv or frame null,
     // width / height 0, pass not -1, 1 or 4, style >= 5), Device.
@@ -397,6 +399,7 @@ public:
     Status setTexture(Slot slot, ID3D11ShaderResourceView* srv);
     // The same for the river's own inputs (RiverRenderer::setTexture).
     Status setRiverTexture(RiverSlot slot, ID3D11ShaderResourceView* srv);
+    ID3D11ShaderResourceView* riverSlopeMap(bool rough) const;
 
     // Draws the water into rtv (and dsv when not null). The context's state is changed and not restored. Errors:
     // NotFound (init or height field missing, fields not valid), BadLayout (ctx or rtv null, camera size 0 or not the

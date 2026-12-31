@@ -8,6 +8,7 @@
 #include "c5r/shaders/shadersection.h"   // issue 4308: the ice's programs
 #include "srv_options.h"                 // ticket 4938: SrvOptions() for the extras' effective state
 #include "srv_greatriver.h"              // procedural Great River ribbon
+#include "flood/pass.h"
 #include "srv_canal_water.h"
 #include "srv_greatriver_weld.h"         // runtime local weld: main + stock thin rivers in one mesh
 #include "srv_greatriver_decals.h"       // Great River bank decals
@@ -625,6 +626,8 @@ void Scene::releaseDevice()
 	if(m_models)               // epic 0561, ticket 4875: the model renderer goes with the device (library, tap kept)
 		m_models->setDevice(nullptr);
 	m_water.releaseDevice();   // issue 3607
+	m_floodLab.reset();
+	floodlab::reset();
 	m_fow.releaseDevice();     // issue 3954 (the plot table and the install's outcome are kept)
 	if(m_forest)               // epic 0431, ticket 4554 (records, layouts and decals kept)
 		m_forest->releaseDevice();
@@ -1228,6 +1231,8 @@ void Scene::updateGreatRiver()
 		else RNote("Great River: lake shore unavailable, keeping bank decals: %s",shoreWhy.c_str());
 		greatriver::BuildBankDecals(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, *bank, &m_greatRiverMouths, lakeBanks);
 		m_greatRiverPlan = std::make_shared<greatriver::RiverPlan>(plan);
+		m_floodLab.reset();
+		if (newLoad) floodlab::reset();
 		{   // [Renderer] ServerGreatRiverFacilities: the facility placement on the final cross-sections (main channels)
 			std::vector<srvextras::GreatRiverFacilitySection> sections;
 			for (size_t i = 0; i < plan.paths.size() && i < plan.sections.size(); ++i)
@@ -1738,6 +1743,11 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		};
 		WaterSceneReflectionModels(&m_water, ((m_units && m_opt.unitsOpt.passes) || m_models) ? reflUnits : nullptr, this);
 		m_water.draw(ctx, rtv, dsv, cam, &wfs);
+		if (floodlab::active.load() && m_fieldLoadSeq == m_greatRiverFieldSeq)
+			floodlab::render(m_floodLab, m_dev, ctx, rtv, dsv, cam, m_grid, m_greatRiverPlan.get(),
+				int(m_fow.tableWidth()), int(m_fow.tableHeight()), m_fow.states(), m_fow.fogGeneration(),
+				{m_water.riverSlopeMap(false), m_water.riverSlopeMap(true),
+				 m_water.reflectionSrv(), m_water.lastReflection().viewProj});
 		WaterSceneReflectionModels(&m_water, nullptr, nullptr);
 		WaterSceneReflection(&m_water, nullptr, nullptr);
 		WaterSceneAfterOcean(&m_water, nullptr, nullptr);

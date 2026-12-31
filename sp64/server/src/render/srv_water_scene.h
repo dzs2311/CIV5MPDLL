@@ -54,6 +54,7 @@ namespace srvrender {
 // The scene's view of c5r::water::Renderer (MakeC5rWaterModule wraps the real one).
 struct WaterModule
 {
+	virtual ID3D11ShaderResourceView* riverSlopeMap(bool) const { return nullptr; }
 	virtual ~WaterModule() {}
 	virtual c5r::Status init(ID3D11Device* dev, const std::wstring& exe, const std::wstring& gameDir) = 0;
 	// Issue 0198: an index of gameDir for the next init only (null after it); the default ignores it.
@@ -214,6 +215,7 @@ public:
 	// issue 0382: frames whose reflection hook drew, its failures, frames without a usable reflection camera
 	int64_t reflFrames = 0, reflErrors = 0, reflBadCamera = 0;
 	const c5r::water::ReflectionCamera& lastReflection() const { return m_refl; }   // tests: the newest frame's camera
+	ID3D11ShaderResourceView* riverSlopeMap(bool rough) const { return m_modOk && m_mod ? m_mod->riverSlopeMap(rough) : nullptr; }
 	static const uint32_t kReflectionTargetSize = 1024;   // t4's size (epic 0375's units draw their reflection at it)
 	ID3D11ShaderResourceView* reflectionSrv() const { return m_reflSrv; }   // tests (epic 0375)
 	bool wavesReady() const { return m_wavesOk; }

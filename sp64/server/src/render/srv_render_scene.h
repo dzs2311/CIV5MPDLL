@@ -37,6 +37,7 @@
 #include <memory>
 
 namespace srvrender { namespace greatriver { struct RiverPlan; } }
+namespace floodlab { struct Pass; }
 
 namespace srvrender {
 
@@ -970,6 +971,7 @@ private:
 	// improvement-only change when bank decals are enabled. Water geometry and
 	// terrain still invalidate on the core mask, load, stock revision and shore changes above.
 	std::shared_ptr<greatriver::RiverPlan> m_greatRiverPlan;
+	std::shared_ptr<floodlab::Pass> m_floodLab;
 	bool m_greatRiverLakeBanks = false;
 	// The live-terrain step overwrites the height field's material layer around a
 	// changed plot (city founding, feature change...). That wipes the lake-shore bank

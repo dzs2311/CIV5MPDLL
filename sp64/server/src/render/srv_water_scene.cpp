@@ -128,6 +128,7 @@ cw::Mesh ClipStockRiverFlare(const cw::Mesh& raw, const std::vector<RiverDock>& 
 
 struct C5rWaterModule : WaterModule
 {
+	ID3D11ShaderResourceView* riverSlopeMap(bool rough) const override { return r.riverSlopeMap(rough); }
 	cw::Renderer r;
 	cw::WaveRenderer wr;   // issue 3609: the coast waves (3606's renderer, the EXE's WaveShader)
 	bool wavesOk = false;

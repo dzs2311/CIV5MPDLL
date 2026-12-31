@@ -452,6 +452,12 @@ Status RiverRenderer::setMesh(const Mesh& m) {
     return Status::Ok();
 }
 
+ID3D11ShaderResourceView* RiverRenderer::slopeMap(bool rough) const {
+    if (!p_) return nullptr;
+    const int slot = rough ? 2 : 0;
+    return p_->given[slot] ? p_->given[slot] : p_->mine[slot];
+}
+
 Status RiverRenderer::setTexture(RiverSlot slot, ID3D11ShaderResourceView* srv) {
     if (!p_) return Status::fail(Err::NotFound, "river setTexture: init not done");
     const uint32_t i = static_cast<uint32_t>(slot);
