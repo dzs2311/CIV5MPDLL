@@ -2171,6 +2171,7 @@ inline size_t ClipWideJoins(c5r::water::Mesh& mesh,const std::vector<StemRange>&
 		groups[it-stems.begin()].push_back(tri);
 		if (!it->joins) keep.insert(keep.end(),mesh.ib.data()+offset,mesh.ib.data()+offset+12);
 	}
+    const auto clippedBegin = uint32_t(keep.size()/4);
 	for (size_t j=0;j<groups.size();++j) {
 		float area=0,visible=0;
 		if (stems[j].joins) for (const auto& t:groups[j]) area+=std::fabs(side(t[0],t[1],t[2]));
@@ -2189,6 +2190,7 @@ inline size_t ClipWideJoins(c5r::water::Mesh& mesh,const std::vector<StemRange>&
 		});
 		if (area>visible+0.01f) ++removed;
 	}
+    mesh.clippedStemIndices = {clippedBegin,uint32_t(keep.size()/4)};
 	mesh.ib.swap(keep);
 	for (auto& draw:mesh.draws) draw.indexCount=uint32_t(mesh.ib.size()/4);
 	return removed;

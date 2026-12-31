@@ -1286,6 +1286,23 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
                 ctx->DrawIndexed(b.quads * 6, b.firstQuad * 6, 0);
                 ++st.oceanDraws;
             }
+            if (const OceanLayer* layer = o.layer) {
+                ctx->VSSetShader(layer->vs, nullptr, 0);
+                ctx->PSSetShader(layer->ps, nullptr, 0);
+                ctx->PSSetConstantBuffers(2, 1, &layer->constants);
+                ctx->PSSetShaderResources(14, 3, layer->maps);
+                ctx->PSSetSamplers(14, 2, layer->samplers);
+                for (const OceanBatch& b : p.geo.batches)
+                    if (b.view == v) ctx->DrawIndexed(b.quads * 6, b.firstQuad * 6, 0);
+                ID3D11ShaderResourceView* empty[3] = {};
+                ID3D11SamplerState* samplers[2] = {};
+                ID3D11Buffer* none = nullptr;
+                ctx->PSSetShaderResources(14, 3, empty);
+                ctx->PSSetSamplers(14, 2, samplers);
+                ctx->PSSetConstantBuffers(2, 1, &none);
+                ctx->VSSetShader(p.vs, nullptr, 0);
+                ctx->PSSetShader(p.ps[st.oceanPassUsed], nullptr, 0);
+            }
         }
         ID3D11ShaderResourceView* none[14] = {};
         ctx->PSSetShaderResources(0, 14, none);
@@ -1297,13 +1314,17 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
         RiverShared sh;
         for (uint32_t i = 0; i < 14; ++i) sh.srv[i] = p.given[i] ? p.given[i] : p.own[i];
         for (uint32_t i = 0; i < 13; ++i) sh.samplers[i] = p.samp[i];
+        sh.streams = o.streams;
         if (p.river.hasMesh()) {
+            sh.stockStreams = true;
             C5R_TRY(p.river.draw(ctx, rtv, dsv, in.cam.width, in.cam.height, p.frames[0].data(), sh, o.riverPass, o.riverStyle,
                                  &st.riverDraws, &st.riverPassUsed));
         }
         if (p.riverExtra.hasMesh()) {
             uint32_t draws = 0;
             int used = -1;
+            sh.stockStreams = false;
+            sh.current = o.current;
             C5R_TRY(p.riverExtra.draw(ctx, rtv, dsv, in.cam.width, in.cam.height, p.frames[0].data(), sh, o.riverPass, o.riverStyle,
                                       &draws, &used));
             st.riverDraws += draws;

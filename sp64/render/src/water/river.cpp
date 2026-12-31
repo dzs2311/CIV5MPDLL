@@ -540,6 +540,26 @@ Status RiverRenderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv
         used = dp;
         ++n;
     }
+    for (const RiverLayer* flow : {shared.current,shared.streams}) {
+        if (!flow || (!shared.stockStreams && !flow->vertices)) continue;
+        // Restore the original mask and diffuse after any inlet/canal draws.
+        ctx->PSSetShaderResources(5, 2, srv + 5);
+        ctx->OMSetDepthStencilState(flow->depth, 0);
+        if (!shared.stockStreams) ctx->IASetVertexBuffers(0, 1, &flow->vertices, &stride, &off);
+        ctx->VSSetShader(flow->vs, nullptr, 0);
+        ctx->PSSetShader(flow->ps, nullptr, 0);
+        ctx->PSSetConstantBuffers(2, 1, &flow->clock);
+        if (shared.stockStreams) {
+            for (const Mesh::Draw& strip : p.draws)
+                ctx->DrawIndexed(strip.indexCount, strip.startIndex, strip.baseVertex);
+        } else ctx->Draw(flow->count, 0);
+        ID3D11Buffer* empty = nullptr;
+        ctx->PSSetConstantBuffers(2, 1, &empty);
+        ctx->IASetVertexBuffers(0, 1, &p.vb, &stride, &off);
+        ctx->OMSetDepthStencilState(p.dss, 0);
+        ctx->VSSetShader(p.vs, nullptr, 0);
+        ctx->PSSetShader(p.ps[used], nullptr, 0);
+    }
     ID3D11ShaderResourceView* none[14] = {};
     ctx->PSSetShaderResources(0, 14, none);
     if (draws) *draws = n;

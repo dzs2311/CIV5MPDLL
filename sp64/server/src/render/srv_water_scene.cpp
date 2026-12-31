@@ -2,6 +2,8 @@
 // Written 2026-11-14 for this repository (GPL-3.0-or-later).
 #include "srv_water_scene.h"
 #include "srv_canal_layout.h"
+#include "sunlit/layer.h"
+#include "sunlit/current.h"
 #include <DirectXPackedVector.h>
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/shaders/shadersection.h"
@@ -130,6 +132,12 @@ struct C5rWaterModule : WaterModule
 {
 	ID3D11ShaderResourceView* riverSlopeMap(bool rough) const override { return r.riverSlopeMap(rough); }
 	cw::Renderer r;
+    std::unique_ptr<sunlit::Layer> sun;
+    std::wstring install;
+    const sunlit::Grid* terrain = nullptr; // Same lifetime as WaterScene::m_grid.
+    bool masked = false;
+    std::unique_ptr<sunlit::Current> current,streams;
+    const cw::Mesh* mainMesh = nullptr; // WaterScene owns m_greatRiver, just like m_grid.
 	cw::WaveRenderer wr;   // issue 3609: the coast waves (3606's renderer, the EXE's WaveShader)
 	bool wavesOk = false;
 	std::string wavesNo = "not initialised";
@@ -141,6 +149,9 @@ struct C5rWaterModule : WaterModule
 		const c5r::gamefs::GameFiles* given = shared;
 		shared = nullptr;
 		C5R_TRY(r.init(dev, exe, gameDir));
+        install = gameDir;
+        sun.reset();
+        terrain = nullptr;
 		// The waves need the install's Wave_Coastline_ALL.dds; without them the ocean and rivers still draw.
 		c5r::Status ws = gameDir.empty() ? c5r::Status::fail(c5r::Err::NotFound, "no install folder") : c5r::Status::Ok();
 		if(ws.ok())
@@ -189,22 +200,132 @@ struct C5rWaterModule : WaterModule
 		}
 		return c5r::Status::Ok();
 	}
-	c5r::Status setHeightField(const c5r::heightfield::HeightGrid& g) override { return r.setHeightField(g); }
+	c5r::Status setHeightField(const c5r::heightfield::HeightGrid& g) override {
+        if(sun) sun->map.Reset();
+        terrain = nullptr;
+        C5R_TRY(r.setHeightField(g));
+        terrain = &g;
+        return c5r::Status::Ok();
+    }
 	c5r::Status updateHeightRegion(const c5r::heightfield::HeightGrid& g, const std::vector<c5r::terrain::SampleRect>& rects,
 	                               const std::vector<c5r::bake::HeightPage>* built, c5r::terrain::RegionUpdateStats* st) override
 	{
-		return r.updateHeightRegion(g, rects, built, st);
+		if(sun && !rects.empty()) sun->map.Reset();
+        return r.updateHeightRegion(g, rects, built, st);
 	}
 c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh(s, m); }
-c5r::Status setExtraRiverMesh(const cw::Mesh& m) override { return r.setExtraRiverMesh(m); }
-	c5r::Status setTexture(cw::Slot slot, ID3D11ShaderResourceView* srv) override { return r.setTexture(slot, srv); }
+    c5r::Status setExtraRiverMesh(const cw::Mesh& m) override {
+        current.reset();
+        mainMesh = nullptr;
+        C5R_TRY(r.setExtraRiverMesh(m));
+        mainMesh = &m;
+        streams.reset();
+        if(sun) sun->map.Reset();
+        return c5r::Status::Ok();
+    }
+	c5r::Status setTexture(cw::Slot slot, ID3D11ShaderResourceView* srv) override {
+        if(slot == cw::Slot::FowMask) masked = srv != nullptr;
+        return r.setTexture(slot, srv);
+    }
 	c5r::Status draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, const cw::FrameInputs& in,
 	                 const cw::Options& o, cw::FrameStats* st) override
 	{
-		return r.draw(ctx, rtv, dsv, in, o, st);
+        cw::Options live = o;
+        int fresh = sunlit::freshState().load();
+        const bool inland = fresh==sunlit::On || fresh==sunlit::Pending;
+        int river = sunlit::riverState().load();
+        const bool wanted = river == sunlit::Pending || river == sunlit::On;
+        if(wanted && ctx && mainMesh && !mainMesh->stems.empty() && masked && in.haveOverlayProjWrap && o.rivers) {
+            if(!current) {
+                Microsoft::WRL::ComPtr<ID3D11Device> dev;
+                ctx->GetDevice(&dev);
+                current.reset(new sunlit::Current());
+                if(!current->init(dev.Get()) || !current->upload(dev.Get(), *mainMesh)) {
+                    RNote("W3.1 river: stock fallback: %s",current->error.c_str());
+                    current.reset();
+                } else RNote("W3.1 river: %u vertices", current->layer.count);
+            }
+            if(current) {
+                const int sea=sunlit::state().load();
+                const float timing[4]={static_cast<float>(in.clock.seconds),0,
+                    (sea==sunlit::On || sea==sunlit::Pending)?1.f:0.f,0};
+                ctx->UpdateSubresource(current->clock.Get(),0,nullptr,timing,0,0);
+                live.current = &current->layer;
+            }
+        }
+        if(inland && ctx && masked && in.haveOverlayProjWrap && o.rivers) {
+            if(!streams) {
+                Microsoft::WRL::ComPtr<ID3D11Device> dev;
+                ctx->GetDevice(&dev);
+                streams.reset(new sunlit::Current());
+                if(!streams->init(dev.Get()) || (mainMesh && !mainMesh->thin.empty() &&
+                        !streams->upload(dev.Get(),*mainMesh,true))) {
+                    RNote("W3.3 streams: stock fallback: %s",streams->error.c_str());
+                    streams.reset();
+                }
+            }
+            if(streams) {
+                const float timing[4]={static_cast<float>(in.clock.seconds),1,0,0};
+                ctx->UpdateSubresource(streams->clock.Get(),0,nullptr,timing,0,0);
+                live.streams=&streams->layer;
+            }
+        }
+        auto result = drawWater(ctx,rtv,dsv,in,live,st);
+        if(inland) {
+            const bool waiting=!masked || !in.haveOverlayProjWrap || !terrain;
+            const bool lakesReady=!mainMesh || mainMesh->lakes.empty() || live.layer;
+            sunlit::freshState().compare_exchange_strong(fresh,waiting?sunlit::Pending:
+                result.ok() && live.streams && lakesReady ? sunlit::On : sunlit::Failed);
+        }
+        if(wanted) {
+            const bool waiting = mainMesh && (!masked || !in.haveOverlayProjWrap);
+            sunlit::riverState().compare_exchange_strong(river, waiting ? sunlit::Pending :
+                live.current && result.ok() ? sunlit::On : sunlit::Failed);
+        }
+        return result;
+    }
+    c5r::Status drawWater(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv,
+                          const cw::FrameInputs& in, cw::Options& live, cw::FrameStats* st)
+    {
+        int mode = sunlit::state().load();
+        const bool ocean=mode==sunlit::Pending || mode==sunlit::On;
+        const bool lakes=live.streams && mainMesh && !mainMesh->lakes.empty();
+        if((!ocean && !lakes) || !terrain || !ctx)
+            return r.draw(ctx, rtv, dsv, in, live, st);
+        if(masked && in.haveOverlayProjWrap && r.inputTexture(cw::Slot::Lean0)) {
+            if(!sun || !sun->map) {
+                Microsoft::WRL::ComPtr<ID3D11Device> dev;
+                ctx->GetDevice(&dev);
+                bool ready = true;
+                if(!sun) {
+                    sun.reset(new sunlit::Layer());
+                    ready = sun->init(dev.Get(), install);
+                }
+                if(!ready || !sun->bake(dev.Get(), *terrain,mainMesh)) {
+                    RNote("Sunlit W2.4: stock fallback: %s", sun->error.c_str());
+                    sun.reset();
+                    if(ocean) sunlit::state().compare_exchange_strong(mode, sunlit::Failed);
+                    return r.draw(ctx, rtv, dsv, in, live, st);
+                }
+                RNote("Sunlit W2.4: prepared %u x %u", terrain->samplesX, terrain->samplesY);
+            }
+            sun->frame[8]=ocean?1.f:0.f;
+            sun->frame[9]=lakes?1.f:0.f;
+            sun->frame[10]=live.current?1.f:0.f;
+            sun->frame[4] = static_cast<float>(in.clock.seconds);
+            ctx->UpdateSubresource(sun->cb.Get(),0,nullptr,sun->frame,0,0);
+            live.layer = &sun->bindings;
+        }
+        auto result = r.draw(ctx, rtv, dsv, in, live, st);
+        if(ocean) sunlit::state().compare_exchange_strong(mode, !result.ok() ? sunlit::Failed :
+            live.layer ? sunlit::On : sunlit::Pending);
+        return result;
 	}
 	void release() override
 	{
+        current.reset();
+        streams.reset();
+        mainMesh = nullptr;
 		wr.release();
 		r.release();
 		wavesOk = false;
@@ -380,7 +501,7 @@ void WaterScene::init(ID3D11Device* dev, const WaterSceneOptions& o)
 	}
 	m_modOk = true;
 	m_modWhy.clear();
-	if (!m_greatRiver.vb.empty() || !m_greatRiver.draws.empty()) {
+	if (!m_greatRiver.vb.empty() || !m_greatRiver.draws.empty() || !m_greatRiver.lakes.empty()) {
 		const c5r::Status grs = m_mod->setExtraRiverMesh(m_greatRiver);
 		if (!grs.ok())
 			RNote("water scene: setGreatRiverMesh after init failed: %s", grs.str().c_str());

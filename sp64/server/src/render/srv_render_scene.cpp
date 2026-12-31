@@ -9,6 +9,7 @@
 #include "srv_options.h"                 // ticket 4938: SrvOptions() for the extras' effective state
 #include "srv_greatriver.h"              // procedural Great River ribbon
 #include "flood/pass.h"
+#include "sunlit/basins.h"
 #include "srv_canal_water.h"
 #include "srv_greatriver_weld.h"         // runtime local weld: main + stock thin rivers in one mesh
 #include "srv_greatriver_decals.h"       // Great River bank decals
@@ -1299,6 +1300,43 @@ void Scene::updateGreatRiver()
 		}
 		greatriver::BuildShipAnchors(p,n,m_fow.tableWidth(),m_grid,mesh,unifiedRivers?generatedVertices:0,plan);
 		greatriver::appendCanalWater(mesh,canalMesh);
+        if (unifiedRivers)
+            for (const auto& stem : stems)
+                mesh.stems.push_back({stem.begin,stem.end});
+        sunlit::lakes(mesh,p,n,int(m_fow.tableWidth()),int(m_fow.tableHeight()),m_grid.wrapX,
+            [&](int x,int y,float* xy){c5r::arc::plotToWorldXY(m_grid,x,y,xy);});
+        if(unifiedRivers && stockLift.vertices)
+            mesh.thin.push_back({uint32_t(stockLift.base),uint32_t(stockLift.base+stockLift.vertices)});
+        for(size_t pi=0;pi<plan.paths.size();++pi) {
+            const auto& path=plan.paths[pi];
+            const auto& sections=plan.sections[pi];
+            if(sections.size()<2) continue;
+            if(unifiedRivers && path.waterPriority==3 && pi<plan.ribbonStartByPath.size()) {
+                size_t first=plan.ribbonStartByPath[pi],end=generatedVertices;
+                for(size_t j=pi+1;j<plan.ribbonStartByPath.size();++j)
+                    if(plan.ribbonStartByPath[j]!=size_t(-1)){end=plan.ribbonStartByPath[j];break;}
+                if(first<end) mesh.thin.push_back({uint32_t(first),uint32_t(end)});
+            }
+            if(path.waterPriority!=0) continue;
+            auto mouth=[&](bool front){
+                const auto& tip=front?sections.front():sections.back();
+                const auto& p0=tip.centre;
+                // Use a full cross-section inland of the rounded cap.
+                size_t k=1;
+                for(;k+1<sections.size();++k){
+                    const auto& c=sections[front?k:sections.size()-1-k].centre;
+                    if((c.x-p0.x)*(c.x-p0.x)+(c.y-p0.y)*(c.y-p0.y)>=256.f)break;
+                }
+                const auto& bank=sections[front?k:sections.size()-1-k];
+                const auto& p1=bank.centre;
+                float scale=(std::max)(.35f,(std::min)(1.8f,(bank.leftHalf()+bank.rightHalf())/24.f));
+                float dx=p0.x-p1.x,dy=p0.y-p1.y;
+                const float len=std::sqrt(dx*dx+dy*dy);
+                if(len>.001f) mesh.mouths.push_back({p0.x,p0.y,dx/len,dy/len,scale});
+            };
+            if(path.frontWater) mouth(true);
+            if(path.backWater) mouth(false);
+        }
         if (snapshot && !greatriver::WriteFinalRiverMesh(meshTag,mesh))
 			RNote("Great River: final mesh snapshot failed");
 		RNote("Great River: scene mesh vb=%zu ib=%zu draws=%zu; stock thin-river docks=%zu", mesh.vb.size(), mesh.ib.size(), mesh.draws.size(), stockDocks.size());

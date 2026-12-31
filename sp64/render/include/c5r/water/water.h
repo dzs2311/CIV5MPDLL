@@ -257,6 +257,14 @@ struct Mesh {
     // Optional world-space centres of welded tributaries (not part of the tap).
     struct Inlet { float x, y, outwardX, outwardY, branchHalf, trunkU; };
     std::vector<Inlet> inlets;
+    struct Stem { uint32_t begin, end; };
+    struct Lake { float x,y; };
+    struct Mouth { float x,y,dx,dy; float scale=1.f; };
+    std::vector<Lake> lakes;
+    std::vector<Mouth> mouths;
+    std::vector<Stem> thin;
+    std::vector<Stem> stems; // half-open vertex ranges before thin rivers and canals
+    Stem clippedStemIndices{}; // half-open index interval created by ClipWideJoins
     std::vector<uint8_t> ownConstants;   // e.g. the river own buffer (0x80, "river World") when static
 };
 
@@ -288,7 +296,17 @@ Status loadRiverArt(const std::wstring& gameDir, RiverArt& out);
 
 // Inputs the river shares with the ocean draw: t4 (reflection), t8 (fog ramp), t9 (overlay), t10 (FOW mask), t11
 // (TransFOW LUT) by slot, and the EXE's 13 sampler states.
+struct RiverLayer {
+    ID3D11VertexShader* vs;
+    ID3D11PixelShader* ps;
+    ID3D11DepthStencilState* depth;
+    ID3D11Buffer *clock, *vertices;
+    UINT count;
+};
 struct RiverShared {
+    bool stockStreams = false;
+    const RiverLayer* streams = nullptr;
+    const RiverLayer* current = nullptr;
     ID3D11ShaderResourceView* srv[14] = {};
     ID3D11SamplerState* samplers[13] = {};
 };
@@ -326,6 +344,15 @@ private:
     Impl* p_ = nullptr;
 };
 
+// Optional second ocean layer, borrowed for one draw. Uses the same geometry,
+ // WaterFrame, depth test, FOW and overlay inputs before rivers and ice.
+struct OceanLayer {
+    ID3D11VertexShader* vs;
+    ID3D11PixelShader* ps;
+    ID3D11Buffer* constants;
+    ID3D11ShaderResourceView* maps[3];
+    ID3D11SamplerState* samplers[2];
+};
 struct Options {
     bool ocean = true, rivers = true, waves = true;
     int oceanPass = -1;        // -1 = 3 (Water+0xE8 at TerrainWaterQuality 2 [I]); 0, 2 or 3 (5 = the EXE's no-texture pass)
@@ -338,6 +365,9 @@ struct Options {
     // The two switches below are for diagnostics only.
     bool oceanBlend = true;
     bool oceanDepthWrite = false;
+    const OceanLayer* layer = nullptr;
+    const RiverLayer* streams = nullptr;
+    const RiverLayer* current = nullptr;
     bool wrapCopies = true;       // when the field wraps: views at -width and +width as the EXE's map-wrap views
 };
 
