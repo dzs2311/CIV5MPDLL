@@ -274,7 +274,12 @@ public:
 		const bool ferry=o.greatriverFacilities && m_facilityFiles.count("spgr_ferry.gr2");
 		if(o.greatriverFacilities)
 			ports = {"harbor_anc.gr2","harbor_mid.gr2","harbor_ind.gr2","harbor_mod.gr2"};
-		if(ferry) ports.insert(ports.end(),boats.begin(),boats.end());
+		const char* shore[]={"rennlighthouse.gr2","indlighthouse.gr2","med_trading_post1.gr2","mod_trading_post1.gr2"};
+		if(o.greatriverFacilities)
+		{
+			ports.insert(ports.end(),boats.begin(),boats.end());
+			for(auto name:shore) ports.emplace_back(name);
+		}
 		const std::array<std::string,3> fishFiles={{"fish.gr2","fish_industrial.gr2","crab.gr2"}};
 		std::vector<c5m::DbRow> fishRows;
 		const bool fishing=ferry && m_db.query("SELECT ID FROM Improvements WHERE Type='IMPROVEMENT_SPGR_FISHING'",fishRows,&e) && !fishRows.empty();
@@ -351,11 +356,18 @@ public:
 			{
 				const int fi=m_lib.fileIndex(ports[slot],1.f);
 				if(fi>=0) m_houses.selectDock(slot,fi,m_lib.files()[fi]);
-				if(ferry)
 				{
 					const int bi=m_lib.fileIndex(boats[slot],1.f);
 					if(bi>=0) m_houses.selectBoat(slot,bi,m_lib.files()[bi]);
 				}
+			}
+			for(int slot=0;slot<4;++slot)
+			{
+				const int fi=m_lib.fileIndex(shore[slot],1.f);
+				const FileBuffers* buffers=nullptr;
+				if(fi>=0 && m_lib.resident(fi,&buffers).ok() && buffers)
+					m_houses.selectShore(slot,fi,m_lib.files()[fi],*buffers);
+				RNote("models: Great River shore %s parts=%u",shore[slot],(unsigned)m_houses.shore[slot].parts.size());
 			}
 			if(ferry) RNote("models: Great River ferry boats=%d/%d/%d/%d",
 				m_houses.boats[0],m_houses.boats[1],m_houses.boats[2],m_houses.boats[3]);

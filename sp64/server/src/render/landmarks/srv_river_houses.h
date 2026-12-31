@@ -1,6 +1,7 @@
 #pragma once
 #include "c5r/landmarks/tap.h"
 #include <cmath>
+#include <DirectXPackedVector.h>
 #include <array>
 #include <iterator>
 #include <cstring>
@@ -84,6 +85,49 @@ struct Set
 
 struct Houses
 {
+	struct Shore
+	{
+		int file=-1;
+		std::vector<uint32_t> parts;
+		float cx=0,cy=0,base=0,scale=0;
+	};
+	Shore shore[4];
+	// Native trading posts and lighthouses have different pivots and units.
+	// Fit their combined rigid mesh into one reserved house footprint.
+	void selectShore(int slot,int file,const ModelFile& f,const FileBuffers& buffers)
+	{
+		if(!f.ok || f.layout.form!=VertexForm::Half20) return;
+		Shore fit;
+		float lo[3]={1e9f,1e9f,1e9f},hi[3]={-1e9f,-1e9f,-1e9f};
+		for(uint32_t i=0;i<f.layout.parts.size();++i)
+		{
+			const auto& part=f.layout.parts[i];
+			if(part.skinned || part.t0.empty() || !part.vertexCount) continue;
+			// Trading posts contain overlapping variants at the same pivot.
+			// Lighthouses instead use two complementary meshes (rocks and tower).
+			if(slot==2 && part.mesh!="buildings01") continue;
+			if(slot==3 && part.mesh!="MOD_Trading_Post") continue;
+			if(part.key.baseVertex<0 || size_t(part.key.baseVertex)+part.vertexCount>buffers.vertices.size()/20) return;
+			for(uint32_t j=0;j<part.vertexCount;++j)
+			{
+				uint16_t pos[3];
+				std::memcpy(pos,buffers.vertices.data()+20ull*(part.key.baseVertex+j),sizeof pos);
+				for(int k=0;k<3;++k)
+				{
+					float v=DirectX::PackedVector::XMConvertHalfToFloat(pos[k]);
+					if(!std::isfinite(v)) return;
+					lo[k]=(std::min)(lo[k],v); hi[k]=(std::max)(hi[k],v);
+				}
+			}
+			fit.parts.push_back(i);
+		}
+		const float span=(std::max)(hi[0]-lo[0],hi[1]-lo[1]),height=hi[2]-lo[2];
+		if(!(span>0 && height>0)) return;
+		fit.file=file; fit.cx=(lo[0]+hi[0])*.5f; fit.cy=(lo[1]+hi[1])*.5f; fit.base=lo[2];
+		fit.scale=(std::min)(4.9f/span,(slot<2?10.f:5.f)/height);
+		shore[slot]=fit;
+		resources.insert(file);
+	}
 	std::map<std::pair<int,int>,Set> styles;
 	std::set<int> resources;
 	std::array<int,4> docks{{-1,-1,-1,-1}};
@@ -193,37 +237,44 @@ struct Houses
 		resources.insert(index);
 	}
 	void appendBoats(ModelScene& s, DrawItem item, const Pose& pose, Float4 origin,
-	                 float x, float y, float stretch, const std::vector<bool>& prepared) const
+	                 float x, float y, float stretch, const std::vector<bool>& prepared, const Bridge& type) const
 	{
+		const bool crossing=type.ferry && pose.state==2;
+		const bool wreck=pose.state==3;
 		int slot=(std::min)(3,pose.era);
+		if(!crossing && pose.state!=2) slot=slot>=2?2:0;
 		while(slot>=0 && (boats[slot]<0 || !prepared[boats[slot]])) --slot;
 		if(slot<0) return;
 		// Half20 bind-pose lengths along local Y and centre offsets, in game units.
 		static const float length[]={220.f,175.f,316.f,373.f};
 		static const float centerY[]={-1.1f,-11.f,-.25f,-6.8f};
-		const float size=(std::min)(11.f,pose.width*.51f);
+		const float size=(std::min)(pose.state==2?11.f:6.f,pose.width*.51f);
 		// Ramps end at local +/-7. Leave space for the hull at both stops.
 		const float crossingSize=(std::min)(size,(std::min)(9.f,stretch*8.f));
 		static const float periods[]={13,12,10,9};
-		item.ferryPeriod=periods[slot];
-		item.ferryTravel=(std::max)(0.f,7.f*stretch-crossingSize*.5f-.15f);
+		item.ferryPeriod=crossing?periods[slot]:0.f;
+		item.ferryTravel=crossing?(std::max)(0.f,7.f*stretch-crossingSize*.5f-.15f):0.f;
 		item.file=(uint32_t)boats[slot];
 		item.part=0;
 		item.instRow=(uint32_t)s.rows.size();
-		item.instanceCount=2;
+		item.instanceCount=crossing?2:1;
 		for(bool moored : {false,true})
 		{
+			if(!moored && !crossing) continue;
 			// One crossing along the ramp axis, one alongside the +X landing
 			// on its open side (the port occupies the opposite side).
 			const float scale=(moored ? size : crossingSize)/length[slot];
 			const float dx=moored ? -y : x, dy=moored ? x : y;
 			const float u=moored ? pose.width*.5f-size*.43f : 0.f;
-			const float v=moored ? -5.f-size*.5f : 0.f;
-			s.rows.push_back({dy*scale,-dx*scale,0,0});
+			const float v=moored ? -type.edge-1.f-size*.5f : 0.f;
+			// A tipped workboat marks a raided landing even with smoke disabled.
+			const float roll=wreck?1.05f:0.f;
+			const float c=scale*std::cos(roll),sn=scale*std::sin(roll);
+			s.rows.push_back({dy*c,-dx*c,sn,0});
 			s.rows.push_back({dx*scale,dy*scale,0,0});
-			s.rows.push_back({0,0,scale,0});
+			s.rows.push_back({-dy*sn,dx*sn,c,0});
 			s.rows.push_back({origin.x+u*x-v*y-dx*scale*centerY[slot],
-			                  origin.y+u*y+v*x-dy*scale*centerY[slot],origin.z,origin.w});
+			                  origin.y+u*y+v*x-dy*scale*centerY[slot],origin.z-(wreck?.35f:0.f),origin.w});
 		}
 		s.items.push_back(item);
 	}
@@ -287,7 +338,7 @@ struct Houses
 					appendFishing(s,item,pose,origin,x,y,fishing,prepared);
 					continue;
 				}
-				if(type->ferry && pose.state==2) appendBoats(s,item,pose,origin,x,y,len,prepared);
+				if(pose.width>0 && (pose.state==2 || pose.visible)) appendBoats(s,item,pose,origin,x,y,len,prepared,*type);
 				const float edge = type->edge;
 				float quaySetback = 11.8f;
 				int slot=(std::min)(3,pose.era);
@@ -335,7 +386,32 @@ struct Houses
 					// Two staggered rows per corner. Leave the waterside column
 					// free on the quay diagonal. Batch five homes per mesh.
 					item.instanceCount = pose.state==2 ? 5 : (pose.state==1 ? 1 : 2);
-					for(uint32_t back = 0; back < item.instanceCount; ++back)
+					// The two non-quay corners face the open water. Replace one
+					// house on each bank only when the corresponding prop is ready.
+					uint32_t firstHome=0;
+					if(pose.state==2 && a!=b && pose.width>0 && (a<0 || pose.era>=1))
+					{
+						const auto& prop=shore[(a>0?0:2)+(pose.era>=2?1:0)];
+						if(prop.file>=0 && size_t(prop.file)<prepared.size() && prepared[prop.file])
+						{
+							DrawItem landmark=parent;
+							landmark.file=uint32_t(prop.file);
+							landmark.instRow=uint32_t(s.rows.size());
+							landmark.instanceCount=1;
+							const float d=-a*prop.scale;
+							const float u=a*(pose.width*.5f+6.4f)-d*prop.cx;
+							const float v=b*(edge+3.f)-d*prop.cy;
+							s.rows.push_back({x*d,y*d,0,0});
+							s.rows.push_back({-y*d,x*d,0,0});
+							s.rows.push_back({0,0,prop.scale,0});
+							s.rows.push_back({origin.x+u*x-v*y,origin.y+u*y+v*x,origin.z-prop.base*prop.scale,origin.w});
+							for(auto part:prop.parts){landmark.part=part; s.items.push_back(landmark);}
+							firstHome=1;
+							item.instRow=uint32_t(s.rows.size());
+						}
+					}
+					item.instanceCount-=firstHome;
+					for(uint32_t back = firstHome; back < item.instanceCount+firstHome; ++back)
 					{
 						const bool outer = back>=(a==b ? 2u : 3u);
 						const int flank = outer ? -b : b;
