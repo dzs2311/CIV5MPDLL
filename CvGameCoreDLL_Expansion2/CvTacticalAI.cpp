@@ -1353,6 +1353,7 @@ void CvTacticalAI::FindTacticalTargets()
 	for(iI = 0; iI < GC.getMap().numPlots(); iI++)
 	{
 		pLoopPlot = GC.getMap().plotByIndexUnchecked(iI);
+		DomainTypes tradeDomain = pLoopPlot->isWater() ? DOMAIN_SEA : DOMAIN_LAND;
 		bValidPlot = false;
 
 		if(pLoopPlot->isVisible(m_pPlayer->getTeam()))
@@ -1538,9 +1539,9 @@ void CvTacticalAI::FindTacticalTargets()
 				}
 
 				// ... trade unit
-				else if (pPlayerTrade->ContainsEnemyTradeUnit(pLoopPlot))
+				else if (pPlayerTrade->ContainsEnemyTradeUnit(pLoopPlot, &tradeDomain))
 				{
-					if (pLoopPlot->isWater())
+					if (tradeDomain == DOMAIN_SEA)
 					{
 						newTarget.SetTargetType(AI_TACTICAL_TARGET_TRADE_UNIT_SEA);
 					}
@@ -1580,9 +1581,9 @@ void CvTacticalAI::FindTacticalTargets()
 
 				// ... trade plot (for getting units to park on trade routes to try to get them to plunder enemy trade routes)
 				else if (pLoopPlot->isVisible(m_pPlayer->getTeam()) && 
-						 pPlayerTrade->ContainsEnemyTradePlot(pLoopPlot))
+						 pPlayerTrade->ContainsEnemyTradePlot(pLoopPlot, &tradeDomain))
 				{
-					if (pLoopPlot->isWater())
+					if (tradeDomain == DOMAIN_SEA)
 					{
 						newTarget.SetTargetType(AI_TACTICAL_TARGET_TRADE_UNIT_SEA_PLOT);
 					}
@@ -4647,7 +4648,7 @@ void CvTacticalAI::PlotNavalEscortOperationMoves(CvAINavalEscortedOperation* pOp
 		}
 
 		// Settler at the target?
-		if(!pCivilian->plot()->isWater() && pCivilian->plot() == pThisArmy->GetGoalPlot())
+		if(!pCivilian->plot()->isEmbarkationWater() && pCivilian->plot() == pThisArmy->GetGoalPlot())
 		{
 			if(pCivilian->canFound(pCivilian->plot()))
 			{
@@ -4769,7 +4770,7 @@ void CvTacticalAI::PlotNavalEscortOperationMoves(CvAINavalEscortedOperation* pOp
 				for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 				{
 					CvPlot* pAdjacentPlot = plotDirection(pThisArmy->GetGoalX(), pThisArmy->GetGoalY(), ((DirectionTypes)iI));
-					if(pAdjacentPlot != NULL && pAdjacentPlot->isWater())
+					if(pAdjacentPlot != NULL && pAdjacentPlot->isNavalWater())
 					{
 						if(pUnitAtSea->plot() == pAdjacentPlot)
 						{
@@ -6987,7 +6988,7 @@ void CvTacticalAI::ExecuteMovesToSafestPlot()
 					}
 
 					// Also filter out sea units targeting land plots
-					if (bIsSeaUnit && !pPlot->isWater())
+					if (bIsSeaUnit && !pPlot->isNavalWater())
 					{
 						continue;
 					}
@@ -7017,7 +7018,7 @@ void CvTacticalAI::ExecuteMovesToSafestPlot()
 						bIsInTerritory = (pPlot->getTeam() == ePlayerTeam);
 					}
 #if defined(MOD_AI_SMART_V3)					
-					bool bNeedEmbark = ((eUnitDomain == DOMAIN_LAND) && (!pUnit->plot()->isWater()) && (pPlot->isWater()));
+					bool bNeedEmbark = ((eUnitDomain == DOMAIN_LAND) && (!pUnit->plot()->isEmbarkationWater()) && (pPlot->isEmbarkationWater()));
 #endif
 
 #if defined(PATH_PLAN_LAST)
@@ -7613,7 +7614,7 @@ bool CvTacticalAI::ExecuteMoveOfBlockingUnit(UnitHandle pBlockingUnit)
 		if(pPlot != NULL)
 		{
 			// Don't embark for one of these moves
-			if (!pOldPlot->isWater() && pPlot->isWater() && pBlockingUnit->getDomainType() == DOMAIN_LAND)
+			if (!pOldPlot->isEmbarkationWater() && pPlot->isEmbarkationWater() && pBlockingUnit->getDomainType() == DOMAIN_LAND)
 			{
 				continue;
 			}
@@ -9029,8 +9030,8 @@ bool CvTacticalAI::FindUnitsForThisMove(TacticalAIMoveTypes eMove, CvPlot* pTarg
 		if(pLoopUnit && pLoopUnit->getDomainType() != DOMAIN_AIR && pLoopUnit->IsCombatUnit())
 		{
 			// Make sure domain matches
-			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isWater() ||
-			        pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isWater())
+			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isNavalWater() ||
+			        pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isEmbarkationWater())
 			{
 				continue;
 			}
@@ -9435,8 +9436,8 @@ bool CvTacticalAI::FindClosestUnit(CvPlot* pTarget, int iNumTurnsAway, bool bMus
 				bValidUnit = false;
 			}
 
-			else if(bMustBeRangedUnit && ((pTarget->isWater() && pLoopUnit->getDomainType() == DOMAIN_LAND) ||
-			                              (!pTarget->isWater() && !pTarget->isCity() && pLoopUnit->getDomainType() == DOMAIN_SEA)))
+			else if(bMustBeRangedUnit && ((pTarget->isEmbarkationWater() && pLoopUnit->getDomainType() == DOMAIN_LAND) ||
+			                              (!pTarget->isNavalWater() && !pTarget->isCity() && pLoopUnit->getDomainType() == DOMAIN_SEA)))
 			{
 				bValidUnit = false;
 			}
@@ -9831,7 +9832,7 @@ bool CvTacticalAI::MoveToEmptySpaceNearTarget(UnitHandle pUnit, CvPlot* pTarget,
 		return MoveToEmptySpaceTwoFromTarget(pUnit, pTarget, bLand);
 	}
 
-	if (MOD_AI_SMART_V3 && plotDistance(pUnit->getX(), pUnit->getY(), pTarget->getX(), pTarget->getY()) == 1 && pUnit->plot()->isWater() != bLand)
+	if (MOD_AI_SMART_V3 && plotDistance(pUnit->getX(), pUnit->getY(), pTarget->getX(), pTarget->getY()) == 1 && pUnit->plot()->matchesArmyDomain(bLand ? DOMAIN_LAND : DOMAIN_SEA))
 	{
 		return true;
 	}
@@ -9847,7 +9848,7 @@ bool CvTacticalAI::MoveToEmptySpaceNearTarget(UnitHandle pUnit, CvPlot* pTarget,
 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 	{
 		pLoopPlot = plotDirection(pTarget->getX(), pTarget->getY(), ((DirectionTypes)iI));
-		if(pLoopPlot != NULL && pLoopPlot->isWater() != bLand)
+		if(pLoopPlot != NULL && pLoopPlot->matchesArmyDomain(bLand ? DOMAIN_LAND : DOMAIN_SEA))
 		{
 			// Must be currently empty of friendly combat units
 			if(!pLoopPlot->getBestDefender(m_pPlayer->GetID()))
@@ -9922,7 +9923,7 @@ bool CvTacticalAI::MoveToEmptySpaceNearTarget(UnitHandle pUnit, CvPlot* pTarget,
 bool CvTacticalAI::MoveToEmptySpaceTwoFromTarget(UnitHandle pUnit, CvPlot* pTarget, bool bLand)
 {
 #if defined(MOD_AI_SMART_V3)
-	if (MOD_AI_SMART_V3 && plotDistance(pUnit->getX(), pUnit->getY(), pTarget->getX(), pTarget->getY()) == 2 && pUnit->plot()->isWater() != bLand)
+	if (MOD_AI_SMART_V3 && plotDistance(pUnit->getX(), pUnit->getY(), pTarget->getX(), pTarget->getY()) == 2 && pUnit->plot()->matchesArmyDomain(bLand ? DOMAIN_LAND : DOMAIN_SEA))
 	{
 		return true;
 	}
@@ -9942,7 +9943,7 @@ bool CvTacticalAI::MoveToEmptySpaceTwoFromTarget(UnitHandle pUnit, CvPlot* pTarg
 #endif
 	{
 		pLoopPlot = plotCity(pTarget->getX(), pTarget->getY(), iI);
-		if(pLoopPlot != NULL && pLoopPlot->isWater() != bLand && plotDistance(pLoopPlot->getX(), pLoopPlot->getY(), pTarget->getX(), pTarget->getY() == 2))
+		if(pLoopPlot != NULL && pLoopPlot->matchesArmyDomain(bLand ? DOMAIN_LAND : DOMAIN_SEA) && plotDistance(pLoopPlot->getX(), pLoopPlot->getY(), pTarget->getX(), pTarget->getY() == 2))
 		{
 			// Must be currently empty of friendly combat units
 			if(!pLoopPlot->getBestDefender(m_pPlayer->GetID()))
@@ -10048,7 +10049,7 @@ bool CvTacticalAI::MoveToUsingSafeEmbark(UnitHandle pUnit, CvPlot* pTargetPlot, 
 		CvPlot *pMovePlot = pUnit->GetPathEndTurnPlot();
 		
 		// On land?  If so go ahead and move there
-		if (!pMovePlot->isWater())
+		if (!pMovePlot->isEmbarkationWater())
 		{
 			pUnit->PushMission(CvTypes::getMISSION_MOVE_TO(), pTargetPlot->getX(), pTargetPlot->getY());
 			return true;

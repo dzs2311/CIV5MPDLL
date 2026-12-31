@@ -525,6 +525,15 @@ public:
 	bool IsAllowsWalkWater() const;
 	bool isBigRiver() const;
 	bool isGreatRiverWater() const { return isBigRiver(); }
+	// A bridge supports both domains. Keep the underlying plot and area unchanged.
+	bool isNavalWater() const { return isWater() || isGreatRiverWater(); }
+	bool isNavalApproach() const { return (isWater() && isShallowWater()) || isGreatRiverSeaway(); }
+	bool matchesArmyDomain(DomainTypes domain) const
+	{
+		if(domain == DOMAIN_SEA) return isNavalWater();
+		if(domain == DOMAIN_LAND) return !isWater() && !isEmbarkationWater();
+		return false;
+	}
 	void setGreatRiverDownstream(int direction);
 	bool flowsInto(const CvPlot& other) const;
 	bool isGreatRiverBank() const;

@@ -61,7 +61,8 @@ bool CvTacticalAnalysisCell::CanUseForOperationGathering()
 
 bool CvTacticalAnalysisCell::CanUseForOperationGatheringCheckWater(bool bWater)
 {
-	if(bWater != IsWater() || IsImpassableTerrain() || IsImpassableTerritory() || GetEnemyMilitaryUnit() || GetNeutralMilitaryUnit() || GetNeutralCivilianUnit() || IsFriendlyTurnEndTile() || IsEnemyCity() || IsNeutralCity())
+	const bool matches = bWater ? (IsWater() || GetBit(TACTICAL_FLAG_GREAT_RIVER)) : !IsWater();
+	if(!matches || IsImpassableTerrain() || IsImpassableTerritory() || GetEnemyMilitaryUnit() || GetNeutralMilitaryUnit() || GetNeutralCivilianUnit() || IsFriendlyTurnEndTile() || IsEnemyCity() || IsNeutralCity())
 	{
 		return false;
 	}
@@ -437,7 +438,7 @@ void CvTacticalAnalysisMap::SetTargetFlankBonusCells(CvPlot* pTarget)
 	int iPlotIndex;
 
 	// No flank attacks on units at sea (where all combat is bombards)
-	if(pTarget->isWater())
+	if(!pTarget->matchesArmyDomain(DOMAIN_LAND))
 	{
 		return;
 	}
@@ -488,7 +489,7 @@ void CvTacticalAnalysisMap::AddTemporaryZones()
 					newZone.SetTerritoryType(TACTICAL_TERRITORY_TEMP_ZONE);
 					newZone.SetOwner(NO_PLAYER);
 					newZone.SetAreaID(pPlot->getArea());
-					newZone.SetWater(pPlot->isWater());
+					newZone.SetWater(!pPlot->matchesArmyDomain(DOMAIN_LAND));
 					newZone.SetTempZoneCenter(pPlot);
 					newZone.SetNavalInvasion(pZone->IsNavalInvasion());
 					m_DominanceZones.push_back(newZone);
@@ -512,7 +513,8 @@ bool CvTacticalAnalysisMap::PopulateCell(int iIndex, CvPlot* pPlot)
 	cell.SetRevealed(pPlot->isRevealed(m_pPlayer->getTeam()));
 	cell.SetVisible(pPlot->isVisible(m_pPlayer->getTeam()));
 	cell.SetImpassableTerrain(pPlot->isImpassable() || pPlot->isMountain());
-	cell.SetWater(pPlot->isWater());
+	cell.SetWater(!pPlot->matchesArmyDomain(DOMAIN_LAND));
+	cell.SetGreatRiver(pPlot->isGreatRiverWater());
 	cell.SetOcean(pPlot->isWater() && !pPlot->isShallowWater());
 
 	bool bImpassableTerritory = false;
@@ -629,7 +631,7 @@ void CvTacticalAnalysisMap::AddToDominanceZones(int iIndex, CvTacticalAnalysisCe
 	// Compute zone data for this cell
 	m_TempZone.SetAreaID(pPlot->getArea());
 	m_TempZone.SetOwner(pPlot->getOwner());
-	m_TempZone.SetWater(pPlot->isWater());
+	m_TempZone.SetWater(!pPlot->matchesArmyDomain(DOMAIN_LAND));
 	if(!pPlot->isOwned())
 	{
 		m_TempZone.SetTerritoryType(TACTICAL_TERRITORY_NO_OWNER);

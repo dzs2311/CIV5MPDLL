@@ -247,9 +247,9 @@ public:
 	bool ContainsOpposingPlayerTradeUnit(const CvPlot* pPlot);
 
 	std::vector<int> GetEnemyTradeUnitsAtPlot(const CvPlot* pPlot, bool bFailAtFirstFound); // returns the ID of trade connections with units at that plot
-	bool ContainsEnemyTradeUnit(const CvPlot* pPlot);
+	bool ContainsEnemyTradeUnit(const CvPlot* pPlot, DomainTypes* domain = NULL);
 	std::vector<int> GetEnemyTradePlotsAtPlot(const CvPlot* pPlot, bool bFailAtFirstFound); // returns the ID of trade connections that go through that plot
-	bool ContainsEnemyTradePlot(const CvPlot* pPlot);
+	bool ContainsEnemyTradePlot(const CvPlot* pPlot, DomainTypes* domain = NULL);
 
 #if defined(MOD_API_EXTENSIONS)
 	bool PlunderTradeRoute(int iTradeConnectionID, CvUnit* pUnit);

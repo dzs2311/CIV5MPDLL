@@ -270,7 +270,7 @@ CvPlot* CvArmyAI::GetCenterOfMass(DomainTypes eDomainRequired)
 	// Domain check
 	if (eDomainRequired != NO_DOMAIN && pRtnValue)
 	{
-		if (pRtnValue->isWater() && eDomainRequired == DOMAIN_LAND || !pRtnValue->isWater() && eDomainRequired == DOMAIN_SEA)
+		if ((eDomainRequired == DOMAIN_LAND || eDomainRequired == DOMAIN_SEA) && !pRtnValue->matchesArmyDomain(eDomainRequired))
 		{
 			// Find an adjacent plot that works
 			for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
@@ -278,7 +278,7 @@ CvPlot* CvArmyAI::GetCenterOfMass(DomainTypes eDomainRequired)
 				CvPlot *pLoopPlot = plotDirection(pRtnValue->getX(), pRtnValue->getY(), ((DirectionTypes)iI));
 				if (pLoopPlot != NULL)
 				{
-					if (pLoopPlot->isWater() && eDomainRequired == DOMAIN_SEA || !pLoopPlot->isWater() && eDomainRequired == DOMAIN_LAND)
+					if (pLoopPlot->matchesArmyDomain(eDomainRequired))
 					{
 						return pLoopPlot;
 					}
@@ -295,7 +295,7 @@ CvPlot* CvArmyAI::GetCenterOfMass(DomainTypes eDomainRequired)
 					{
 						if (plotDistance(pRtnValue->getX(), pRtnValue->getY(), pLoopPlot->getX(), pLoopPlot->getY()) == 2)
 						{
-							if (pLoopPlot->isWater() && eDomainRequired == DOMAIN_SEA || !pLoopPlot->isWater() && eDomainRequired == DOMAIN_LAND)
+							if (pLoopPlot->matchesArmyDomain(eDomainRequired))
 							{
 								return pLoopPlot;
 							}
@@ -595,7 +595,7 @@ bool CvArmyAI::AreAllInWater()
 	pUnit = GetFirstUnit();
 	while(pUnit)
 	{
-		if(!pUnit->plot()->isWater())
+		if(!pUnit->plot()->isNavalWater() || (pUnit->plot()->isGreatRiverWater() && pUnit->getDomainType() == DOMAIN_LAND && !pUnit->isEmbarked()))
 		{
 			return false;
 		}
@@ -816,7 +816,9 @@ UnitHandle CvArmyAI::GetFirstUnitInDomain(DomainTypes eDomain)
 	pCurrentUnit = GetFirstUnit();
 	while(pCurrentUnit)
 	{
-		if(pCurrentUnit->plot()->isWater() && eDomain == DOMAIN_SEA || !pCurrentUnit->plot()->isWater() && eDomain == DOMAIN_LAND)
+		const bool afloat = pCurrentUnit->plot()->isWater() ||
+			(pCurrentUnit->plot()->isGreatRiverWater() && (pCurrentUnit->getDomainType() == DOMAIN_SEA || pCurrentUnit->isEmbarked()));
+		if((afloat && eDomain == DOMAIN_SEA) || (!afloat && eDomain == DOMAIN_LAND))
 		{
 			return pCurrentUnit;
 		}

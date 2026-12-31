@@ -46,6 +46,8 @@ enum eTacticalAnalysisFlags
     TACTICAL_FLAG_ENEMY_TERRITORY			 = 0x00008000, // Territory owned by enemies
     TACTICAL_FLAG_UNCLAIMED_TERRITORY	     = 0x00010000, // Territory that is unclaimed
 
+    TACTICAL_FLAG_GREAT_RIVER               = 0x00200000, // Ships can gather under a crossing.
+
     // DYNAMIC FLAGS - updated for each zone or target
     TACTICAL_FLAG_WITHIN_RANGE_OF_TARGET	 = 0x00020000,	// Is this a plot we can use to bombard the target?
     TACTICAL_FLAG_CAN_USE_TO_FLANK			 = 0x00040000,  // Does this plot help provide a flanking bonus on target?
@@ -184,6 +186,10 @@ public:
 	bool IsCity()
 	{
 		return IsFriendlyCity() || IsEnemyCity() || IsNeutralCity();
+	}
+	void SetGreatRiver(bool value)
+	{
+		SetBit(TACTICAL_FLAG_GREAT_RIVER, value);
 	}
 	bool IsWater()
 	{

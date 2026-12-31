@@ -1193,7 +1193,7 @@ CvMilitaryTarget CvMilitaryAI::FindBestAttackTarget(AIOperationTypes eAIOperatio
 			}
 			CvPlot *pSeaPlotNearMuster = GetCoastalPlotAdjacentToTarget(target.m_pMusterCity->plot(), NULL);
 			CvPlot *pSeaPlotNearTarget = GetCoastalPlotAdjacentToTarget(target.m_pTargetCity->plot(), NULL);
-			if(!GC.getStepFinder().DoesPathExist(m_pPlayer->GetID(), eEnemy, pSeaPlotNearMuster, pSeaPlotNearTarget))
+			if(!GC.getStepFinder().GenerateNavalPath(m_pPlayer->GetID(), eEnemy, pSeaPlotNearMuster, pSeaPlotNearTarget))
 			{
 				continue;
 			}
@@ -1502,6 +1502,12 @@ CityAttackApproaches CvMilitaryAI::EvaluateMilitaryApproaches(CvCity* pCity, boo
 				iNumBlocked++;
 			}
 			// Coast but attack is not by sea?
+			else if(pLoopPlot->isGreatRiverWater())
+			{
+				if(!(bAttackBySea && pLoopPlot->isGreatRiverSeaway()) &&
+					!(bAttackByLand && !pLoopPlot->isEmbarkationWater()))
+					iNumBlocked++;
+			}
 			else if(pLoopPlot->isWater() && !bAttackBySea)
 			{
 				iNumBlocked++;
@@ -1601,7 +1607,7 @@ CvPlot* CvMilitaryAI::GetCoastalPlotAdjacentToTarget(CvPlot *pTarget, CvArmyAI *
 	for(int iDirectionLoop = 0; iDirectionLoop < NUM_DIRECTION_TYPES; ++iDirectionLoop)
 	{
 		CvPlot* pAdjacentPlot = plotDirection(pTarget->getX(), pTarget->getY(), ((DirectionTypes)iDirectionLoop));
-		if(pAdjacentPlot != NULL && pAdjacentPlot->isWater() && pAdjacentPlot->isShallowWater())
+		if(pAdjacentPlot != NULL && pAdjacentPlot->isNavalApproach())
 		{
 			// Check for path if we have a unit, otherwise don't worry about it
 			if(pInitialUnit)

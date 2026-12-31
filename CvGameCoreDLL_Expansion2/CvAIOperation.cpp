@@ -1069,7 +1069,7 @@ CvPlot* CvAIOperation::ComputeCenterOfMassForTurn(CvArmyAI* pArmy, CvPlot **ppCl
 
 			// Is goal a city and we're a naval operation?  If so, go just offshore.
 			CvPlot *pGoalPlot = pArmy->GetGoalPlot();
-			if (!pGoalPlot->isWater() && IsAllNavalOperation())
+			if (!pGoalPlot->isNavalWater() && IsAllNavalOperation())
 			{
 				pGoalPlot = kPlayer.GetMilitaryAI()->GetCoastalPlotAdjacentToTarget(pGoalPlot, pArmy);
 			}
@@ -1079,15 +1079,21 @@ CvPlot* CvAIOperation::ComputeCenterOfMassForTurn(CvArmyAI* pArmy, CvPlot **ppCl
 			if (pLastTurnArmyPlot && pCenterOfMass && pGoalPlot)
 			{
 				// Push center of mass forward a number of hexes equal to average movement
-				GC.getStepFinder().SetData(&m_eEnemy);
-				if (!IsSiegeOnFoot() || pCenterOfMass->getArea() != pGoalPlot->getArea())	// the middle of an army around a bay can be an island
+				bool bFound;
+				if(IsAllNavalOperation())
+					bFound = GC.getStepFinder().GenerateNavalPath(m_eOwner, m_eEnemy, pCenterOfMass, pGoalPlot);
+				else
 				{
-					GC.getStepFinder().SetDestValidFunc(NULL); // remove the area check
-					GC.getStepFinder().SetValidFunc(StepValidAnyArea); // remove the area check
+					GC.getStepFinder().SetData(&m_eEnemy);
+					if (!IsSiegeOnFoot() || pCenterOfMass->getArea() != pGoalPlot->getArea())	// the middle of an army around a bay can be an island
+					{
+						GC.getStepFinder().SetDestValidFunc(NULL); // remove the area check
+						GC.getStepFinder().SetValidFunc(StepValidAnyArea); // remove the area check
+					}
+					bFound = GC.getStepFinder().GeneratePath(pCenterOfMass->getX(), pCenterOfMass->getY(), pGoalPlot->getX(), pGoalPlot->getY(), m_eOwner, false);
+					GC.getStepFinder().SetValidFunc(StepValid); // remove the area check
+					GC.getStepFinder().SetDestValidFunc(StepDestValid); // restore the area check
 				}
-				bool bFound = GC.getStepFinder().GeneratePath(pCenterOfMass->getX(), pCenterOfMass->getY(), pGoalPlot->getX(), pGoalPlot->getY(), m_eOwner, false);
-				GC.getStepFinder().SetValidFunc(StepValid); // remove the area check
-				GC.getStepFinder().SetDestValidFunc(StepDestValid); // restore the area check
 				if (bFound)
 				{
 					pNode1 = GC.getStepFinder().GetLastNode();
@@ -1721,7 +1727,7 @@ bool CvAIOperation::FindBestFitReserveUnit(OperationSlot thisOperationSlot, CvPl
 	const std::vector<int> viCityGuards = bBarbarianSiege ? ownerPlayer.GetMilitaryAI()->GetCityGuards() : std::vector<int>();
 
 	// All naval operation targeting a city?   Change target
-	if (pTargetToUse && !pTargetToUse->isWater() && IsAllNavalOperation())
+	if (pTargetToUse && !pTargetToUse->isNavalWater() && IsAllNavalOperation())
 	{
 		pTargetToUse = ownerPlayer.GetMilitaryAI()->GetCoastalPlotAdjacentToTarget(pTargetToUse, pThisArmy);
 	}
@@ -3934,11 +3940,11 @@ CvPlot* CvAINavalOperation::SelectInitialMusterPoint(CvArmyAI* pThisArmy)
 			for(iDirectionLoop = 0; iDirectionLoop < NUM_DIRECTION_TYPES && !bMusterPointFound; ++iDirectionLoop)
 			{
 				pAdjacentPlot = plotDirection(pStartCityPlot->getX(), pStartCityPlot->getY(), ((DirectionTypes)iDirectionLoop));
-				if(pAdjacentPlot != NULL && pAdjacentPlot->isWater())
+				if(pAdjacentPlot != NULL && (pAdjacentPlot->isWater() || pAdjacentPlot->isGreatRiverSeaway()))
 				{
 					// Generate path
-					GC.getStepFinder().SetData(&m_eEnemy);
-					if(GC.getStepFinder().GeneratePath(pAdjacentPlot->getX(), pAdjacentPlot->getY(), pThisArmy->GetGoalPlot()->getX(), pThisArmy->GetGoalPlot()->getY(), m_eOwner, false))
+					iSpacesFromTarget = 0;
+					if(GC.getStepFinder().GenerateNavalPath(m_eOwner, m_eEnemy, pAdjacentPlot, pThisArmy->GetGoalPlot()))
 					{
 						pNode = GC.getStepFinder().GetLastNode();
 
@@ -4140,7 +4146,7 @@ bool CvAIOperationNavalBombardment::ArmyInPosition(CvArmyAI* pArmy)
 		else if(possibleBetterTarget != GetTargetPlot())
 		{
 			// Reset our destination to be a few plots shy of the final target
-			CvPlot* pDeployPt = GC.getStepFinder().GetXPlotsFromEnd(GetOwner(), GetEnemy(), pArmy->Plot(), possibleBetterTarget, GetDeployRange(), false);
+			CvPlot* pDeployPt = GC.getStepFinder().GetXPlotsFromEnd(GetOwner(), GetEnemy(), pArmy->Plot(), possibleBetterTarget, GetDeployRange(), false, true);
 			if(pDeployPt != NULL)
 			{
 				pArmy->SetGoalPlot(pDeployPt);
@@ -4229,7 +4235,7 @@ CvPlot* CvAIOperationNavalBombardment::FindBestTarget()
 						for(iDirectionLoop = 0; iDirectionLoop < NUM_DIRECTION_TYPES; ++iDirectionLoop)
 						{
 							pAdjacentPlot = plotDirection(pPlot->getX(), pPlot->getY(), ((DirectionTypes)iDirectionLoop));
-							if(pAdjacentPlot != NULL && pAdjacentPlot->isWater() && pAdjacentPlot->isShallowWater())
+							if(pAdjacentPlot != NULL && pAdjacentPlot->isNavalApproach())
 							{
 								if(pInitialUnit->GeneratePath(pAdjacentPlot, 0, false, &iCurrentTurns))
 								{
@@ -4383,7 +4389,7 @@ bool CvAIOperationNavalSuperiority::ArmyInPosition(CvArmyAI* pArmy)
 		else if(possibleBetterTarget != GetTargetPlot())
 		{
 			// Reset our destination to be a few plots shy of the final target
-			CvPlot* pDeployPt = GC.getStepFinder().GetXPlotsFromEnd(GetOwner(), GetEnemy(), pArmy->Plot(), possibleBetterTarget, GetDeployRange(), false);
+			CvPlot* pDeployPt = GC.getStepFinder().GetXPlotsFromEnd(GetOwner(), GetEnemy(), pArmy->Plot(), possibleBetterTarget, GetDeployRange(), false, true);
 			if(pDeployPt != NULL)
 			{
 				pArmy->SetGoalPlot(pDeployPt);
@@ -4518,7 +4524,7 @@ CvPlot* CvAIOperationNavalSuperiority::FindBestTarget()
 
 			if(pPlot->isRevealed(owningPlayer.getTeam()))
 			{
-				if(pPlot->isWater())
+				if(pPlot->isNavalWater())
 				{
 					if(pPlot->getNumUnits() > 0)
 					{
@@ -4588,7 +4594,7 @@ CvPlot* CvAIOperationNavalSuperiority::FindBestTarget()
 				for(int iDirectionLoop = 0; iDirectionLoop < NUM_DIRECTION_TYPES; ++iDirectionLoop)
 				{
 					CvPlot* pAdjacentPlot = plotDirection(pEnemyCoastalCity->plot()->getX(), pEnemyCoastalCity->plot()->getY(), ((DirectionTypes)iDirectionLoop));
-					if(pAdjacentPlot != NULL && pAdjacentPlot->isWater() && pAdjacentPlot->isShallowWater())
+					if(pAdjacentPlot != NULL && pAdjacentPlot->isNavalApproach())
 					{
 						if(pInitialUnit->GeneratePath(pAdjacentPlot))
 						{
@@ -4606,7 +4612,7 @@ CvPlot* CvAIOperationNavalSuperiority::FindBestTarget()
 					for(int iDirectionLoop = 0; iDirectionLoop < NUM_DIRECTION_TYPES; ++iDirectionLoop)
 					{
 						CvPlot* pAdjacentPlot = plotDirection(pCoastalBarbarianCamp->getX(), pCoastalBarbarianCamp->getY(), ((DirectionTypes)iDirectionLoop));
-						if(pAdjacentPlot != NULL && pAdjacentPlot->isWater() && pAdjacentPlot->isShallowWater())
+						if(pAdjacentPlot != NULL && pAdjacentPlot->isNavalApproach())
 						{
 							if(pInitialUnit->GeneratePath(pAdjacentPlot))
 							{

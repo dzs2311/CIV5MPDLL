@@ -3149,6 +3149,31 @@ bool CvTwoLayerPathFinder::GenerateUnitPath(const CvUnit* pkUnit, int iXstart, i
 //////////////////////////////////////////////////////////////////////////
 
 //	--------------------------------------------------------------------------------
+// A river shares its area with the banks. Check each step, not just the
+// endpoints, so a fleet cannot take a land shortcut around a bend.
+static int NavalStepValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* pointer, CvAStar* finder)
+{
+	if(!GC.getMap().plotUnchecked(node->m_iX, node->m_iY)->isNavalWater()) return FALSE;
+	return StepValidAnyArea(parent, node, data, pointer, finder);
+}
+
+bool CvStepPathFinder::GenerateNavalPath(PlayerTypes player, PlayerTypes enemy, CvPlot* start, CvPlot* end)
+{
+	if(!start || !end || !start->isNavalWater() || !end->isNavalWater()) return false;
+	const void* oldData = m_pData;
+	const CvAPointFunc oldDest = GetDestValidFunc();
+	const CvAStarFunc oldValid = GetValidFunc();
+	SetDestValidFunc(NULL);
+	SetValidFunc(NavalStepValid);
+	SetData(&enemy);
+	const bool found = GeneratePath(start->getX(), start->getY(), end->getX(), end->getY(), player, false);
+	SetData(oldData);
+	SetValidFunc(oldValid);
+	SetDestValidFunc(oldDest);
+	ForceReset();
+	return found;
+}
+
 /// Get distance between two plots on same land mass (return -1 if plots are in different areas)
 int CvStepPathFinder::GetStepDistanceBetweenPoints(PlayerTypes ePlayer, PlayerTypes eEnemy, CvPlot* pStartPlot, CvPlot* pEndPlot)
 {
@@ -3223,7 +3248,7 @@ CvPlot* CvStepPathFinder::GetLastOwnedPlot(PlayerTypes ePlayer, PlayerTypes eEne
 
 //	--------------------------------------------------------------------------------
 /// Get the plot X from the end of the step path
-CvPlot* CvStepPathFinder::GetXPlotsFromEnd(PlayerTypes ePlayer, PlayerTypes eEnemy, CvPlot* pStartPlot, CvPlot* pEndPlot, int iPlotsFromEnd, bool bLeaveEnemyTerritory) const
+CvPlot* CvStepPathFinder::GetXPlotsFromEnd(PlayerTypes ePlayer, PlayerTypes eEnemy, CvPlot* pStartPlot, CvPlot* pEndPlot, int iPlotsFromEnd, bool bLeaveEnemyTerritory, bool naval) const
 {
 	CvAStarNode* pNode;
 	CvPlot* currentPlot = NULL;
@@ -3231,7 +3256,15 @@ CvPlot* CvStepPathFinder::GetXPlotsFromEnd(PlayerTypes ePlayer, PlayerTypes eEne
 	int iPathLen;
 
 	// Generate step path
-	iPathLen = GC.getStepFinder().GetStepDistanceBetweenPoints(ePlayer, eEnemy, pStartPlot, pEndPlot);
+	if(naval && pStartPlot && pEndPlot && pStartPlot->isNavalWater() && pEndPlot->isNavalWater())
+	{
+		if(!GC.getStepFinder().GenerateNavalPath(ePlayer, eEnemy, pStartPlot, pEndPlot)) return NULL;
+		CvAStarNode* last = GC.getStepFinder().GetLastNode();
+		if(!last) return NULL;
+		iPathLen = last->m_iData1;
+	}
+	else
+		iPathLen = GC.getStepFinder().GetStepDistanceBetweenPoints(ePlayer, eEnemy, pStartPlot, pEndPlot);
 	iNumSteps = ::min(iPlotsFromEnd, iPathLen);
 
 	if(iNumSteps != -1)

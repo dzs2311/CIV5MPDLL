@@ -641,7 +641,7 @@ CvPlot* CvGameTrade::GetPlotAdjacentToWater (CvPlot* pTargetLandPlot, CvPlot* pF
 	for(int iDirectionLoop = 0; iDirectionLoop < NUM_DIRECTION_TYPES; ++iDirectionLoop)
 	{
 		CvPlot* pAdjacentPlot = plotDirection(pFromLandPlot->getX(), pFromLandPlot->getY(), ((DirectionTypes)iDirectionLoop));
-		if(pAdjacentPlot != NULL && ((pAdjacentPlot->isWater() && pAdjacentPlot->isShallowWater()) || pAdjacentPlot->isGreatRiverSeaway()))
+		if(pAdjacentPlot != NULL && pAdjacentPlot->isNavalApproach())
 		{
 			int iDistance = plotDistance(pAdjacentPlot->getX(), pAdjacentPlot->getY(), pTargetLandPlot->getX(), pTargetLandPlot->getY());
 			if (iDistance < iBestDistance)
@@ -4023,18 +4023,18 @@ std::vector<int> CvPlayerTrade::GetEnemyTradeUnitsAtPlot(const CvPlot* pPlot, bo
 }
 
 //	--------------------------------------------------------------------------------
-bool CvPlayerTrade::ContainsEnemyTradeUnit(const CvPlot* pPlot)
+bool CvPlayerTrade::ContainsEnemyTradeUnit(const CvPlot* pPlot, DomainTypes* domain)
 {
-	std::vector<int> aiTradeConnectionIDs;
-	aiTradeConnectionIDs = GetEnemyTradeUnitsAtPlot(pPlot, true);
-	if (aiTradeConnectionIDs.size() > 0)
+	const std::vector<int> ids = GetEnemyTradeUnitsAtPlot(pPlot, true);
+	if(ids.empty()) return false;
+	if(domain && pPlot->isGreatRiverWater())
 	{
-		return true;
+		// A bridge may carry a caravan and a cargo ship on the same plot.
+		CvGameTrade* trade = GC.getGame().GetGameTrade();
+		const int index = trade->GetIndexFromID(ids.front());
+		if(index >= 0) *domain = trade->m_aTradeConnections[index].m_eDomain;
 	}
-	else
-	{
-		return false;
-	}
+	return true;
 }
 
 //	--------------------------------------------------------------------------------
@@ -4044,18 +4044,18 @@ std::vector<int> CvPlayerTrade::GetEnemyTradePlotsAtPlot(const CvPlot* pPlot, bo
 }
 
 //	--------------------------------------------------------------------------------
-bool CvPlayerTrade::ContainsEnemyTradePlot(const CvPlot* pPlot)
+bool CvPlayerTrade::ContainsEnemyTradePlot(const CvPlot* pPlot, DomainTypes* domain)
 {
-	std::vector<int> aiTradeConnectionIDs;
-	aiTradeConnectionIDs = GetEnemyTradePlotsAtPlot(pPlot, true);
-	if (aiTradeConnectionIDs.size() > 0)
+	const std::vector<int> ids = GetEnemyTradePlotsAtPlot(pPlot, true);
+	if(ids.empty()) return false;
+	if(domain && pPlot->isGreatRiverWater())
 	{
-		return true;
+		// A bridge may carry a caravan and a cargo ship on the same plot.
+		CvGameTrade* trade = GC.getGame().GetGameTrade();
+		const int index = trade->GetIndexFromID(ids.front());
+		if(index >= 0) *domain = trade->m_aTradeConnections[index].m_eDomain;
 	}
-	else
-	{
-		return false;
-	}
+	return true;
 }
 
 //	--------------------------------------------------------------------------------

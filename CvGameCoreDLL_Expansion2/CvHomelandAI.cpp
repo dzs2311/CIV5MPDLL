@@ -3068,7 +3068,7 @@ void CvHomelandAI::ExecuteMovesToSafestPlot()
 					}
 
 #if defined(MOD_AI_SMART_V3)
-					bool bNeedEmbark = ((pUnit->getDomainType() == DOMAIN_LAND) && (!pUnit->plot()->isWater()) && (pPlot->isWater()));
+					bool bNeedEmbark = ((pUnit->getDomainType() == DOMAIN_LAND) && (!pUnit->plot()->isEmbarkationWater()) && (pPlot->isEmbarkationWater()));
 #endif
 					#define MAX_DANGER_VALUE	100000
 					#define PREFERENCE_LEVEL(x, y) (x * MAX_DANGER_VALUE) + ((MAX_DANGER_VALUE - 1) - y)
@@ -4983,7 +4983,7 @@ bool CvHomelandAI::MoveCivilianToSafety(CvUnit* pUnit, bool bIgnoreUnits)
 			}
 
 #if defined(MOD_AI_SECONDARY_WORKERS)
-			if (bSecondary && pUnit->getDomainType() == DOMAIN_LAND && pLoopPlot->isWater()) {
+			if (bSecondary && pUnit->getDomainType() == DOMAIN_LAND && pLoopPlot->isEmbarkationWater()) {
 				// being embarked is NOT safe!
 				iValue -= 100;
 			}
@@ -5757,8 +5757,8 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
 		if(pLoopUnit)
 		{
 			// Make sure domain matches
-			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isWater() ||
-				pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isWater())
+			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isNavalWater() ||
+				pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isEmbarkationWater())
 			{
 				it->SetMovesToTarget(MAX_INT);
 				continue;
@@ -5783,8 +5783,8 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
 		if(pLoopUnit)
 		{
 			// Make sure domain matches
-			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isWater() ||
-				pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isWater())
+			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isNavalWater() ||
+				pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isEmbarkationWater())
 			{
 				it->SetMovesToTarget(MAX_INT);
 				continue;
@@ -5822,7 +5822,7 @@ bool CvHomelandAI::MoveToEmptySpaceNearTarget(CvUnit* pUnit, CvPlot* pTarget, bo
 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 	{
 		pLoopPlot = plotDirection(pTarget->getX(), pTarget->getY(), ((DirectionTypes)iI));
-		if(pLoopPlot != NULL && pLoopPlot->isWater() != bLand)
+		if(pLoopPlot != NULL && pLoopPlot->matchesArmyDomain(bLand ? DOMAIN_LAND : DOMAIN_SEA))
 		{
 			// Must be currently empty of friendly combat units
 			if(!pLoopPlot->getBestDefender(m_pPlayer->GetID()))
@@ -6212,7 +6212,7 @@ bool CvHomelandAI::IsValidExplorerEndTurnPlot(const CvUnit* pUnit, CvPlot* pPlot
 	{
 		if(!pUnit->CanEverEmbark())
 		{
-			if(!(eDomain == DOMAIN_SEA && pPlot->isWater()))
+			if(!(eDomain == DOMAIN_SEA && pPlot->isNavalWater()))
 			{
 				return false;
 			}
