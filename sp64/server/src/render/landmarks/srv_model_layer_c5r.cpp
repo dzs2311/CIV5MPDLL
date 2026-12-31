@@ -269,8 +269,11 @@ public:
 		C5R_TRY(m_files.open(o.install, fo));
 		C5R_TRY(m_art.load(m_files, m_db));
 		std::vector<std::string> ports;
+		const std::array<std::string,4> boats={{"workboat.gr2","cargo_ship_early.gr2","workboat_industrial.gr2","transport.gr2"}};
+		const bool ferry=o.greatriverFacilities && m_facilityFiles.count("spgr_ferry.gr2");
 		if(o.greatriverFacilities)
 			ports = {"harbor_anc.gr2","harbor_mid.gr2","harbor_ind.gr2","harbor_mod.gr2"};
+		if(ferry) ports.insert(ports.end(),boats.begin(),boats.end());
 		C5R_TRY(m_lib.load(m_files, m_db, m_art, ports));
 		m_index.reset(new WireIndex(m_lib, m_files));
 		C5R_TRY(m_index->build());
@@ -317,11 +320,18 @@ public:
 					m_houses.resources.insert(fi);
 				}
 			}
-			for(size_t slot=0; slot<ports.size(); ++slot)
+			for(size_t slot=0; slot<m_houses.docks.size(); ++slot)
 			{
 				const int fi=m_lib.fileIndex(ports[slot],1.f);
 				if(fi>=0) m_houses.selectDock(slot,fi,m_lib.files()[fi]);
+				if(ferry)
+				{
+					const int bi=m_lib.fileIndex(boats[slot],1.f);
+					if(bi>=0) m_houses.selectBoat(slot,bi,m_lib.files()[bi]);
+				}
 			}
+			if(ferry) RNote("models: Great River ferry boats=%d/%d/%d/%d",
+				m_houses.boats[0],m_houses.boats[1],m_houses.boats[2],m_houses.boats[3]);
 			m_riverCulture.clear();
 			m_riverEra.clear();
 			std::vector<c5m::DbRow> rows;

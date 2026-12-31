@@ -266,6 +266,18 @@ Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, 
         c5m::FileInfo info;
         std::vector<uint8_t> raw;
         Status s = readFile(f.gr2, info, &f.origin, &raw);
+        // Private scenery only: use the rigid bind pose of the boat, never
+        // the separate animated net. Do not change unit or landmark assets.
+        if (s.ok() && f.cls == ModelClass::Unknown) {
+            for (auto& mat : info.materials) {
+                if (mat.shader_set != "UnitShader_Skinned") continue;
+                mat.shader_set = "BuildingShader";
+                for (auto& map : mat.maps) {
+                    if (map.usage == "BaseTextureMap") map.usage = "Diffuse";
+                    else if (map.usage == "SREFMap") map.usage = "BuildingSREF";
+                }
+            }
+        }
         if (s.ok()) s = layoutFile(info, f.cls == ModelClass::CityBlock, f.scale, f.layout);
         if (s.ok()) {
             std::vector<std::vector<MaterialParam>> params;

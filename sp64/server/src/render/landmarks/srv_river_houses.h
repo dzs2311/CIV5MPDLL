@@ -11,11 +11,12 @@
 namespace srvmodels { namespace riverhouses {
 using namespace c5r::landmarks;
 
-struct Bridge { const char* name; float edge; int defaultEra; };
+struct Bridge { const char* name; float edge; int defaultEra; bool ferry=false; };
 inline const Bridge* bridge(const std::string& name)
 {
 	// Local half-width including towers, cables and abutments, plus clearance.
 	static const Bridge types[] = {
+		{"spgr_ferry.gr2",4.f,0,true},
 		{"spgr_timber.gr2",6.5f,0}, {"spgr_stockade.gr2",13.5f,0},
 		{"spgr_stone.gr2",11.f,1}, {"spgr_fort.gr2",10.f,1},
 		{"spgr_rail.gr2",10.f,2}, {"spgr_armouredrail.gr2",10.7f,2},
@@ -86,6 +87,45 @@ struct Houses
 	std::map<std::pair<int,int>,Set> styles;
 	std::set<int> resources;
 	std::array<int,4> docks{{-1,-1,-1,-1}};
+	std::array<int,4> boats{{-1,-1,-1,-1}};
+	void selectBoat(size_t slot,int index,const ModelFile& f)
+	{
+		if(!f.ok || slot>=boats.size() || f.layout.form!=VertexForm::Half20 ||
+		   f.layout.parts.size()!=1 || f.layout.parts.front().skinned ||
+		   f.layout.parts.front().t0.empty()) return;
+		boats[slot]=index;
+		resources.insert(index);
+	}
+	void appendBoats(ModelScene& s, DrawItem item, const Pose& pose, Float4 origin,
+	                 float x, float y, const std::vector<bool>& prepared) const
+	{
+		int slot=(std::min)(3,pose.era);
+		while(slot>=0 && (boats[slot]<0 || !prepared[boats[slot]])) --slot;
+		if(slot<0) return;
+		// Half20 bind-pose lengths along local Y and centre offsets, in game units.
+		static const float length[]={220.f,175.f,316.f,373.f};
+		static const float centerY[]={-1.1f,-11.f,-.25f,-6.8f};
+		const float size=(std::min)(11.f,pose.width*.51f);
+		const float scale=size/length[slot];
+		item.file=(uint32_t)boats[slot];
+		item.part=0;
+		item.instRow=(uint32_t)s.rows.size();
+		item.instanceCount=2;
+		for(bool moored : {false,true})
+		{
+			// One crossing along the ramp axis, one alongside the +X landing
+			// on its open side (the port occupies the opposite side).
+			const float dx=moored ? -y : x, dy=moored ? x : y;
+			const float u=moored ? pose.width*.5f-size*.43f : 0.f;
+			const float v=moored ? -5.f-size*.5f : 0.f;
+			s.rows.push_back({dy*scale,-dx*scale,0,0});
+			s.rows.push_back({dx*scale,dy*scale,0,0});
+			s.rows.push_back({0,0,scale,0});
+			s.rows.push_back({origin.x+u*x-v*y-dx*scale*centerY[slot],
+			                  origin.y+u*y+v*x-dy*scale*centerY[slot],origin.z,origin.w});
+		}
+		s.items.push_back(item);
+	}
 	void selectDock(size_t slot,int index,const ModelFile& f)
 	{
 		if(!f.ok || slot>=docks.size() || f.layout.form!=VertexForm::Half20 ||
@@ -103,17 +143,20 @@ struct Houses
 		const size_t count = s.items.size();
 		for(size_t i = 0; i < count; ++i)
 		{
-			DrawItem item = s.items[i];
-			if(item.material != Material::Instanced || item.file >= files.size()) continue;
-			const auto& name = files[item.file].gr2;
+			// Keep a value copy: appending scenery may reallocate s.items.
+			const DrawItem parent = s.items[i];
+			if(parent.material != Material::Instanced || parent.file >= files.size()) continue;
+			const auto& name = files[parent.file].gr2;
 			const auto* type=bridge(name);
 			if(!type) continue;
-			const uint32_t first = item.instRow, instances = item.instanceCount;
+			const uint32_t first = parent.instRow, instances = parent.instanceCount;
 			for(uint32_t k = 0; k < instances; ++k)
 			{
 				const uint32_t at = first + 4*k;
 				auto width = widths.find(at);
-				if(width == widths.end() || !seen.emplace(item.target, at).second) continue;
+				if(width == widths.end() || !seen.emplace(parent.target, at).second) continue;
+				// Never inherit the preceding instance's city-block material or mesh.
+				DrawItem item = parent;
 				const Float4 axis = s.rows[at], origin = s.rows[at+3];
 				const float len = std::sqrt(axis.x*axis.x + axis.y*axis.y);
 				if(!(len > 0.0001f)) continue;
@@ -121,6 +164,7 @@ struct Houses
 				// Keep houses square, even where the placer stretches the bridge.
 				// Leave the central approach and the stockade's wider palisades clear.
 				const Pose& pose=width->second;
+				if(type->ferry) appendBoats(s,item,pose,origin,x,y,prepared);
 				const float edge = type->edge;
 				float quaySetback = 11.8f;
 				int slot=(std::min)(3,pose.era);
