@@ -5998,7 +5998,10 @@ bool CvHomelandAI::ExecuteWorkerMove(CvUnit* pUnit, bool bSecondary)
 		{
 			CvPlot* pPlot = GC.getMap().plot(aDirective[0].m_sX, aDirective[0].m_sY);
 			MissionTypes eMission = NO_MISSION;
-			if(pUnit->getX() == aDirective[0].m_sX && pUnit->getY() == aDirective[0].m_sY)
+			CvPlot* position = m_pPlayer->GetBuilderTaskingAI()->RiverWorkPosition(pUnit, pPlot);
+			if(!position) return false;
+			const int buildData = position == pPlot ? -1 : CvUnit::BANK_BUILD_TARGET + pPlot->GetPlotIndex();
+			if(pUnit->atPlot(*position))
 			{
 #if defined(MOD_AI_SECONDARY_WORKERS)
 				// if (bSecondary) CUSTOMLOG("  ... build %i", ((int) aDirective[0].m_eDirective));
@@ -6102,7 +6105,7 @@ bool CvHomelandAI::ExecuteWorkerMove(CvUnit* pUnit, bool bSecondary)
 				const MissionData* pkMissionData = pUnit->GetHeadMissionData();
 				if(pkMissionData != NULL)
 				{
-					if(pkMissionData->eMissionType == eMission && pkMissionData->iData1 == aDirective[0].m_eBuild)
+					if(pkMissionData->eMissionType == eMission && pkMissionData->iData1 == aDirective[0].m_eBuild && pkMissionData->iData2 == buildData)
 					{
 						bPushMission = false;
 					}
@@ -6110,7 +6113,7 @@ bool CvHomelandAI::ExecuteWorkerMove(CvUnit* pUnit, bool bSecondary)
 
 				if(bPushMission)
 				{
-					pUnit->PushMission(CvTypes::getMISSION_BUILD(), aDirective[0].m_eBuild, -1, 0, (pUnit->GetLengthMissionQueue() > 0), false, MISSIONAI_BUILD, pPlot);
+					pUnit->PushMission(CvTypes::getMISSION_BUILD(), aDirective[0].m_eBuild, buildData, 0, (pUnit->GetLengthMissionQueue() > 0), false, MISSIONAI_BUILD, pPlot);
 				}
 
 				CvAssertMsg(!pUnit->ReadyToMove(), "Worker did not do their mission this turn. Could cause game to hang.");
@@ -6122,7 +6125,7 @@ bool CvHomelandAI::ExecuteWorkerMove(CvUnit* pUnit, bool bSecondary)
 			}
 			else
 			{
-				pUnit->PushMission(CvTypes::getMISSION_MOVE_TO(), aDirective[0].m_sX, aDirective[0].m_sY, 0, false, false, MISSIONAI_BUILD, pPlot);
+				pUnit->PushMission(CvTypes::getMISSION_MOVE_TO(), position->getX(), position->getY(), 0, false, false, MISSIONAI_BUILD, pPlot);
 				pUnit->finishMoves();
 				UnitProcessed(pUnit->GetID());
 			}

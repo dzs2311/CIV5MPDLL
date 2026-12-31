@@ -144,6 +144,7 @@ void CvUnitMission::PushMission(UnitHandle hUnit, MissionTypes eMission, int iDa
 	if(eMission == CvTypes::getMISSION_BUILD())
 	{
 		const BuildTypes eBuild = (BuildTypes) iData1;
+		if(iData2 >= CvUnit::BANK_BUILD_TARGET && (!hUnit->buildTarget(iData2) || eBuild < 0 || eBuild >= GC.getNumBuildInfos())) return;
 		if(eBuild != NO_BUILD)
 		{
 			CvBuildInfo* pkBuildInfo = GC.getBuildInfo(eBuild);
@@ -159,7 +160,7 @@ void CvUnitMission::PushMission(UnitHandle hUnit, MissionTypes eMission, int iDa
 
 				//if (hUnit->isHuman())
 				{
-					FeatureTypes eFeature = hUnit->plot()->getFeatureType();
+					FeatureTypes eFeature = iData2 >= CvUnit::BANK_BUILD_TARGET ? NO_FEATURE : hUnit->plot()->getFeatureType();
 					if(eFeature != NO_FEATURE && pkBuildInfo->isFeatureRemove(eFeature) && pkBuildInfo->getFeatureTime(eFeature) > 0)
 					{
 #if defined(MOD_BUGFIX_FEATURE_REMOVAL)
@@ -753,7 +754,7 @@ void CvUnitMission::ContinueMission(UnitHandle hUnit, int iSteps, int iETA)
 
 			else if(kMissionData.eMissionType == CvTypes::getMISSION_BUILD())
 			{
-				if(!hUnit->UnitBuild((BuildTypes)(kMissionData.iData1)))
+				if(!hUnit->UnitBuild((BuildTypes)(kMissionData.iData1), kMissionData.iData2))
 				{
 					bDone = true;
 				}
@@ -1289,7 +1290,9 @@ bool CvUnitMission::CanStartMission(UnitHandle hUnit, int iMission, int iData1, 
 	else if(iMission == CvTypes::getMISSION_BUILD())
 	{
 		CvAssertMsg(((BuildTypes)iData1) < GC.getNumBuildInfos(), "Invalid Build");
-		if(hUnit->canBuild(pPlot, ((BuildTypes)iData1), bTestVisible))
+		const bool bank = iData2 >= CvUnit::BANK_BUILD_TARGET;
+		if(bank) pPlot = hUnit->buildTarget(iData2);
+		if(pPlot && hUnit->canBuild(pPlot, ((BuildTypes)iData1), bTestVisible, true, bank))
 		{
 			return true;
 		}
@@ -1782,7 +1785,7 @@ void CvUnitMission::StartMission(UnitHandle hUnit)
 			else if(pkQueueData->eMissionType == CvTypes::getMISSION_BUILD())
 			{
 				// Gold cost for Improvement construction
-				kUnitOwner.GetTreasury()->ChangeGold(-(kUnitOwner.getBuildCost(hUnit->plot(), (BuildTypes)(hUnit->HeadMissionQueueNode()->iData1))));
+				kUnitOwner.GetTreasury()->ChangeGold(-(kUnitOwner.getBuildCost(hUnit->buildTarget(pkQueueData->iData2), (BuildTypes)(hUnit->HeadMissionQueueNode()->iData1))));
 
 				auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(hUnit.pointer()));
 				gDLL->GameplayUnitWork(pDllUnit.get(), (hUnit->HeadMissionQueueNode()->iData1));

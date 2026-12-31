@@ -221,7 +221,11 @@ public:
 	bool UnitMove(CvPlot* pPlot, bool bCombat, CvUnit* pCombatUnit, bool bEndMove = false);
 	int  UnitPathTo(int iX, int iY, int iFlags, int iPrevETA = -1, bool bBuildingRoute = false); // slewis'd the iPrevETA
 	bool UnitRoadTo(int iX, int iY, int iFlags);
-	bool UnitBuild(BuildTypes eBuild);
+	// Keep -1 and 0 (ordinary build missions) distinct from a tagged river plot index.
+	enum { BANK_BUILD_TARGET = 0x40000000 };
+	CvPlot* buildTarget(int data) const;
+	CvPlot* currentBuildTarget() const;
+	bool UnitBuild(BuildTypes eBuild, int data = -1);
 	bool canEnterTerritory(TeamTypes eTeam, bool bIgnoreRightOfPassage = false, bool bIsCity = false, bool bIsDeclareWarMove = false, PlayerTypes ePlotOwnerPlayer = NO_PLAYER) const;
 	bool canEnterTerrain(const CvPlot& pPlot, byte bMoveFlags = 0) const;
 	TeamTypes GetDeclareWarMove(const CvPlot& pPlot) const;
@@ -464,8 +468,8 @@ public:
 	int GetGreatPersonOneShotModifierFromCityStateUA() const;
 #endif
 
-	bool canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible = false, bool bTestGold = true) const;
-	bool build(BuildTypes eBuild);
+	bool canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible = false, bool bTestGold = true, bool fromBank = false) const;
+	bool build(BuildTypes eBuild, CvPlot* target = NULL);
 
 	bool canPromote(PromotionTypes ePromotion, int iLeaderUnitId) const;
 	void promote(PromotionTypes ePromotion, int iLeaderUnitId);

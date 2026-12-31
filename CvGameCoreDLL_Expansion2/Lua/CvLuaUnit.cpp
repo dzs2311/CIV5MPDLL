@@ -2056,7 +2056,7 @@ int CvLuaUnit::lCanBuild(lua_State* L)
 	const BuildTypes eBuild = (BuildTypes)lua_tointeger(L, 3);
 	const bool bTestVisible = luaL_optint(L, 4, 0);
 	const bool bTestGold = luaL_optint(L, 5, 1);
-	const bool bResult = pkUnit->canBuild(pkPlot, eBuild, bTestVisible, bTestGold);
+	const bool bResult = pkUnit->canBuild(pkPlot, eBuild, bTestVisible, bTestGold, luaL_optint(L, 6, 0) != 0);
 
 	lua_pushboolean(L, bResult);
 	return 1;
@@ -2529,6 +2529,12 @@ int CvLuaUnit::lGetBuildType(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 
+	if(luaL_optint(L, 2, 0) == 1)
+	{
+		const CvPlot* site = pkUnit->currentBuildTarget();
+		lua_pushinteger(L, site ? site->GetPlotIndex() : -1);
+		return 1;
+	}
 	const BuildTypes eResult = pkUnit->getBuildType();
 	lua_pushinteger(L, eResult);
 	return 1;

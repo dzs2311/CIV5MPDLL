@@ -709,6 +709,25 @@ int CorrectWeight(int iWeight)
 }
 
 /// Use the flavor settings to determine what the worker should do
+CvPlot* CvBuilderTaskingAI::RiverWorkPosition(CvUnit* worker, CvPlot* site)
+{
+	if(!site || !site->isGreatRiverWater() || worker->getDomainType() != DOMAIN_LAND || m_pPlayer->isHuman() ||
+		worker->atPlot(*site)) return site;
+	CvPlot* best = NULL;
+	int turns = MAX_INT;
+	for(int d = 0; d < NUM_DIRECTION_TYPES; ++d)
+	{
+		CvPlot* bank = plotDirection(site->getX(), site->getY(), (DirectionTypes)d);
+		if(!bank || bank->isNavalWater() || bank->isMountain() || bank->getOwner() != worker->getOwner() ||
+			m_pPlayer->IsPlotUnderImmediateThreat(*bank)) continue;
+		if(worker->atPlot(*bank)) return bank;
+		if(bank->getNumFriendlyUnitsOfType(worker) >= bank->getUnitLimit()) continue;
+		const int distance = TurnsToReachTarget(worker, bank);
+		if(distance < turns) { best = bank; turns = distance; }
+	}
+	return best;
+}
+
 bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDirectives, UINT uaDirectives, std::list<CvPlot*>& lPlayerPlots, bool bOnlyKeepBest, bool bOnlyEvaluateWorkersPlot, bool bLimit)
 {
 	// number of cities has changed mid-turn, so we need to re-evaluate what workers should do
@@ -903,7 +922,8 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 		if(iPlotDistance >= GC.getAI_HOMELAND_ESTIMATE_TURNS_DISTANCE())
 #endif
 		{
-			if(TurnsToReachTarget(pUnit, pTarget) == MAX_INT)
+			CvPlot* position = RiverWorkPosition(pUnit, pTarget);
+			if(!position || TurnsToReachTarget(pUnit, position) == MAX_INT)
 			{
 				// No path, need to pick a new directive
 				continue;

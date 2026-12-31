@@ -3355,20 +3355,26 @@ int CvPlot::getBuildTurnsLeft(BuildTypes eBuild, PlayerTypes ePlayer, int iNowEx
 	iNowBuildRate = iNowExtra;
 	iThenBuildRate = iThenExtra;
 
-	pUnitNode = headUnitNode();
-
-	while(pUnitNode != NULL)
+	const int directions = isGreatRiverWater() ? NUM_DIRECTION_TYPES : 0;
+	for(int d = -1; d < directions; ++d)
 	{
-		pLoopUnit = GetPlayerUnit(*pUnitNode);
-		pUnitNode = nextUnitNode(pUnitNode);
+		const CvPlot* source = d < 0 ? this : plotDirection(getX(), getY(), (DirectionTypes)d);
+		if(!source) continue;
+		pUnitNode = source->headUnitNode();
 
-		if(pLoopUnit && pLoopUnit->getBuildType() == eBuild)
+		while(pUnitNode != NULL)
 		{
-			if(pLoopUnit->canMove())
+			pLoopUnit = GetPlayerUnit(*pUnitNode);
+			pUnitNode = source->nextUnitNode(pUnitNode);
+
+			if(pLoopUnit && pLoopUnit->getBuildType() == eBuild && pLoopUnit->currentBuildTarget() == this)
 			{
-				iNowBuildRate += pLoopUnit->workRate(false, eBuild);
+				if(pLoopUnit->canMove())
+				{
+					iNowBuildRate += pLoopUnit->workRate(false, eBuild);
+				}
+				iThenBuildRate += pLoopUnit->workRate(true, eBuild);
 			}
-			iThenBuildRate += pLoopUnit->workRate(true, eBuild);
 		}
 	}
 
@@ -3407,20 +3413,26 @@ int CvPlot::getBuildTurnsTotal(BuildTypes eBuild, PlayerTypes ePlayer) const
 	int iBuildLeft = 0;
 	int iTurnsLeft = 0;
 
-	pUnitNode = headUnitNode();
-
-	while(pUnitNode != NULL)
+	const int directions = isGreatRiverWater() ? NUM_DIRECTION_TYPES : 0;
+	for(int d = -1; d < directions; ++d)
 	{
-		pLoopUnit = GetPlayerUnit(*pUnitNode);
-		pUnitNode = nextUnitNode(pUnitNode);
+		const CvPlot* source = d < 0 ? this : plotDirection(getX(), getY(), (DirectionTypes)d);
+		if(!source) continue;
+		pUnitNode = source->headUnitNode();
 
-		if(pLoopUnit && pLoopUnit->getBuildType() == eBuild)
+		while(pUnitNode != NULL)
 		{
-			if(pLoopUnit->canMove())
+			pLoopUnit = GetPlayerUnit(*pUnitNode);
+			pUnitNode = source->nextUnitNode(pUnitNode);
+
+			if(pLoopUnit && pLoopUnit->getBuildType() == eBuild && pLoopUnit->currentBuildTarget() == this)
 			{
-				iNowBuildRate += pLoopUnit->workRate(false, eBuild);
+				if(pLoopUnit->canMove())
+				{
+					iNowBuildRate += pLoopUnit->workRate(false, eBuild);
+				}
+				iThenBuildRate += pLoopUnit->workRate(true, eBuild);
 			}
-			iThenBuildRate += pLoopUnit->workRate(true, eBuild);
 		}
 	}
 
@@ -3814,7 +3826,7 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 		// A worker still on land cannot pass the on-site domain check until it embarks.
 		if(worker && worker->plot() != this && isEmbarkationWater() && !worker->isEmbarked())
 		{
-			if(!worker->CanEverEmbark() || (!worker->getUnitInfo().GetBuilds(build) && !worker->IsPromotionBuilds(build))) continue;
+			if(!worker->getUnitInfo().GetBuilds(build) && !worker->IsPromotionBuilds(build)) continue;
 			if(!GET_PLAYER(owner).canBuild(this, build)) continue;
 		}
 		else if(!(worker ? worker->canBuild(this, build) : GET_PLAYER(owner).canBuild(this, build))) continue;

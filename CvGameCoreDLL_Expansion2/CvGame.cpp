@@ -2958,7 +2958,8 @@ void CvGame::selectionListGameNetMessage(int eMessage, int iData2, int iData3, i
 				if(eMessage == GAMEMESSAGE_PUSH_MISSION)
 				{
 					MissionTypes eMission = (MissionTypes)iData2;
-					CvPlot* pPlot = GC.getMap().plot(iData3, iData4);
+					// Build parameters are an action and target tag, never movement coordinates.
+					CvPlot* pPlot = eMission == CvTypes::getMISSION_BUILD() ? NULL : GC.getMap().plot(iData3, iData4);
 					if(pPlot && pkSelectedUnit->CanSwapWithUnitHere(*pPlot) && eMission != CvTypes::getMISSION_ROUTE_TO())
 					{
 						gDLL->sendSwapUnits(pkSelectedUnit->GetID(), ((MissionTypes)iData2), iData3, iData4, iFlags, bShift);

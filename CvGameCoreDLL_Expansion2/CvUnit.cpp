@@ -13650,9 +13650,25 @@ bool CvUnit::blastTourism()
 }
 
 //	--------------------------------------------------------------------------------
-bool CvUnit::canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible, bool bTestGold) const
+CvPlot* CvUnit::buildTarget(int data) const
+{
+	if(data < BANK_BUILD_TARGET) return plot();
+	const int index = data - BANK_BUILD_TARGET;
+	if(index >= GC.getMap().numPlots()) return NULL;
+	CvPlot* target = GC.getMap().plotByIndex(index);
+	return target && target->isGreatRiverWater() && plot() && plot()->isAdjacent(target) ? target : NULL;
+}
+
+CvPlot* CvUnit::currentBuildTarget() const
+{
+	const MissionQueueNode* node = HeadMissionQueueNode();
+	return node && node->eMissionType == CvTypes::getMISSION_BUILD() ? buildTarget(node->iData2) : plot();
+}
+
+bool CvUnit::canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible, bool bTestGold, bool fromBank) const
 {
 	VALIDATE_OBJECT
+	if(!pPlot || eBuild < 0 || eBuild >= GC.getNumBuildInfos()) return false;
 	CvAssertMsg(eBuild < GC.getNumBuildInfos() && eBuild >= 0, "Index out of bounds");
 
 	if(!(m_pUnitInfo->GetBuilds(eBuild)) && !IsPromotionBuilds(eBuild)) 
@@ -13664,6 +13680,19 @@ bool CvUnit::canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible,
 	if (!pkBuildInfo)
 	{
 		return false;
+	}
+
+	if(fromBank)
+	{
+		const CvPlot* bank = plot();
+		if(!bank || bank->isNavalWater() || getDomainType() != DOMAIN_LAND || isEmbarked() ||
+			!bank->isAdjacent(pPlot) || !pPlot->isGreatRiverWater() || pPlot->isCity() ||
+			pPlot->getOwner() != getOwner() || !pPlot->isVisible(getTeam()) || pPlot->isVisibleEnemyUnit(getOwner()))
+			return false;
+		const ImprovementTypes type = pkBuildInfo->isRepair() ? pPlot->getImprovementType() : (ImprovementTypes)pkBuildInfo->getImprovement();
+		if(type == NO_IMPROVEMENT || (pkBuildInfo->isRepair() && !pPlot->IsImprovementPillaged())) return false;
+		const CvImprovementEntry* info = GC.getImprovementInfo(type);
+		if(!info || (!info->IsGreatRiverFerry() && !info->IsGreatRiverBridge())) return false;
 	}
 
 	// If prophet has started spreading religion, can't do other functions
@@ -13695,9 +13724,9 @@ bool CvUnit::canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible,
 #if defined(MOD_AI_SECONDARY_WORKERS)
 	bool bValidBuildPlot = pPlot->isValidDomainForAction(*this) ||
 		                  (pkBuildInfo->IsWater() && getDomainType() == DOMAIN_LAND && pPlot->isWater() && IsHasEmbarkAbility());
-	if(!bValidBuildPlot)
+	if(!fromBank && !bValidBuildPlot)
 #else
-	if(!pPlot->isValidDomainForAction(*this))
+	if(!fromBank && !pPlot->isValidDomainForAction(*this))
 #endif
 	{
 		return false;
@@ -13725,28 +13754,24 @@ bool CvUnit::canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible,
 	if(!bTestVisible)
 	{
 		// check for any other units working in this plot
-		pPlot = plot();
-		const IDInfo* pUnitNode = pPlot->headUnitNode();
-		const CvUnit* pLoopUnit = NULL;
-
-		while(pUnitNode != NULL)
+		const CvPlot* site = pPlot->isGreatRiverWater() ? pPlot : plot();
+		const int count = site->isGreatRiverWater() ? NUM_DIRECTION_TYPES : 0;
+		for(int d = -1; d < count; ++d)
 		{
-			pLoopUnit = ::getUnit(*pUnitNode);
-			pUnitNode = pPlot->nextUnitNode(pUnitNode);
-
-			if(pLoopUnit && pLoopUnit != this)
+			const CvPlot* source = d < 0 ? site : plotDirection(site->getX(), site->getY(), (DirectionTypes)d);
+			if(!source) continue;
+			for(const IDInfo* node = source->headUnitNode(); node; node = source->nextUnitNode(node))
 			{
-				if(pLoopUnit->IsWork() && pLoopUnit->getBuildType() != NO_BUILD)
-				{
-					if(pLoopUnit->getBuildType() != eBuild) return false;
-				}
+				const CvUnit* other = ::getUnit(*node);
+				if(other && other != this && other->IsWork() && other->getBuildType() != NO_BUILD &&
+					other->getBuildType() != eBuild && other->currentBuildTarget() == site) return false;
 			}
 		}
 	}
 
 #if defined(MOD_EVENTS_PLOT)
 	if (MOD_EVENTS_PLOT) {
-		if (GAMEEVENTINVOKE_TESTALL(GAMEEVENT_PlayerCanBuild, getOwner(), GetID(), getX(), getY(), eBuild) == GAMEEVENTRETURN_FALSE) {
+		if (GAMEEVENTINVOKE_TESTALL(GAMEEVENT_PlayerCanBuild, getOwner(), GetID(), pPlot->getX(), pPlot->getY(), eBuild) == GAMEEVENTRETURN_FALSE) {
 			return false;
 		}
 	}
@@ -13757,7 +13782,7 @@ bool CvUnit::canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible,
 
 //	--------------------------------------------------------------------------------
 // Returns true if build finished...
-bool CvUnit::build(BuildTypes eBuild)
+bool CvUnit::build(BuildTypes eBuild, CvPlot* target)
 {
 	VALIDATE_OBJECT
 	bool bFinished;
@@ -13770,10 +13795,10 @@ bool CvUnit::build(BuildTypes eBuild)
 	{
 		pkBuildInfo = GC.getBuildInfo(eBuild);
 	}
-	CvPlot* pPlot = plot();
+	CvPlot* pPlot = target ? target : plot();
 
 	// Don't test Gold
-	if(!canBuild(pPlot, eBuild, false, false))
+	if(!canBuild(pPlot, eBuild, false, false, pPlot != plot()))
 	{
 		return false;
 	}
@@ -13846,7 +13871,7 @@ bool CvUnit::build(BuildTypes eBuild)
 
 #if defined(MOD_EVENTS_PLOT)
 	if (MOD_EVENTS_PLOT) {
-		GAMEEVENTINVOKE_HOOK(GAMEEVENT_PlayerBuilding, getOwner(), GetID(), getX(), getY(), eBuild, (iStartedYet == 0), bFinished);
+		GAMEEVENTINVOKE_HOOK(GAMEEVENT_PlayerBuilding, getOwner(), GetID(), pPlot->getX(), pPlot->getY(), eBuild, (iStartedYet == 0), bFinished);
 	}
 #endif
 
@@ -13861,32 +13886,36 @@ bool CvUnit::build(BuildTypes eBuild)
 		if(pkBuildInfo)
 		{
 
-			IDInfo* pPlotUnitNode = pPlot->headUnitNode();
-
-			while (pPlotUnitNode != NULL)
+			// Release only workers on this project, including those on the opposite bank.
+			const int directions = pPlot->isGreatRiverWater() ? NUM_DIRECTION_TYPES : 0;
+			for(int d = -1; d < directions; ++d)
 			{
-				CvUnit* pLoopUnit = ::getUnit(*pPlotUnitNode);
-				pPlotUnitNode = pPlot->nextUnitNode(pPlotUnitNode);
-				if (pLoopUnit == this) {
-					continue;
-				}
-				if (pLoopUnit->getOwner() != getOwner())
+				CvPlot* source = d < 0 ? pPlot : plotDirection(pPlot->getX(), pPlot->getY(), (DirectionTypes)d);
+				if(!source) continue;
+				IDInfo* pPlotUnitNode = source->headUnitNode();
+				while (pPlotUnitNode != NULL)
 				{
-					continue;
-				}
-				if (pLoopUnit->IsWork() && pLoopUnit->getBuildType() == getBuildType()) {
-					auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
-					gDLL->GameplayUnitWork(pDllUnit.get(), -1);
-					if (pLoopUnit->m_unitMoveLocs.size() > 0)
-					{
-						pLoopUnit->PublishQueuedVisualizationMoves();
+					CvUnit* pLoopUnit = ::getUnit(*pPlotUnitNode);
+					pPlotUnitNode = source->nextUnitNode(pPlotUnitNode);
+					if (!pLoopUnit || pLoopUnit == this) {
+						continue;
 					}
-					//auto pMissionData = pLoopUnit->mission
-					CvUnitMission::DeleteMissionQueueNode(pLoopUnit, CvUnitMission::HeadMissionQueueNode(pLoopUnit->m_missionQueue));
+					if (pLoopUnit->getOwner() != getOwner())
+					{
+						continue;
+					}
+					if (pLoopUnit->IsWork() && pLoopUnit->getBuildType() == eBuild && pLoopUnit->currentBuildTarget() == pPlot) {
+						auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
+						gDLL->GameplayUnitWork(pDllUnit.get(), -1);
+						if (pLoopUnit->m_unitMoveLocs.size() > 0)
+						{
+							pLoopUnit->PublishQueuedVisualizationMoves();
+						}
+						CvUnitMission::DeleteMissionQueueNode(pLoopUnit, CvUnitMission::HeadMissionQueueNode(pLoopUnit->m_missionQueue));
+					}
 				}
-				
 			}
-		
+
 			ImprovementTypes eImprovement = NO_IMPROVEMENT;
 			RouteTypes eRoute = NO_ROUTE;
 
@@ -13999,7 +14028,7 @@ bool CvUnit::build(BuildTypes eBuild)
 
 #if defined(MOD_EVENTS_PLOT)
 		if (MOD_EVENTS_PLOT) {
-			GAMEEVENTINVOKE_HOOK(GAMEEVENT_PlayerBuilt, getOwner(), GetID(), getX(), getY(), eBuild);
+			GAMEEVENTINVOKE_HOOK(GAMEEVENT_PlayerBuilt, getOwner(), GetID(), pPlot->getX(), pPlot->getY(), eBuild);
 		}
 #endif
 	}
@@ -32205,7 +32234,7 @@ bool CvUnit::UnitRoadTo(int iX, int iY, int iFlags)
 
 //	--------------------------------------------------------------------------------
 // Returns true if build should continue...
-bool CvUnit::UnitBuild(BuildTypes eBuild)
+bool CvUnit::UnitBuild(BuildTypes eBuild, int data)
 {
 	VALIDATE_OBJECT
 	CvPlot* pPlot;
@@ -32216,8 +32245,8 @@ bool CvUnit::UnitBuild(BuildTypes eBuild)
 
 	bContinue = false;
 
-	pPlot = plot();
-	if(! pPlot)
+	pPlot = buildTarget(data);
+	if(!pPlot || eBuild < 0 || eBuild >= GC.getNumBuildInfos())
 	{
 		return false;
 	}
@@ -32245,14 +32274,14 @@ bool CvUnit::UnitBuild(BuildTypes eBuild)
 		}
 	}
 
-	CvAssertMsg(atPlot(*pPlot), "Unit is expected to be at pPlot");
+
 
 	// Don't check for Gold cost here (2nd false) because this function is called from continueMission... we spend the Gold then check to see if we can Build
-	if(canBuild(pPlot, eBuild, false, false))
+	if(canBuild(pPlot, eBuild, false, false, data >= BANK_BUILD_TARGET))
 	{
 		bContinue = true;
 
-		if(build(eBuild))
+		if(build(eBuild, pPlot))
 		{
 			bContinue = false;
 		}
