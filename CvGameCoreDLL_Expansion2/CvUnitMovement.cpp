@@ -141,6 +141,14 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 		iMovementCost += kUnitTeam.getRouteChange(eToRoute) + pUnit->getRouteMovementChanges(eToRoute);
 		iRouteCost = std::max(iFromMovementCost,iMovementCost);
 		iRouteFlatCost = std::max(iFromFlatMovementCost * iBaseMoves, iFlatMovementCost * iBaseMoves);
+		// Stone and later spans move road traffic faster, without granting rail connectivity.
+		if(pUnit->getDomainType() == DOMAIN_LAND && (eFromRoute == ROUTE_ROAD || eToRoute == ROUTE_ROAD) &&
+			((pFromPlot->isGreatRiverWater() && pFromPlot->riverBridgeLevel() >= 2) ||
+			 (pToPlot->isGreatRiverWater() && pToPlot->riverBridgeLevel() >= 2)))
+		{
+			iRouteCost = (3 * iRouteCost + 3) / 4;
+			iRouteFlatCost = (3 * iRouteFlatCost + 3) / 4;
+		}
 	}
 	else if((MOD_TRAIT_WOOD_AS_ROAD_SP || pUnit->getOwner() == pToPlot->getOwner()) && (ePlotFeature == FEATURE_FOREST || ePlotFeature == FEATURE_JUNGLE) && pTraits->IsMoveFriendlyWoodsAsRoad())
 	{

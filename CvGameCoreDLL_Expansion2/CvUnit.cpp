@@ -13832,7 +13832,10 @@ bool CvUnit::build(BuildTypes eBuild, CvPlot* target)
 			if(pPlot->getImprovementType() != NO_IMPROVEMENT)
 			{
 				CvImprovementEntry *pkImprovementEntry = GC.getImprovementInfo(eImprovement);
-				if (!pkImprovementEntry || !pkImprovementEntry->IsRequiresImprovement())
+				// Keep a working crossing until its replacement is complete.
+				const bool crossingUpgrade = pkImprovementEntry && pkImprovementEntry->IsGreatRiverBridge() &&
+					(pPlot->hasGreatRiverBridge() || pPlot->hasGreatRiverFerry());
+				if (!crossingUpgrade && (!pkImprovementEntry || !pkImprovementEntry->IsRequiresImprovement()))
 				{
 					pPlot->setImprovementType(NO_IMPROVEMENT);
 				}

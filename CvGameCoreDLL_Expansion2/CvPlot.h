@@ -543,6 +543,7 @@ public:
 	bool isEmbarkationWater() const { return (isWater() || isBigRiver()) && !IsAllowsWalkWater(); }
 	bool hasGreatRiverFerry() const;
 	bool hasGreatRiverBridge() const;
+	int riverBridgeLevel() const;
 	BuildTypes plannedRiverCrossing(PlayerTypes owner, bool bridge, const CvUnit* worker = NULL) const;
 	RouteTypes networkRoute(TeamTypes team) const;
 
