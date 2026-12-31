@@ -1,4 +1,5 @@
 #include "srv_river_houses.h"
+#include "c5r/landmarks/river_motion.h"
 #include <cstdio>
 
 using namespace srvmodels::riverhouses;
@@ -17,6 +18,12 @@ int main()
         style.scale[i] = 1;
     }
     unsigned errors = 0;
+    using c5r::landmarks::river_motion::crossing;
+    for (double t : {0., .5, 2.5, 5., 5.5, 7.5, 10.}) {
+        const auto pos = crossing({0,0,2,1}, {0,-.03f,0,0}, 3, 10, t);
+        const float expected = t <= .5 || t == 10 ? -3.f : (t >= 5 && t <= 5.5 ? 3.f : 0.f);
+        if (pos.x != 0 || std::abs(pos.y-expected) > .0001f || pos.z != 2 || pos.w != 1) ++errors;
+    }
     for (unsigned count : {1u, 2u, 3u, 8u}) for (bool reverse : {false, true}) {
         ModelScene scene;
         Poses poses;
@@ -38,6 +45,8 @@ int main()
         for (const auto& item : scene.items) {
             if (item.file != 1) continue;
             boats[item.target] += item.instanceCount;
+            if (item.ferryTravel <= 0 || item.ferryPeriod <= 0 ||
+                item.ferryTravel + scene.rows[item.instRow+1].x*110.f >= 7.f) ++errors;
             if (item.material != Material::Instanced || item.part != 0 ||
                 item.tapDraw != 10 + item.target || item.instanceCount != 2) ++errors;
         }

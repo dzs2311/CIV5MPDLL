@@ -23,6 +23,7 @@
 #include "c5r/landmarks/library.h"
 #include "c5r/landmarks/tap.h"
 #include "c5r/status.h"
+#include "c5r/landmarks/river_motion.h"
 
 namespace c5r { namespace gamefs { class GameFiles; } }
 
@@ -95,6 +96,7 @@ struct ViewInput {
     // Optional (the harness): a second target of R32_UINT that receives 1 + the item index of every pixel an item
     // wrote last, drawn after the colour pass with depth equal (the per-object compare).
     ID3D11RenderTargetView* idRtv = nullptr;
+    double riverSeconds = -1;
 };
 
 // The PS's environment and frame textures: t2-t4 by identity (TapDraw::env), t5-t9 per frame. A draw whose env
@@ -200,6 +202,8 @@ public:
     uint64_t gpuBytes() const { return gpuBytes_; }
 private:
     struct FileGpu {
+        std::vector<river_motion::Strip> flags;
+        int64_t flagTick = -1;
         ID3D11Buffer* vb = nullptr;
         ID3D11Buffer* skinVb = nullptr;
         ID3D11Buffer* ib = nullptr;
@@ -243,7 +247,7 @@ private:
                         bool ids, DrawReport& rep, Bound& b);
     // ticket 4884: the frame's row block and constants written into buffers kept from pass to pass (dynamic, written
     // with WRITE_DISCARD) instead of new immutable buffers per pass; each constant buffer has its constant's exact size
-    Status uploadFrame(ID3D11DeviceContext* ctx, const ModelScene& scene);
+    Status uploadFrame(ID3D11DeviceContext* ctx, const ModelScene& scene, double seconds = -1);
     ID3D11Buffer* rowsBuf_ = nullptr;
     size_t rowsCap_ = 0;
     ID3D11Buffer* curRows_ = nullptr;          // the pass's row block (null: the scene has no rows)

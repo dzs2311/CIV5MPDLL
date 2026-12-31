@@ -97,7 +97,7 @@ struct Houses
 		resources.insert(index);
 	}
 	void appendBoats(ModelScene& s, DrawItem item, const Pose& pose, Float4 origin,
-	                 float x, float y, const std::vector<bool>& prepared) const
+	                 float x, float y, float stretch, const std::vector<bool>& prepared) const
 	{
 		int slot=(std::min)(3,pose.era);
 		while(slot>=0 && (boats[slot]<0 || !prepared[boats[slot]])) --slot;
@@ -106,7 +106,11 @@ struct Houses
 		static const float length[]={220.f,175.f,316.f,373.f};
 		static const float centerY[]={-1.1f,-11.f,-.25f,-6.8f};
 		const float size=(std::min)(11.f,pose.width*.51f);
-		const float scale=size/length[slot];
+		// Ramps end at local +/-7. Leave space for the hull at both stops.
+		const float crossingSize=(std::min)(size,(std::min)(9.f,stretch*8.f));
+		static const float periods[]={13,12,10,9};
+		item.ferryPeriod=periods[slot];
+		item.ferryTravel=(std::max)(0.f,7.f*stretch-crossingSize*.5f-.15f);
 		item.file=(uint32_t)boats[slot];
 		item.part=0;
 		item.instRow=(uint32_t)s.rows.size();
@@ -115,6 +119,7 @@ struct Houses
 		{
 			// One crossing along the ramp axis, one alongside the +X landing
 			// on its open side (the port occupies the opposite side).
+			const float scale=(moored ? size : crossingSize)/length[slot];
 			const float dx=moored ? -y : x, dy=moored ? x : y;
 			const float u=moored ? pose.width*.5f-size*.43f : 0.f;
 			const float v=moored ? -5.f-size*.5f : 0.f;
@@ -164,7 +169,7 @@ struct Houses
 				// Keep houses square, even where the placer stretches the bridge.
 				// Leave the central approach and the stockade's wider palisades clear.
 				const Pose& pose=width->second;
-				if(type->ferry) appendBoats(s,item,pose,origin,x,y,prepared);
+				if(type->ferry) appendBoats(s,item,pose,origin,x,y,len,prepared);
 				const float edge = type->edge;
 				float quaySetback = 11.8f;
 				int slot=(std::min)(3,pose.era);

@@ -622,9 +622,11 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
             return s;
         }
         s = makeBuffer(dev_, b->indices.data(), b->indices.size(), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, &g.ib);
+        if (s.ok() && lib_->files()[file].layout.form == VertexForm::Half20)
+            g.flags = river_motion::flags(lib_->files()[file].gr2, b->vertices);
         if (s.ok() && !b->vertices.empty())
             s = makeBuffer(dev_, b->vertices.data(), b->vertices.size(), D3D11_BIND_VERTEX_BUFFER,
-                           D3D11_USAGE_IMMUTABLE, &g.vb);
+                           g.flags.empty() ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT, &g.vb);
         if (s.ok() && !b->skinnedVertices.empty())
             s = makeBuffer(dev_, b->skinnedVertices.data(), b->skinnedVertices.size(), D3D11_BIND_VERTEX_BUFFER,
                            D3D11_USAGE_IMMUTABLE, &g.skinVb);
@@ -801,12 +803,21 @@ struct ModelRenderer::Bound {
     }
 };
 
-Status ModelRenderer::uploadFrame(ID3D11DeviceContext* ctx, const ModelScene& scene) {
+Status ModelRenderer::uploadFrame(ID3D11DeviceContext* ctx, const ModelScene& scene, double seconds) {
     curRows_ = nullptr;
     auto write = [&](ID3D11Buffer* b, const void* p, size_t n) -> Status {
         D3D11_MAPPED_SUBRESOURCE ms;
         if (FAILED(ctx->Map(b, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return Status::fail(Err::Device, "Map of the frame's rows");
         std::memcpy(ms.pData, p, n);
+        if (seconds >= 0 && b == rowsBuf_) {
+            for (const auto& it : scene.items) {
+                const size_t row = it.instRow;
+                if (!(it.ferryTravel > 0) || row+3 >= scene.rows.size()) continue;
+                const auto pos = river_motion::crossing(scene.rows[row+3], scene.rows[row+1],
+                                                        it.ferryTravel, it.ferryPeriod, seconds);
+                std::memcpy(static_cast<uint8_t*>(ms.pData)+(row+3)*sizeof(Float4), &pos, sizeof pos);
+            }
+        }
         ctx->Unmap(b, 0);
         return Status::Ok();
     };
@@ -889,7 +900,7 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
                                 const EnvInput& env, bool ids, DrawReport& rep) {
     // The frame's row block on the device: slot 1 of materials 4 / 5 (stride 64 from instRow) and t27 of material 6.
     const int64_t q0 = qpcNow();
-    C5R_TRY(uploadFrame(ctx, scene));
+    C5R_TRY(uploadFrame(ctx, scene, view.riverSeconds));
     ID3D11Buffer* const rows = curRows_;
     const std::vector<ID3D11Buffer*>& consts = constBufs_;
     const int64_t q1 = qpcNow();
@@ -933,6 +944,18 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             if (!ids) ++rep.bufferFailed;
             skip("buffers of " + mf.gr2);
             continue;
+        }
+        if (!g->flags.empty() && view.riverSeconds >= 0) {
+            const auto tick = static_cast<int64_t>(view.riverSeconds*30);
+            if (tick != g->flagTick) {
+                g->flagTick = tick;
+                for (auto& strip : g->flags) {
+                    strip.wave(view.riverSeconds);
+                    const UINT start = strip.first*20;
+                    D3D11_BOX box = {start,0,0,start+static_cast<UINT>(strip.data.size()),1,1};
+                    ctx->UpdateSubresource(g->vb,0,&box,strip.data.data(),0,0);
+                }
+            }
         }
         const std::array<ID3D11ShaderResourceView*, 2>& t01 = partTextures(it.file, mf, it.part);
         if ((!part.t0.empty() && !t01[0]) || (!part.t1.empty() && !t01[1]))

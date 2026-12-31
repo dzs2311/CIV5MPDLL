@@ -830,6 +830,7 @@ public:
 		if((m_scene.items.empty() && m_scene.cpuItems.empty() && !kept) || target < 0)
 			return c5r::Status::Ok();
 		ViewInput v;
+		if(m_greatriverFacilities) v.riverSeconds = QpcToMs(Qpc()) * .001;
 		v.pass = pass ? DrawPass::Reflection : DrawPass::Scene;
 		v.target = (uint32_t)target;
 		v.rtv = rtv;
@@ -1639,7 +1640,10 @@ private:
 				p.cpuItem = c->second;
 			}
 			else
+				{
 				p.item = s.items[index];
+				if(inst != 0) p.item.ferryTravel = 0;
+			}
 			for(int k = 0; k < 4; ++k)
 				p.rows[k] = s.rows[r0 + (size_t)k];
 			p.vs = pooledConst(s, vs, local);
