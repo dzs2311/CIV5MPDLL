@@ -3861,7 +3861,7 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 	if(!isGreatRiverWater() || getOwner() != owner || isCity() || owner == NO_PLAYER)
 		return NO_BUILD;
 
-	const bool rail = GetBuilderAIScratchPadTurn() == GC.getGame().getGameTurn() &&
+	bool rail = GetBuilderAIScratchPadTurn() == GC.getGame().getGameTurn() &&
 		GetBuilderAIScratchPadPlayer() == owner && GetBuilderAIScratchPadRoute() == ROUTE_RAILROAD;
 	bool threatened = false;
 	// Only evaluate known threats for real workers, never during hypothetical route searches.
@@ -3885,9 +3885,6 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 		const CvImprovementEntry* info = GC.getImprovementInfo(current);
 		if(!info || (!info->IsGreatRiverBridge() && !info->IsGreatRiverFerry())) return NO_BUILD;
 		if(!repair && !bridge) return NO_BUILD;
-		if(!repair && info->IsGreatRiverBridge() &&
-			!(threatened && RiverBridgeTier(current) > 0) &&
-			(!rail || abs(RiverBridgeTier(current)) >= 3)) return NO_BUILD;
 		if(repair && bridge != info->IsGreatRiverBridge()) return NO_BUILD;
 	}
 
@@ -3899,11 +3896,21 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 		if(d >= NUM_DIRECTION_TYPES / 2 || a->isNavalWater() || a->isMountain() || a->getOwner() != owner) continue;
 		const CvPlot* b = plotDirection(getX(), getY(), (DirectionTypes)(d + NUM_DIRECTION_TYPES / 2));
 		if(!b || b->isNavalWater() || b->isMountain() || b->getOwner() != owner) continue;
+		// A completed railway on both banks can outlive the turn-local
+		// connection plan. Upgrade the missing span without founding a new site.
+		if(worker && bridge && !repair && hasGreatRiverBridge() && !rail)
+		{
+			const TeamTypes team = GET_PLAYER(owner).getTeam();
+			rail = a->networkRoute(team) == ROUTE_RAILROAD && b->networkRoute(team) == ROUTE_RAILROAD;
+		}
 		if(bridge || ((a->isCity() || a->networkRoute(GET_PLAYER(owner).getTeam()) != NO_ROUTE) &&
 		              (b->isCity() || b->networkRoute(GET_PLAYER(owner).getTeam()) != NO_ROUTE)))
 			banks = true;
 	}
 	if(!banks && !repair) return NO_BUILD;
+	const int oldTier = RiverBridgeTier(current);
+	const bool needRail = rail && abs(oldTier) < 3;
+	if(!repair && oldTier && !needRail && !(threatened && oldTier > 0)) return NO_BUILD;
 
 	BuildTypes choice = NO_BUILD;
 	int bestRank = INT_MAX;
@@ -3927,10 +3934,9 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 			{
 				const int tier = RiverBridgeTier(type);
 				if(worker && rail && abs(tier) < 3) continue;
-				const int oldTier = RiverBridgeTier(current);
 				if(oldTier * tier < 0 && !(threatened && tier == -oldTier && tier < 0)) continue;
 				// Keep military spans after peace. A rail request takes priority over conversion.
-				if(oldTier && !rail && tier != -oldTier && !getBuildProgress(build)) continue;
+				if(oldTier && !needRail && tier != -oldTier && !getBuildProgress(build)) continue;
 				rank = abs(tier) + ((tier < 0) != threatened ? 4 : 0);
 			}
 		}

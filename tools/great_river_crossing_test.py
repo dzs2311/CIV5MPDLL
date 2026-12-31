@@ -72,6 +72,8 @@ int main(){
  assert(plan()==1);sites[1].enemy=true;assert(plan()==2);
  sites[1].visible=false;assert(plan()==1);sites[1].visible=true;
  p.type=1;assert(plan()==2);p.type=2;assert(plan()==-1);sites[1].enemy=false;assert(plan()==-1);
+ sites[1].road=2;assert(plan()==-1);sites[4].road=2;assert(plan()==6);
+ sites[4].team=1;assert(plan()==-1);sites[4].team=0;sites[1].road=sites[4].road=-1;
  p.route=2;assert(plan()==6);p.type=1;assert(plan()==5);p.hit=true;assert(plan()==9);p.hit=false;
  assert(gold()==0);sites[1].road=1;assert(gold()==0);sites[4].road=1;assert(gold()==100);
  p.capital=true;assert(gold()==300);
