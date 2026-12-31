@@ -27,7 +27,8 @@ namespace srvunits {
 // Statuses after kFrameFailed were added by 4454 (2026-11-15, note 10): every input the scene cannot map is named.
 enum class Status : uint8_t
 {
-	kPrecheckFailed = 0,   // a pre-check entry not Ok, the module's open failing, the database unreadable: D125's route
+	kPrecheckFailed = 0,   // a pre-check entry not Ok, the module's open failing, the database unreadable: the unit path
+	                       // becomes unavailable; the host logs it and continues (bad art rows alone do not fail the path)
 	kUnitRefused,          // prepare gave a unit a status other than Ok: that unit not drawn this frame
 	kColourUnknown,        // a player's colour index has no PlayerColors row: that player's units not drawn
 	kFeedOutOfOrder,       // a unit event's seq not above the last taken, a path index outside the batch, a table record
@@ -46,7 +47,7 @@ enum class Status : uint8_t
 	kAnimFailed,           // (4456) the controller gave a unit a status other than Ok (unit-controller.md 5): no program, so
 	                       // the module refuses its figures and it is not drawn; counted once per episode of the unit
 	kAnimUnavailable,      // (4456) the controller cannot open on the database (string databases, bridge tables, Builds) or
-	                       // refused a frame: D125's route at start (as PrecheckFailed), never figures of our choosing
+	                       // refused a frame: the unit path becomes unavailable (logged, not fatal); never figures of our choosing
 	kCount
 };
 const char* statusName(Status s);

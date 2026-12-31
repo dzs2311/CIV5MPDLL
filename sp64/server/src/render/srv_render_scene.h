@@ -523,11 +523,11 @@ public:
 	}
 	srvunits::SceneUnits* units() { return m_units.get(); }
 	// 0040's readiness signal (note 8): the unit scene on, its pre-check passed, the module open, the table taken, the last
-	// frame Ok, no D125 failure. Issue 4753: the mode word's writer (m_unitsMode) reads it after each drawn frame and in
+	// frame Ok, no unit-path failure. Issue 4753: the mode word's writer (m_unitsMode) reads it after each drawn frame and in
 	// every poll().
 	bool unitsReady() const { return m_units && m_units->ready(); }
-	// The unit scene's D125 failure (PrecheckFailed, AnimUnavailable) or, issue 4753, a readiness lost in play beyond
-	// render_units_ready_hold_ms (the mode writer's); the host's UnitsFatalStep takes either once.
+	// The unit scene's failure (PrecheckFailed, AnimUnavailable) or, issue 4753, a readiness lost in play beyond
+	// render_units_ready_hold_ms (the mode writer's); the host's UnitsFatalStep logs either once and continues.
 	bool unitsFailed(std::string& why) const
 	{
 		if(m_units && m_units->failed(why))

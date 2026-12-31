@@ -268,7 +268,8 @@ public:
 	// The readiness for 0040's mode word (note section 8): the pre-check passed, the module open, the table taken after
 	// the current load, the last prepare / draw a frame-level Ok, no D125 failure.
 	virtual bool ready() const = 0;
-	// True once a failure of D125's route happened (PrecheckFailed); why = the text for HostConfig::fatal.
+	// True once the unit path became unavailable (PrecheckFailed / AnimUnavailable / an open or database failure);
+	// why = the text for the host's log line. This is not fatal: the host logs it and continues without the unit path.
 	virtual bool failed(std::string& why) const = 0;
 	// A fade is running: the next frame differs even without a feed change.
 	virtual bool animating() const = 0;
@@ -288,8 +289,7 @@ std::unique_ptr<SceneUnits> MakeSceneUnits(const UnitsOptions& o);
 // registered its own factory). It turns the DLL side's unit writers on (SrvFeed::SetUnitsEnabled(true)).
 std::unique_ptr<SceneUnits> MakeSceneUnitsLive(const UnitsOptions& o);
 
-// D125's route for a unit pre-check failure (note section 10, PrecheckFailed): beside ShadowFatalStep in the host's loop.
-const int kUnitsFatalExitCode = 5;
+// Unit-path failures are logged by the host's UnitsFatalStep and do not end the server (unlike the other paths).
 
 // ---- The fog filter of the drawn list (issue 4463; one rule for the server and unitfeed since issue 4470) --------------
 // unit-server-scene.md 12.1 [L]: the EXE does not draw another team's unit on a plot the active team does not see.

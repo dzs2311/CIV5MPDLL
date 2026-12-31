@@ -3134,17 +3134,14 @@ void ShadowFatalStep(Scene& s, void (*fatal)(int code, const char* why), bool& d
 
 void UnitsFatalStep(Scene& s, void (*fatal)(int code, const char* why), bool& done)
 {
+	(void)fatal;
 	std::string why;
 	if(done || !s.unitsFailed(why))
 		return;
 	done = true;
-	if(fatal)
-	{
-		RNote("units: the 64-bit path cannot go on: %s; the server ends (exit code %d)", why.c_str(), srvunits::kUnitsFatalExitCode);
-		fatal(srvunits::kUnitsFatalExitCode, why.c_str());
-	}
-	else
-		RNote("units: %s; no fatal hook (HostConfig::fatal): the server draws on without units", why.c_str());
+	// Unit rendering is the only subsystem that may not end the game: a missing/broken unit art row or a unit-path
+	// failure is reported here and the server continues without its unit path (the other paths keep drawing).
+	RNote("units: the server's unit path is unavailable: %s; the server continues without server-drawn units", why.c_str());
 }
 
 void ModelsFatalStep(Scene& s, void (*fatal)(int code, const char* why), bool& done)

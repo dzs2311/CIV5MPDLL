@@ -23,7 +23,7 @@
 //   - A readiness lost while the bit was 1 (breakdown 1.5, O5): the bit is cleared at once and readyLossTotal counted. Back
 //     within holdMs (server.cfg render_units_ready_hold_ms; the compositor's hold has no time limit, unit-draw-filter.md
 //     2.4): counted and LOUD, the bit set again at that ready frame. Not back within holdMs: failed() is true from then on
-//     with the text for HostConfig::fatal(5, ...); the host's UnitsFatalStep takes it once (D125's route, D118). A load
+//     with the text for the host's log line; the host's UnitsFatalStep logs it once and continues (not fatal). A load
 //     that begins during a loss ends the loss (counted, LOUD, not fatal).
 //     Ticket 0641 (2026-11-21): holdMs counts STEP TIME, the models' rule (cities/srv_models_mode.h): every onPoll and
 //     onFrame is a step that adds the wall time since the previous step, at most kUnitsStepGapMs (250 ms, ticket 4730's

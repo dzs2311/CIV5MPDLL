@@ -1282,7 +1282,7 @@ bool CasePrecheckPassAndDraw()
 
 
 // Issue 4460 (MC ruling 2026-11-16): the stock Assyrian siege tower names a clip no package ships; the scene's pre-check
-// passes with one ClipMissingInInstall warning counted in its line (the D125 route stays for real faults: precheck_fail_route).
+// passes with one ClipMissingInInstall warning counted in its line (bad art rows are tolerated: precheck_bad_rows_continue).
 EnvOpener TestEnvSiege()
 {
 	return [=](const std::wstring&, Env& out, std::string& why) {
@@ -1337,45 +1337,46 @@ bool CasePrecheckClipMissingInInstall()
 	return true;
 }
 
-bool CasePrecheckFailRoute()
+// Bad art rows are tolerated: they are logged and only the units of those rows are refused when drawn; the rest of the
+// unit scene continues and no unit-path failure ends the server (UnitsFatalStep logs it and lets the server draw on).
+bool CasePrecheckBadRowsContinue()
 {
 	Host h(TestEnv(true));
 	h.u->poll();
 	h.probe->waitPrecheck();
 	std::string why;
-	EXPECT(h.u->failed(why) && !h.probe->precheckPassed());
-	EXPECT(why.find("pre-check: 1 of ") != std::string::npos && why.find("art rows failed: UNIT_NOART") != std::string::npos);
-	EXPECT(LogCount("LOUD: units: PrecheckFailed: pre-check: 1 of ") == 1);
-	EXPECT(h.probe->core().counters().byStatus[(int)Status::kPrecheckFailed] == 1);
-	// D125's route: UnitsFatalStep -> HostConfig::fatal(5, why) once
-	static int s_code = -1, s_calls = 0;
-	static std::string s_why;
-	s_code = -1;
-	s_calls = 0;
-	srvrender::Scene scene;
-	scene.setUnits(std::move(h.u));
-	EXPECT(!scene.unitsReady());
-	bool done = false;
-	auto fatal = [](int code, const char* w) {
-		s_code = code;
-		s_why = w;
-		s_calls++;
-	};
-	srvrender::UnitsFatalStep(scene, fatal, done);
-	srvrender::UnitsFatalStep(scene, fatal, done);
-	EXPECT(done && s_calls == 1 && s_code == 5 && s_why.find("art rows failed") != std::string::npos);
-	// no draws after a failure
-	FakePort& port = h.port;
-	(void)port;
+	EXPECT(!h.u->failed(why) && h.probe->precheckPassed());
+	EXPECT(h.probe->precheckEntries() >= 3);
+	EXPECT(LogCount("units: pre-check: UNIT_NOART ") == 1);
+	EXPECT(LogCount("art rows, 1 failed") == 1);
+	EXPECT(LogCount("LOUD: units: pre-check: 1 of ") == 1);
+	EXPECT(LogCount("continuing without these art rows") == 1);
+	EXPECT(h.probe->core().counters().byStatus[(int)Status::kPrecheckFailed] == 0);
+	// the good warrior draws; the bad-art unit is refused by prepare and counted, without a failure of the scene
+	h.port.units = {Rec(0, 1001, 7, 22, 2, cu::kFlagVisible, 0, 100, 1),
+	                Rec(0, 1002, 9, 23, 2, cu::kFlagVisible, 0, 100, 2)};
+	h.u->feed(BatchOf({Ev(1, SrvFeed::kUnitCreated, 0, 1001, 7, 0, 22),
+	                   Ev(2, SrvFeed::kUnitCreated, 0, 1002, 9, 0, 23)}));
+	h.u->setDevice(g_dev);
 	Target t;
 	const c5r::heightfield::HeightGrid g = Grid();
-	scene.units()->setDevice(g_dev);
-	scene.units()->drawScene(g_ctx, t.rtv, t.dsv, t.w, t.h, LookAt(100, 100), &g);
-	EXPECT(t.covered() == 0);
-	// no fatal hook: LOUD only
-	bool done2 = false;
-	srvrender::UnitsFatalStep(scene, nullptr, done2);
-	EXPECT(done2 && s_calls == 1);
+	float cx = 0, cy = 0;
+	EXPECT(cu::plotCentre(g, 2, 2, cx, cy).ok());
+	const UnitsCamera cam = LookAt(cx, cy);
+	h.u->drawScene(g_ctx, t.rtv, t.dsv, t.w, t.h, cam, &g);
+	EXPECT(h.u->ready() && !h.u->failed(why));
+	EXPECT(h.probe->core().counters().byStatus[(int)Status::kUnitRefused] == 1);
+	EXPECT(LogCount("LOUD: units: UnitRefused: unit (0, 1002) UNIT_NOART") == 1);
+	EXPECT(t.covered() > 50);
+	// a fresh Scene with no unit failure must not invoke the fatal hook
+	static int s_calls = 0;
+	s_calls = 0;
+	auto fatal = [](int, const char*) { ++s_calls; };
+	srvrender::Scene scene;
+	scene.setUnits(std::move(h.u));
+	bool done = false;
+	srvrender::UnitsFatalStep(scene, fatal, done);
+	EXPECT(!done && s_calls == 0);
 	return true;
 }
 
@@ -1391,6 +1392,17 @@ bool CaseDatabaseUnreadable()
 	Host h2(TestEnv(false, true));
 	h2.u->poll();
 	EXPECT(h2.u->failed(why) && why.find("pre-check: the art tables: ") != std::string::npos);
+	// a module-level unit failure is logged by the host but does not end the server (no fatal hook call)
+	srvrender::Scene scene;
+	scene.setUnits(std::move(h.u));
+	static int s_calls = 0;
+	s_calls = 0;
+	auto fatal = [](int, const char*) { ++s_calls; };
+	bool done = false;
+	srvrender::UnitsFatalStep(scene, fatal, done);
+	srvrender::UnitsFatalStep(scene, fatal, done);
+	EXPECT(done && s_calls == 0);
+	// The "unit path is unavailable ... server continues" line goes to the render log (RNote), not the units log.
 	return true;
 }
 
@@ -4478,7 +4490,7 @@ const Case kCases[] = {
     {"table_file", CaseTableFile, false},
     {"switch", CaseSwitch, false},
     {"precheck_pass_draw", CasePrecheckPassAndDraw, true},
-    {"precheck_fail_route", CasePrecheckFailRoute, true},
+	{"precheck_bad_rows_continue", CasePrecheckBadRowsContinue, true},
     {"precheck_clip_missing_in_install", CasePrecheckClipMissingInInstall, true},
     {"database_unreadable", CaseDatabaseUnreadable, true},
     {"unit_refused", CaseUnitRefused, true},

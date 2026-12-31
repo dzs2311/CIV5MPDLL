@@ -1384,8 +1384,10 @@ void UnitsHost::evaluate()
 	say(line);
 	if(bad)
 	{
-		fail("pre-check: " + std::to_string(bad) + " of " + std::to_string(p->out.size()) + " art rows failed: " + first);
-		return;
+		// Tolerant pre-check: a bad art row only refuses that row's units when they are drawn; the other rows and the
+		// rest of the scene continue. (The row failures were already logged above and in the summary line.)
+		say("LOUD: units: pre-check: " + std::to_string(bad) + " of " + std::to_string(p->out.size()) +
+		    " art rows failed; continuing without these art rows (each is refused when its unit is drawn): " + first);
 	}
 	if(p->out.empty())
 	{
