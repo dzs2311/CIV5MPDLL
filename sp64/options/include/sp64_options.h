@@ -217,6 +217,10 @@ kServerGreatRiverFacilities = 47,
 // (default: the stock trilinear sampling); 1..16 = D3D11 anisotropic filtering with that many samples (8 or 16
 // recommended). Consumer: server/src/render (units and the landmark/city models); see SrvOptions().ModelAnisotropy().
 	kModelAnisotropy = 48,
+// id 49 (SSAA, MPDLL renderer): super sampling of the server-drawn world. 0 = off (default: output-size targets);
+// 1 = 1.5x per axis (about 2.25x pixels); 2 = 2x per axis (about 4x pixels). Consumer: the render host's internal
+// targets + downsample; see SrvOptions().SSAA().
+	kSSAA = 49,
 	kCount
 };
 
@@ -383,6 +387,7 @@ struct Options
 	int ServerLandmarks() const { return value[kServerLandmarks]; }              // 0 = off, 1 = on
 	int ServerGreatRiverFacilities() const { return value[kServerGreatRiverFacilities]; }   // 0 = off, 1 = on
 	int ModelAnisotropy() const { return value[kModelAnisotropy]; }              // 0 = off, 1..16 = AF samples
+	int SSAA() const { return value[kSSAA]; }                                    // 0 = off, 1 = 1.5x, 2 = 2x
 	int GameEventsOneCrossing() const { return value[kGameEventsOneCrossing]; }  // 0 = off, 1 = on
 	int HiddenEmbarks() const { return value[kHiddenEmbarks]; }                  // 0 = off, 1 = on
 	int ServerCombat() const { return value[kServerCombat]; }                    // 0 = off, 1 = on (with ServerUnits 1)

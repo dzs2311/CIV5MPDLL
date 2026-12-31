@@ -4,6 +4,7 @@
 #include "srv_render_common.h"
 #include "srv_render_host.h"
 #include "srv_render_scene.h"
+#include "srv_ssaa.h"
 #include "srv_v3_sink.h"
 #include "srv_residency_source.h"
 #include "srv_scene_recorder.h"   // epic 0301, issue 3904
@@ -407,6 +408,9 @@ struct Host
 	std::unique_ptr<vpframe::FrameSink> sink;
 	V3Sink* v3 = nullptr;   // the v3 sink's extras (test dump, overwritten / skipped counters); everything else via FrameSink
 	Scene scene;
+	Ssaa ssaa;
+	uint32_t ssaaLogW = 0, ssaaLogH = 0, ssaaLogMode = 0;
+	bool ssaaFailLogged = false;
 	// counters (read by HostSummary from another thread after the stop; plain values)
 	volatile LONG state = 0;
 	volatile LONG failReason = 0;
@@ -1186,6 +1190,9 @@ void DrainD3dDebug(Host& h);   // ticket 0753 (below)
 // Everything that belongs to one device. On failure: the reason (VPFSF_*) and the text; nothing is left half-created.
 void ReleaseDevice(Host& h)
 {
+	h.ssaa.release();
+	h.ssaaLogW = h.ssaaLogH = h.ssaaLogMode = 0;
+	h.ssaaFailLogged = false;
 	h.recOvl = nullptr;   // epic 0301, issue 3904: the scene's overlay source goes with the device
 	h.scene.releaseDevice();
 	if(h.sink)
@@ -1706,8 +1713,52 @@ bool DrawFrame(Host& h, const SceneFrame& fr, int64_t wakeQpc)
 	// them over the EXE's models (stock's order). Only when the composite asked for it in the publish block: an old
 	// composite leaves fogOverlayOn 0 and keeps the fog in the scene colour, and a sink without the overlay draws no layer.
 	const bool fogOverlay = h.frame && VPFRAME_PUBLISH(h.frame)->fogOverlayOn != 0;
-	const c5r::Status ds = h.scene.draw(h.ctx, t.colour, t.depth, t.width, t.height, h.rec ? recFrame : fr, fs,
-	                                    fogOverlay ? t.overlay : nullptr);
+	// Optional SSAA (2026-12-31): the scene draws into internal targets at 1.5x or 2x the output size; resolve()
+	// downsamples colour/overlay and writes the output-size depth. The sink and the composite keep their size.
+	const int ssaaMode = SrvOptions().SSAA();
+	bool ssaa = false;
+	uint32_t sceneW = t.width, sceneH = t.height;
+	if(ssaaMode >= 1 && t.width && t.height)
+	{
+		const uint32_t num = ssaaMode >= 2 ? 2u : 3u, den = ssaaMode >= 2 ? 1u : 2u;
+		std::string why;
+		if(h.ssaa.ensure(h.dev, t.width, t.height, num, den, why))
+		{
+			ssaa = true;
+			sceneW = h.ssaa.width();
+			sceneH = h.ssaa.height();
+			if(h.ssaaLogW != sceneW || h.ssaaLogH != sceneH || h.ssaaLogMode != (uint32_t)ssaaMode)
+			{
+				RNote("host: SSAA %s: internal %ux%u -> output %ux%u", ssaaMode >= 2 ? "2x" : "1.5x", sceneW, sceneH,
+				      t.width, t.height);
+				h.ssaaLogW = sceneW;
+				h.ssaaLogH = sceneH;
+				h.ssaaLogMode = (uint32_t)ssaaMode;
+			}
+		}
+		else if(!h.ssaaFailLogged)
+		{
+			h.ssaaFailLogged = true;
+			RNote("LOUD: host: SSAA disabled: %s", why.c_str());
+		}
+	}
+	ID3D11RenderTargetView* sceneRtv = ssaa ? h.ssaa.colorRtv() : t.colour;
+	ID3D11DepthStencilView* sceneDsv = ssaa ? h.ssaa.depthDsv() : t.depth;
+	ID3D11RenderTargetView* sceneOverlay = fogOverlay ? (ssaa ? h.ssaa.overlayRtv() : t.overlay) : nullptr;
+	const c5r::Status ds = h.scene.draw(h.ctx, sceneRtv, sceneDsv, sceneW, sceneH, h.rec ? recFrame : fr, fs,
+	                                    sceneOverlay);
+	if(ds.ok() && ssaa)
+	{
+		std::string why;
+		if(!h.ssaa.resolve(h.ctx, t.colour, t.depth, t.overlay, fogOverlay && t.overlay, why))
+		{
+			RNote("LOUD: host: SSAA resolve failed: %s", why.c_str());
+			h.drawErrors++;
+			h.sink->abandon();
+			const HRESULT rr = h.dev->GetDeviceRemovedReason();
+			return rr == S_OK;
+		}
+	}
 	const int64_t drawEnd = Qpc();
 	h.ctx->OMSetRenderTargets(0, nullptr, nullptr);   // the sink copies from both targets (shell_server unbinds too)
 	if(recIn)

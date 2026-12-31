@@ -460,6 +460,14 @@ const Def kDefs[kCount] = {
 	 "      Does not change terrain, water or the models the game itself draws.",
 	 kCatNone, NULL,
 	 "Model texture anisotropy"},
+	{"Renderer", "SSAA", kTypeInt, 0, 0, 2,
+	 "Super sampling of the server-drawn world (needs ServerRenderer = 1). The world is rendered at a\n"
+	 "larger internal size and downsampled to the game's back-buffer size; the UI is not affected.\n"
+	 "  0 = off (default): render at the back-buffer size.\n"
+	 "  1 = 1.5x per axis; about 2.25 times the pixels.\n"
+	 "  2 = 2x per axis; about 4 times the pixels.",
+	 kCatNone, NULL,
+	 "Super sampling (SSAA)"},
 };
 #if defined(__clang__)
 #pragma clang diagnostic pop

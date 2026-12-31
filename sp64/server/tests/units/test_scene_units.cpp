@@ -29,6 +29,7 @@
 #include "srv_render_common.h"
 #include "srv_render_host.h"
 #include "srv_render_scene.h"
+#include "srv_ssaa.h"
 #include "units/srv_units_core.h"
 #include "units/srv_units_anim.h"   // issue 4456
 #include "effects/srv_trigger_stream.h"   // ticket 5062 (W107): fight_city_flight counts the routes' flights
@@ -1234,6 +1235,84 @@ bool CaseTableFile()
 	h.u->secondLine(line, sizeof(line));
 	h.probe->waitTestFiles();
 	EXPECT(LogCount("LOUD: units: TEST KEY render_test_units_table: cannot write") == 1);
+	return true;
+}
+
+// SSAA (2026-12-31): internal targets at 1.5x, resolved into the output colour/overlay and the output depth by the
+// depth-only pass. Uses the WARP device only (no module fixture).
+bool CaseSSAA()
+{
+	const uint32_t ow = 64, oh = 32;
+	auto makeRtv = [](uint32_t w, uint32_t h, ID3D11Texture2D** tex, ID3D11RenderTargetView** rtv) {
+		D3D11_TEXTURE2D_DESC d = {};
+		d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_RENDER_TARGET;
+		return SUCCEEDED(g_dev->CreateTexture2D(&d, nullptr, tex)) && SUCCEEDED(g_dev->CreateRenderTargetView(*tex, nullptr, rtv));
+	};
+	ID3D11Texture2D *oc = nullptr, *oo = nullptr, *od = nullptr, *sc = nullptr, *so = nullptr, *sd = nullptr;
+	ID3D11RenderTargetView *ov = nullptr, *ovl = nullptr;
+	ID3D11DepthStencilView* odsv = nullptr;
+	EXPECT(makeRtv(ow, oh, &oc, &ov) && makeRtv(ow, oh, &oo, &ovl));
+	D3D11_TEXTURE2D_DESC dd = {};
+	dd.Width = ow; dd.Height = oh; dd.MipLevels = dd.ArraySize = 1; dd.Format = DXGI_FORMAT_R32_TYPELESS;
+	dd.SampleDesc.Count = 1; dd.Usage = D3D11_USAGE_DEFAULT; dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+	EXPECT(SUCCEEDED(g_dev->CreateTexture2D(&dd, nullptr, &od)));
+	D3D11_DEPTH_STENCIL_VIEW_DESC dv = {};
+	dv.Format = DXGI_FORMAT_D32_FLOAT; dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+	EXPECT(SUCCEEDED(g_dev->CreateDepthStencilView(od, &dv, &odsv)));
+	D3D11_TEXTURE2D_DESC sdsc = {};
+	sdsc.Width = ow; sdsc.Height = oh; sdsc.MipLevels = sdsc.ArraySize = 1; sdsc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	sdsc.SampleDesc.Count = 1; sdsc.Usage = D3D11_USAGE_STAGING; sdsc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	EXPECT(SUCCEEDED(g_dev->CreateTexture2D(&sdsc, nullptr, &sc)) && SUCCEEDED(g_dev->CreateTexture2D(&sdsc, nullptr, &so)));
+	sdsc.Format = DXGI_FORMAT_R32_FLOAT;
+	EXPECT(SUCCEEDED(g_dev->CreateTexture2D(&sdsc, nullptr, &sd)));
+	srvrender::Ssaa s;
+	std::string why;
+	const bool ssaaOk = s.ensure(g_dev, ow, oh, 3, 2, why);
+	if (!ssaaOk) printf("SSAA ensure failed: %s\n", why.c_str());
+	EXPECT(ssaaOk);
+	EXPECT(s.width() == 96 && s.height() == 48);
+	const float col[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+	const float ovlCol[4] = {0.1f, 0.2f, 0.3f, 0.4f};
+	g_ctx->ClearRenderTargetView(s.colorRtv(), col);
+	g_ctx->ClearRenderTargetView(s.overlayRtv(), ovlCol);
+	g_ctx->ClearDepthStencilView(s.depthDsv(), D3D11_CLEAR_DEPTH, 0.25f, 0);
+	const float zero[4] = {0, 0, 0, 0};
+	g_ctx->ClearRenderTargetView(ov, zero);
+	g_ctx->ClearRenderTargetView(ovl, zero);
+	g_ctx->ClearDepthStencilView(odsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+	EXPECT(s.resolve(g_ctx, ov, odsv, ovl, true, why));
+	g_ctx->CopyResource(sc, oc);
+	g_ctx->CopyResource(so, oo);
+	g_ctx->CopyResource(sd, od);
+	auto readColor = [](ID3D11Texture2D* tex, float rgba[4]) {
+		D3D11_MAPPED_SUBRESOURCE m;
+		if (FAILED(g_ctx->Map(tex, 0, D3D11_MAP_READ, 0, &m))) return false;
+		const uint8_t* p = static_cast<const uint8_t*>(m.pData);
+		rgba[0] = p[2] / 255.0f; rgba[1] = p[1] / 255.0f; rgba[2] = p[0] / 255.0f; rgba[3] = p[3] / 255.0f;
+		g_ctx->Unmap(tex, 0);
+		return true;
+	};
+	float got[4] = {};
+	EXPECT(readColor(sc, got));
+	EXPECT(std::fabs(got[0] - col[0]) < 0.01f && std::fabs(got[1] - col[1]) < 0.01f &&
+	       std::fabs(got[2] - col[2]) < 0.01f && std::fabs(got[3] - col[3]) < 0.01f);
+	EXPECT(readColor(so, got));
+	EXPECT(std::fabs(got[0] - ovlCol[0]) < 0.01f && std::fabs(got[1] - ovlCol[1]) < 0.01f &&
+	       std::fabs(got[2] - ovlCol[2]) < 0.01f && std::fabs(got[3] - ovlCol[3]) < 0.01f);
+	D3D11_MAPPED_SUBRESOURCE md;
+	EXPECT(SUCCEEDED(g_ctx->Map(sd, 0, D3D11_MAP_READ, 0, &md)));
+	if (md.pData)
+	{
+		const float d = *static_cast<const float*>(md.pData);
+		EXPECT(std::fabs(d - 0.25f) < 0.001f);
+		g_ctx->Unmap(sd, 0);
+	}
+	// bad arguments refuse, no target left behind
+	srvrender::Ssaa s2;
+	EXPECT(!s2.ensure(g_dev, 0, 32, 3, 2, why) && !s2.ready());
+	for (IUnknown* u : std::initializer_list<IUnknown*>{oc, oo, od, sc, so, sd, ov, ovl, odsv})
+		if (u) u->Release();
 	return true;
 }
 
@@ -4489,7 +4568,8 @@ const Case kCases[] = {
     {"embarked_bits", CaseEmbarkedBits, false},
     {"table_file", CaseTableFile, false},
     {"switch", CaseSwitch, false},
-    {"precheck_pass_draw", CasePrecheckPassAndDraw, true},
+	{"precheck_pass_draw", CasePrecheckPassAndDraw, true},
+	{"ssaa_resolve", CaseSSAA, true},
 	{"precheck_bad_rows_continue", CasePrecheckBadRowsContinue, true},
     {"precheck_clip_missing_in_install", CasePrecheckClipMissingInInstall, true},
     {"database_unreadable", CaseDatabaseUnreadable, true},
