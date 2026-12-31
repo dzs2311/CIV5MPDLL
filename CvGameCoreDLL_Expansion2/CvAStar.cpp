@@ -2852,6 +2852,9 @@ int BuildRouteCost(CvAStarNode* parent, CvAStarNode* node, int data, const void*
 		return iReturnValue;
 	}
 
+	// Prefer an existing crossing or a short detour to another expensive span.
+	if(pPlot->isGreatRiverWater()) return pPlot->hasGreatRiverFerry() ? 2250 : 4500;
+
 	int iMaxValue = 1500;
 
 	// if the plot is on a removable feature, it tends to be a good idea to build a road here
@@ -2895,7 +2898,8 @@ int BuildRouteValid(CvAStarNode* parent, CvAStarNode* node, int data, const void
 		return FALSE;
 	}
 
-	if(pNewPlot->isWater() || (pNewPlot->isGreatRiverWater() && !pNewPlot->hasGreatRiverBridge()))
+	if(pNewPlot->isWater() || (pNewPlot->isGreatRiverWater() && !pNewPlot->hasGreatRiverBridge() &&
+		pNewPlot->plannedRiverCrossing(ePlayer, true) == NO_BUILD))
 	{
 		return FALSE;
 	}

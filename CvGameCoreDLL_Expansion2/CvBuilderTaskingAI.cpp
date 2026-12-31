@@ -796,6 +796,32 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 			continue;
 		}
 
+		if(pPlot->isGreatRiverWater() && pUnit->getDomainType() == DOMAIN_LAND && !m_pPlayer->isHuman())
+		{
+			const bool planned = pPlot->GetBuilderAIScratchPadTurn() == GC.getGame().getGameTurn() &&
+				pPlot->GetBuilderAIScratchPadPlayer() == pUnit->getOwner();
+			const bool repair = pPlot->IsImprovementPillaged();
+			BuildTypes build = (planned || repair) ? pPlot->plannedRiverCrossing(pUnit->getOwner(), true, pUnit) : NO_BUILD;
+			if(build == NO_BUILD)
+				build = pPlot->plannedRiverCrossing(pUnit->getOwner(), false, pUnit);
+			if(build != NO_BUILD)
+			{
+				BuilderDirective order;
+				order.m_eDirective = repair ? BuilderDirective::REPAIR : BuilderDirective::BUILD_IMPROVEMENT;
+				order.m_eBuild = build;
+				order.m_eResource = NO_RESOURCE;
+				order.m_sX = pPlot->getX();
+				order.m_sY = pPlot->getY();
+				order.m_sMoveTurnsAway = iMoveTurnsAway;
+				int weight = repair ? GC.getBUILDER_TASKING_BASELINE_REPAIR() : GC.getBUILDER_TASKING_BASELINE_BUILD_ROUTES();
+				if(!planned && !repair) weight /= 2;
+				weight = GetBuildCostWeight(weight / (iMoveTurnsAway + 1), pPlot, build);
+				weight += GetBuildTimeWeight(pUnit, pPlot, build, false, iMoveTurnsAway);
+				m_aDirectives.push_back(order, CorrectWeight(weight));
+			}
+			continue;
+		}
+
 		UpdateCurrentPlotYields(pPlot);
 
 		//AddRepairDirectives(pUnit, pPlot, iMoveTurnsAway);

@@ -3762,6 +3762,68 @@ bool CvPlot::hasGreatRiverFerry() const
 	return !IsImprovementPillaged() && GC.getImprovementInfo(eImprovement)->IsGreatRiverFerry();
 }
 //	--------------------------------------------------------------------------------
+// Shared by city road planning and worker orders. A ferry never counts as a road.
+BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const CvUnit* worker) const
+{
+	if(!isGreatRiverWater() || getOwner() != owner || isCity() || owner == NO_PLAYER)
+		return NO_BUILD;
+
+	const ImprovementTypes current = getImprovementType();
+	const bool repair = current != NO_IMPROVEMENT && IsImprovementPillaged();
+	if(current != NO_IMPROVEMENT)
+	{
+		const CvImprovementEntry* info = GC.getImprovementInfo(current);
+		if(!info || (!info->IsGreatRiverBridge() && !info->IsGreatRiverFerry())) return NO_BUILD;
+		if(!repair && (!bridge || !info->IsGreatRiverFerry())) return NO_BUILD;
+		if(repair && bridge != info->IsGreatRiverBridge()) return NO_BUILD;
+	}
+
+	bool banks = false;
+	for(int d = 0; d < NUM_DIRECTION_TYPES; ++d)
+	{
+		const CvPlot* a = plotDirection(getX(), getY(), (DirectionTypes)d);
+		if(!a) continue;
+		if(!repair && a->isGreatRiverWater() && (a->hasGreatRiverBridge() || (!bridge && a->hasGreatRiverFerry())))
+			return NO_BUILD;
+		if(d >= NUM_DIRECTION_TYPES / 2 || a->isNavalWater() || a->isMountain() || a->getOwner() != owner) continue;
+		const CvPlot* b = plotDirection(getX(), getY(), (DirectionTypes)(d + NUM_DIRECTION_TYPES / 2));
+		if(!b || b->isNavalWater() || b->isMountain() || b->getOwner() != owner) continue;
+		if(bridge || ((a->isCity() || a->networkRoute(GET_PLAYER(owner).getTeam()) != NO_ROUTE) &&
+		              (b->isCity() || b->networkRoute(GET_PLAYER(owner).getTeam()) != NO_ROUTE)))
+			banks = true;
+	}
+	if(!banks && !repair) return NO_BUILD;
+
+	BuildTypes choice = NO_BUILD;
+	for(int i = 0; i < GC.getNumBuildInfos(); ++i)
+	{
+		const BuildTypes build = (BuildTypes)i;
+		CvBuildInfo* action = GC.getBuildInfo(build);
+		if(!action) continue;
+		if(repair)
+		{
+			if(!action->isRepair()) continue;
+		}
+		else
+		{
+			const ImprovementTypes type = (ImprovementTypes)action->getImprovement();
+			if(type == NO_IMPROVEMENT) continue;
+			const CvImprovementEntry* info = GC.getImprovementInfo(type);
+			if(!info || !(bridge ? info->IsGreatRiverBridge() : info->IsGreatRiverFerry())) continue;
+		}
+		// A worker still on land cannot pass the on-site domain check until it embarks.
+		if(worker && worker->plot() != this && isEmbarkationWater() && !worker->isEmbarked())
+		{
+			if(!worker->CanEverEmbark() || (!worker->getUnitInfo().GetBuilds(build) && !worker->IsPromotionBuilds(build))) continue;
+			if(!GET_PLAYER(owner).canBuild(this, build)) continue;
+		}
+		else if(!(worker ? worker->canBuild(this, build) : GET_PLAYER(owner).canBuild(this, build))) continue;
+		if(getBuildProgress(build) > 0) return build;
+		if(choice == NO_BUILD) choice = build;
+	}
+	return choice;
+}
+
 bool CvPlot::hasGreatRiverBridge() const
 {
 	ImprovementTypes eImprovement = getImprovementType();
