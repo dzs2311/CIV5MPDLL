@@ -1,7 +1,10 @@
 #pragma once
+#include "../sunlit/state.h"
 #include "c5r/fow/fow.h"
+#include "drawdown.h"
 #include "solver.h"
 #include "srv_greatriver.h"
+#include "wave.h"
 #include <atomic>
 #include <d3dcompiler.h>
 #include <memory>
@@ -11,35 +14,72 @@
 namespace floodlab {
 using Microsoft::WRL::ComPtr;
 struct Request {
-  int x = -1, y = -1, rise = 0, radius = 0, mud = 0;
+  int x = -1, y = -1, rise = 0, radius = 0, mud = 0, tick = -1, peak = 0;
 };
 static std::mutex gate;
 static Request current;
+static unsigned resetId = 0;
 static std::atomic<int> result{0};
+static std::atomic<bool> f2{false};
 static std::atomic<bool> active{false};
 // One local mailbox, never replicated or serialized. This header belongs to
 // srv_render_scene.cpp only.
 extern "C" __declspec(dllexport) int SPFloodLabV1(int x, int y, int rise,
                                                   int radius, int mud) {
+  if (x == 35035 && y == 35035 && !radius && !mud)
+    return 35035;
+  if (x == 32032 && y == 32032 && radius == 0 && mud == 0) {
+    if (rise == 0 || rise == 1)
+      f2.store(rise == 1);
+    return f2.load() ? sunlit::On : sunlit::Stock;
+  }
+  if (x == 33033 && y == 33033 && radius == 0 && mud == 0)
+    return sunlit::freshCommand(rise);
+  if (x == 31031 && y == 31031 && radius == 0 && mud == 0)
+    return sunlit::riverCommand(rise);
+  if (x == 24024 && y == 24024 && radius == 0 && mud == 0)
+    return sunlit::command(rise);
   std::lock_guard<std::mutex> lock(gate);
-  if (x < 0 || y < 0 || rise <= 0) {
+  if (x < 0 || y < 0 || rise < 0) {
+    ++resetId;
     current = Request();
     active = false;
     result = 0;
     return 0;
   }
+  // Keep the original five-argument bridge. Only a negotiated wave
+  // request packs peak, centiseconds and turbidity into the final word.
+  int tick = -1, peak = 0;
+  if (mud >= 1000) {
+    int packet = mud - 1000;
+    mud = packet % 101;
+    tick = packet / 101 % 2201;
+    peak = packet / 101 / 2201;
+    if (peak < 1 || peak > 250)
+      return -2;
+  }
   if (x > 255 || y > 255 || rise > 250 || radius < 1 || radius > 4 || mud < 0 ||
       mud > 100)
     return -2;
-  if (current.x != x || current.y != y || current.radius != radius)
+  if (current.x != x || current.y != y || current.radius != radius ||
+      (current.tick < 0) != (tick < 0) || (tick >= 0 && tick < current.tick)) {
+    ++resetId;
     result = 0;
-  current = {x, y, rise, radius, mud};
+    if (!rise) {
+      current = Request();
+      active = false;
+      return 0;
+    }
+  }
+  if (!rise && !active)
+    return 0;
+  current = {x, y, rise, radius, mud, tick, peak};
   active = true;
   return result.load();
 }
 inline void reset() { SPFloodLabV1(-1, -1, 0, 0, 0); }
 static const char shader[] = R"shader(
-cbuffer C:register(b0){row_major float4x4 view;row_major float4x4 proj;float4 params;float4 river;float4 origin;float4 eye;row_major float4x4 reflVP;}
+cbuffer C:register(b0){row_major float4x4 view;row_major float4x4 proj;float4 params;float4 river;float4 origin;float4 eye;row_major float4x4 reflVP;float4 moisture[63];float4 style;}
 Texture2D gentle:register(t0);
 Texture2D rough:register(t1);
 Texture2D reflected:register(t2);
@@ -62,6 +102,35 @@ float noise(float2 p){
  float2 i=floor(p);
  return lerp(lerp(hash2(i),hash2(i+float2(1,0)),u.x),
              lerp(hash2(i+float2(0,1)),hash2(i+1),u.x),u.y);
+}
+V groundVS(float4 p:POSITION,float3 mask:TEXCOORD0){
+ V o;
+ o.pos=mul(mul(float4(p.xy,params.x+p.z+.115,1),view),proj);
+ o.data=p;o.mask=mask;
+ return o;
+}
+float4 groundPS(V v):SV_Target{
+ float arrival=max(v.data.w,v.data.z);
+ // Exclude the permanent channel, plumes and the submerged floor.
+ clip(min(v.data.z-.025,.001-v.mask.y));
+ clip(arrival-params.y-.001);
+ int band=clamp((int)ceil(arrival*100-.0001),1,250);
+ float left=moisture[band/4][band%4];
+ float2 p=v.data.xy;
+ float patchiness=noise(p*.12)*.7+noise(p*.53)*.3;
+ float damp=smoothstep(.02,.76,left-.23*patchiness);
+ // Match the water footprint at the highest still damp stage. The mesh
+ // extends to the lab maximum, well beyond the visible flood front.
+ float peak=river.w;
+ float radial=saturate(.76+peak/10.4)-length(p-origin.xy)*origin.z;
+ float edge=smoothstep(2,8,v.mask.x)*smoothstep(0,.105,radial+.022*(noise(p*.076)-.6));
+ float feather=clamp(2*fwidth(arrival),.16,.38);
+ edge*=smoothstep(.025,feather,peak-arrival-.09*patchiness);
+ edge*=smoothstep(0,.13,arrival-params.y);
+ float alpha=damp*edge*(.105+.16*patchiness)*smoothstep(.025,.16,v.data.z);
+ clip(alpha-.005);
+ float3 tint=lerp(float3(.035,.061,.052),float3(.175,.096,.036),params.z*(.36+.52*patchiness));
+ return float4(tint,alpha);
 }
 float4 ps(V v):SV_Target{
  float2 p=v.data.xy;
@@ -126,12 +195,30 @@ float4 ps(V v):SV_Target{
  float alpha=fade*wet*(.29+.695*thick)*(1-.43*sea);
  alpha*=lerp(.55,1,smoothstep(.0,.77,params.y));
  alpha*=lerp(v.mask.z,1,smoothstep(.43,.95,params.y));
+ if(style.x>.5){
+   // Two sediment scales follow the stream, with clearer water at the moving rim.
+   float ribbon=noise(stream*float2(.056,.22)+drift*2.8+silt*1.2);
+   float load=saturate(mud*(1.015+.16*silt+.09*(ribbon-.5)))*lerp(.71,1,thick);
+   float3 jade=lerp(float3(.122,.269,.202),float3(.028,.156,.151),thick);
+   float3 ochre=lerp(float3(.56,.365,.142),float3(.393,.213,.054),thick);
+   float3 pigment=lerp(jade,ochre,load);
+   pigment*=.94+.12*silt+.38*(dot(N,light)-.76);
+   float sparkle=(.026*pow(sun,19)+.23*pow(sun,190)*(.25+.75*chop));
+   water=lerp(pigment,sky,saturate(fresnel+.058+.024*load))+sparkle*float3(1,.91,.72);
+   water=lerp(water,scene.rgb,.102*valid*saturate(scene.a));
+   water+=float3(.036,.030,.017)*smoothstep(.64,.91,ribbon)*(.28+.72*chop)*load;
+   float broken=smoothstep(.36,.73,.55*chop+.45*ribbon);
+   foam*=.31+.49*broken;
+   foam+=.27*broken*(1-sea)*boundary*(1-smoothstep(.025,.145,abs(rim-.21+.09*eddy)));
+   alpha*=lerp(.79,1,smoothstep(.0,.37,rim));
+ }
  clip(alpha-.024);
  return float4(lerp(water,float3(.94,.91,.77),foam*.61),alpha);
 }
 )shader";
 struct Frame {
   float view[16], proj[16], params[4], river[4], origin[4], eye[4], reflVP[16];
+  float moisture[252], style[4];
 };
 struct SurfaceInputs {
   ID3D11ShaderResourceView *smooth, *rough, *reflection;
@@ -147,18 +234,39 @@ struct Pass {
   ComPtr<ID3D11BlendState> blend;
   ComPtr<ID3D11SamplerState> sampler;
   ComPtr<ID3D11DepthStencilState> depth;
+  ComPtr<ID3D11VertexShader> groundVS;
+  ComPtr<ID3D11PixelShader> groundPS;
+  ComPtr<ID3D11DepthStencilState> groundDepth;
+  struct Reach {
+    Drawdown history;
+    UINT start = 0, count = 0;
+    std::vector<std::pair<int, float>> plots;
+  };
+  std::vector<Reach> reaches;
+  std::vector<unsigned char> counted;
+  unsigned serial = 0;
   Request key;
   uint64_t fog = 0;
   float center[2] = {};
   float level = 0, seaLevel = 0, flowX = 0, flowY = 1;
   UINT indices = 0;
-  std::vector<float> reached;
+
   bool init(ID3D11Device *dev) {
     ComPtr<ID3DBlob> v, p, err;
     if (FAILED(D3DCompile(shader, sizeof(shader) - 1, nullptr, nullptr, nullptr,
                           "vs", "vs_5_0", 0, 0, &v, &err)) ||
         FAILED(D3DCompile(shader, sizeof(shader) - 1, nullptr, nullptr, nullptr,
                           "ps", "ps_5_0", 0, 0, &p, &err)))
+      return false;
+    ComPtr<ID3DBlob> gv, gp;
+    if (FAILED(D3DCompile(shader, sizeof(shader) - 1, nullptr, nullptr, nullptr,
+                          "groundVS", "vs_5_0", 0, 0, &gv, &err)) ||
+        FAILED(D3DCompile(shader, sizeof(shader) - 1, nullptr, nullptr, nullptr,
+                          "groundPS", "ps_5_0", 0, 0, &gp, &err)) ||
+        FAILED(dev->CreateVertexShader(
+            gv->GetBufferPointer(), gv->GetBufferSize(), nullptr, &groundVS)) ||
+        FAILED(dev->CreatePixelShader(gp->GetBufferPointer(),
+                                      gp->GetBufferSize(), nullptr, &groundPS)))
       return false;
     D3D11_INPUT_ELEMENT_DESC input[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,
@@ -175,6 +283,9 @@ struct Pass {
     D3D11_DEPTH_STENCIL_DESC ds = {};
     ds.DepthEnable = TRUE;
     ds.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+    ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    if (FAILED(dev->CreateDepthStencilState(&ds, &groundDepth)))
+      return false;
     ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     D3D11_BLEND_DESC bs = {};
     auto &b = bs.RenderTarget[0];
@@ -220,7 +331,11 @@ struct Pass {
     center[1] = xy[1];
     const std::vector<BankSection> *path = nullptr;
     float best = 48 * 48;
-    for (const auto &section : plan.sections)
+    size_t anchor = 0;
+    for (const auto &section : plan.sections) {
+      size_t id = size_t(&section - plan.sections.data());
+      if (r.tick >= 0 && id < plan.paths.size() && !plan.paths[id].bankDecal)
+        continue;
       for (const auto &b : section) {
         float dx = b.centre.x - xy[0], dy = b.centre.y - xy[1],
               dist = dx * dx + dy * dy;
@@ -233,8 +348,10 @@ struct Pass {
           flowX = len > .001f ? b.normal.y / len : 0.f;
           flowY = len > .001f ? -b.normal.x / len : 1.f;
           path = &section;
+          anchor = size_t(&b - section.data());
         }
       }
+    }
     if (!path)
       return false;
     const int radius = r.radius * 64, side = radius + 1;
@@ -276,7 +393,12 @@ struct Pass {
       a.offshore = a.ground + level < grid.waterZ ? 1.f : 0.f;
       a.threshold = 1000;
     }
+    WaveRoute route;
+    if (r.tick >= 0)
+      route.trace(*path, anchor, float(radius));
     for (const auto &b : *path) {
+      if (r.tick >= 0 && !route.contains(size_t(&b - path->data())))
+        continue;
       int i = int(std::lround((b.centre.x - xy[0] + radius) * .5f)),
           j = int(std::lround((b.centre.y - xy[1] + radius) * .5f));
       if (i >= 0 && j >= 0 && i < side && j < side)
@@ -313,8 +435,13 @@ struct Pass {
         }
     }
     std::vector<UINT> triangles;
-    std::vector<float> first(states.size(), 1000);
-    reached.clear();
+    const size_t bands = r.tick < 0 ? 1 : WaveRoute::bands;
+    std::vector<std::vector<UINT>> groups(bands);
+    std::vector<std::vector<float>> first(
+        bands, std::vector<float>(states.size(), 1000));
+    counted.resize(states.size());
+    reaches.clear();
+    reaches.resize(bands);
     for (int k = 0; k < side * side; ++k) {
       auto &a = cells[k];
       if (a.plot < 0 || a.threshold > 2.5f)
@@ -322,19 +449,26 @@ struct Pass {
       float dx = a.x - xy[0], dy = a.y - xy[1];
       a.threshold = (std::max)(
           a.threshold, (std::sqrt(dx * dx + dy * dy) / radius - .76f) * 10.4f);
+      size_t band = r.tick < 0 ? 0 : route.band(a.x, a.y);
       if (!a.offshore && a.edge > 2)
-        first[a.plot] = (std::min)(first[a.plot], a.threshold);
+        first[band][a.plot] = (std::min)(first[band][a.plot], a.threshold);
       if (k % side == 0 || k < side)
         continue;
       if (cells[k - 1].threshold > 2.5f || cells[k - side].threshold > 2.5f ||
           cells[k - side - 1].threshold > 2.5f)
         continue;
       for (int v : {k - side - 1, k - side, k, k, k - 1, k - side - 1})
-        triangles.push_back(UINT(v));
+        groups[band].push_back(UINT(v));
     }
-    for (float t : first)
-      if (t <= 2.5f)
-        reached.push_back(t);
+    for (size_t i = 0; i < bands; ++i) {
+      auto &part = reaches[i];
+      part.start = UINT(triangles.size());
+      part.count = UINT(groups[i].size());
+      triangles.insert(triangles.end(), groups[i].begin(), groups[i].end());
+      for (size_t j = 0; j < states.size(); ++j)
+        if (first[i][j] <= 2.5f)
+          part.plots.emplace_back(int(j), first[i][j]);
+    }
     if (triangles.empty())
       return false;
     auto upload = [&](const void *ptr, UINT bytes, UINT flags,
@@ -355,8 +489,15 @@ struct Pass {
   }
   void draw(ID3D11DeviceContext *ctx, ID3D11RenderTargetView *rt,
             ID3D11DepthStencilView *ds, const c5r::terrain::Camera &cam,
-            const Request &r, const SurfaceInputs &art) {
+            const Request &r, const SurfaceInputs &art, unsigned epoch,
+            unsigned now) {
     Frame f = {};
+    f.style[0] = f2.load() ? 1.f : 0.f;
+    if (serial != epoch) {
+      for (auto &part : reaches)
+        part.history = Drawdown();
+      serial = epoch;
+    }
     memcpy(f.view, cam.view, sizeof(f.view));
     memcpy(f.proj, cam.proj, sizeof(f.proj));
     f.origin[0] = center[0];
@@ -380,7 +521,7 @@ struct Pass {
     f.params[1] = r.rise * .01f;
     f.params[2] = r.mud * .01f;
     f.params[3] = float(GetTickCount() % 600000) * .001f;
-    rec->UpdateSubresource(constants.Get(), 0, nullptr, &f, 0, 0);
+
     D3D11_VIEWPORT vp = {0, 0, float(cam.width), float(cam.height), 0, 1};
     rec->RSSetViewports(1, &vp);
     rec->RSSetState(raster.Get());
@@ -399,15 +540,61 @@ struct Pass {
     ID3D11ShaderResourceView *views[] = {art.smooth, art.rough, art.reflection};
     rec->PSSetShaderResources(0, 3, views);
     rec->PSSetSamplers(0, 1, sampler.GetAddressOf());
-    rec->DrawIndexed(indices, 0, 0);
+    std::fill(counted.begin(), counted.end(), 0);
+    int total = 0;
+    bool drawn = false;
+    for (size_t n = 0; n < reaches.size(); ++n) {
+      auto &part = reaches[n];
+      if (!part.count)
+        continue;
+      int height = r.tick < 0 ? r.rise : WaveRoute::height(r.tick, r.peak, n);
+      bool wet = part.history.sample(height, now, f.moisture);
+      if (!height && !wet)
+        continue;
+      drawn = true;
+      f.params[1] = height * .01f;
+      f.river[3] = 0;
+      if (wet)
+        for (int i = 250; i > height; --i)
+          if (f.moisture[i] > 0.f) {
+            f.river[3] = i * .01f;
+            break;
+          }
+      if (height)
+        for (const auto &p : part.plots)
+          if (p.second <= f.params[1] && !counted[p.first]) {
+            counted[p.first] = 1;
+            ++total;
+          }
+      rec->UpdateSubresource(constants.Get(), 0, nullptr, &f, 0, 0);
+      // The dedicated bank material will consume the history without stacking a
+      // dark overlay.
+      constexpr bool legacyBankTint = false;
+      if (legacyBankTint && wet) {
+        rec->OMSetDepthStencilState(groundDepth.Get(), 0);
+        rec->VSSetShader(groundVS.Get(), nullptr, 0);
+        rec->PSSetShader(groundPS.Get(), nullptr, 0);
+        rec->DrawIndexed(part.count, part.start, 0);
+      }
+      if (height) {
+        rec->OMSetDepthStencilState(depth.Get(), 0);
+        rec->VSSetShader(vs.Get(), nullptr, 0);
+        rec->PSSetShader(ps.Get(), nullptr, 0);
+        rec->DrawIndexed(part.count, part.start, 0);
+      }
+    }
     ComPtr<ID3D11CommandList> cmd;
     if (FAILED(rec->FinishCommandList(FALSE, &cmd))) {
       result = -3;
       return;
     }
     ctx->ExecuteCommandList(cmd.Get(), TRUE);
-    result = int(std::count_if(reached.begin(), reached.end(),
-                               [&](float v) { return v <= f.params[1]; }));
+    result = total;
+    if (!drawn && !r.rise) {
+      std::lock_guard<std::mutex> lock(gate);
+      if (resetId == epoch && !current.rise)
+        active = false;
+    }
   }
 };
 inline void render(std::shared_ptr<Pass> &pass, ID3D11Device *dev,
@@ -416,13 +603,16 @@ inline void render(std::shared_ptr<Pass> &pass, ID3D11Device *dev,
                    const c5r::heightfield::HeightGrid &grid,
                    const srvrender::greatriver::RiverPlan *plan, int w, int h,
                    const std::vector<c5r::fow::PlotState> &states,
-                   uint64_t generation, const SurfaceInputs &art = {}) {
+                   uint64_t generation, const SurfaceInputs &art = {},
+                   unsigned now = GetTickCount()) {
   Request r;
+  unsigned epoch;
   {
     std::lock_guard<std::mutex> lock(gate);
     r = current;
+    epoch = resetId;
   }
-  if (!r.rise)
+  if (r.x < 0 || !active)
     return;
   if (!plan || !rt || !ds || !dev ||
       ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
@@ -442,8 +632,10 @@ inline void render(std::shared_ptr<Pass> &pass, ID3D11Device *dev,
     return;
   }
   if (pass->key.x != r.x || pass->key.y != r.y ||
-      pass->key.radius != r.radius || pass->fog != generation) {
+      pass->key.radius != r.radius || (pass->key.tick < 0) != (r.tick < 0) ||
+      pass->fog != generation) {
     pass->indices = 0;
+    pass->reaches.clear();
     pass->key = r;
     pass->fog = generation;
     if (!pass->build(dev, r, grid, *plan, w, h, states))
@@ -453,6 +645,6 @@ inline void render(std::shared_ptr<Pass> &pass, ID3D11Device *dev,
     result = -2;
     return;
   }
-  pass->draw(ctx, rt, ds, cam, r, art);
+  pass->draw(ctx, rt, ds, cam, r, art, epoch, now);
 }
 } // namespace floodlab
