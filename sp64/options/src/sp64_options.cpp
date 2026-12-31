@@ -451,6 +451,15 @@ const Def kDefs[kCount] = {
 	 "      Does nothing while ServerRenderer is 0.",
 	 kCatNone, NULL,
 	 "Server draws only the Great River facilities"},
+	{"Renderer", "ModelAnisotropy", kTypeInt, 0, 0, 16,
+	 "Anisotropic filtering of the buildings and units the server draws (needs ServerRenderer = 1 and\n"
+	 "ServerUnits, ServerCities or ServerLandmarks = 1 for the models it covers).\n"
+	 "  0 = off (default): the stock trilinear filtering.\n"
+	 "  1 to 16 = anisotropic filtering with that many samples (8 or 16 recommended);\n"
+	 "      improves textures seen at a grazing angle, e.g. building walls and roofs.\n"
+	 "      Does not change terrain, water or the models the game itself draws.",
+	 kCatNone, NULL,
+	 "Model texture anisotropy"},
 };
 #if defined(__clang__)
 #pragma clang diagnostic pop

@@ -145,8 +145,10 @@ public:
     // db: the game database with the mods applied (read only); exe: CivilizationV_DX11.exe of that install (the unit
     // programs are read from it). Errors: the database's tables (BadLayout), the environment textures (NotFound),
     // UnitFormations.xml (NotFound), the device.
+    // anisotropy: 0 or 1 = the stock trilinear sampler; 2..16 = anisotropic filtering with that many samples
+    // (unitSamplerDesc clamps above 16).
     Status open(ID3D11Device* dev, const gamefs::GameFiles& files, c5m::TableSource& db, const std::wstring& exe,
-                const std::wstring& installRoot = std::wstring());   // "" = the EXE's folder (UnitFormations.xml)
+                const std::wstring& installRoot = std::wstring(), uint32_t anisotropy = 1);
 
     // L0-L3 for every unit of the scene, CPU only. hf: the height field (null: placement fails for every unit).
     Status prepare(const UnitScene& scene, const heightfield::HeightGrid* hf, FramePlan& out);

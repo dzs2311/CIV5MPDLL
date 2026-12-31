@@ -225,7 +225,8 @@ struct PrecheckRun
 			else
 			{
 				cu::UnitRenderer r;
-				openSt = r.open(nullptr, env->gf, *env->db, env->exe, env->install);
+		openSt = r.open(nullptr, env->gf, *env->db, env->exe, env->install,
+		                static_cast<uint32_t>(SrvOptions().ModelAnisotropy()));
 				if(openSt.ok())
 					st = r.precheck(out);
 				ms = srvrender::QpcToMs(srvrender::Qpc() - t0);
@@ -344,7 +345,8 @@ struct OpenRun
 				const int64_t t1 = srvrender::Qpc();
 				envMs = srvrender::QpcToMs(t1 - t0);
 				r.reset(new cu::UnitRenderer());
-				openSt = r->open(dev, env->gf, *env->db, env->exe, env->install);
+				openSt = r->open(dev, env->gf, *env->db, env->exe, env->install,
+				                 static_cast<uint32_t>(SrvOptions().ModelAnisotropy()));
 				const int64_t t2 = srvrender::Qpc();
 				openMs = srvrender::QpcToMs(t2 - t1);
 				if(openSt.ok())
@@ -1420,7 +1422,8 @@ bool UnitsHost::openDraw()
 	else
 	{
 		m_draw.reset(new cu::UnitRenderer());
-		const c5r::Status s = m_draw->open(m_dev, m_env->gf, *m_env->db, m_env->exe, m_env->install);
+		const c5r::Status s = m_draw->open(m_dev, m_env->gf, *m_env->db, m_env->exe, m_env->install,
+		                                   static_cast<uint32_t>(SrvOptions().ModelAnisotropy()));
 		if(!s.ok())
 		{
 			m_draw.reset();

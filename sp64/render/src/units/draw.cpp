@@ -109,6 +109,18 @@ struct UnitRenderer::Gpu {
 UnitRenderer::UnitRenderer() = default;
 UnitRenderer::~UnitRenderer() = default;
 
+D3D11_SAMPLER_DESC unitSamplerDesc(uint32_t anisotropy) {
+    D3D11_SAMPLER_DESC s = {};
+    const uint32_t a = anisotropy > 16 ? 16 : anisotropy;
+    s.Filter = a > 1 ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    s.MaxAnisotropy = a > 1 ? a : 1;
+    s.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    s.MinLOD = 0;
+    s.MaxLOD = FLT_MAX;
+    return s;
+}
+
 namespace {
 Status hrFail(const char* what, HRESULT hr) {
     char b[16];
@@ -118,7 +130,7 @@ Status hrFail(const char* what, HRESULT hr) {
 }  // namespace
 
 Status UnitRenderer::open(ID3D11Device* dev, const gamefs::GameFiles& files, c5m::TableSource& db,
-                          const std::wstring& exe, const std::wstring& installRoot) {
+                          const std::wstring& exe, const std::wstring& installRoot, uint32_t anisotropy) {
     open_ = false;
     dev_ = dev;
     rows_.clear();    // issue 4464: the row cache names models of the cache below and rows of the tables
@@ -186,13 +198,7 @@ Status UnitRenderer::open(ID3D11Device* dev, const gamefs::GameFiles& files, c5m
         b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
         hr = dev->CreateBlendState(&b, &gpu_->opaque);
         if (FAILED(hr)) return hrFail("CreateBlendState", hr);
-        D3D11_SAMPLER_DESC s = {};
-        s.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-        s.MaxAnisotropy = 1;
-        s.ComparisonFunc = D3D11_COMPARISON_NEVER;
-        s.MinLOD = 0;
-        s.MaxLOD = FLT_MAX;
+        const D3D11_SAMPLER_DESC s = unitSamplerDesc(anisotropy);
         hr = dev->CreateSamplerState(&s, &gpu_->sampler);
         if (FAILED(hr)) return hrFail("CreateSamplerState", hr);
         D3D11_BUFFER_DESC cb = {};

@@ -52,6 +52,7 @@
 #include "c5r/cities/catalogue.h"
 #include "c5r/gamefs/gamefiles.h"
 #include "c5models/art.h"
+#include "srv_options.h"
 #include "extras/srv_extras.h"   // ticket 0808: RoadLayout's bridge placer (header only)
 
 #include <array>
@@ -317,7 +318,8 @@ public:
 		m_deviceOk = false;
 		if(!dev)
 			return c5r::Status::Ok();
-		C5R_TRY(m_renderer.init(dev, m_programs, m_lib, m_files));
+		C5R_TRY(m_renderer.init(dev, m_programs, m_lib, m_files,
+		                        static_cast<uint32_t>(SrvOptions().ModelAnisotropy())));
 		m_renderer.setCpuMeshes(&m_cpu);   // ticket 4879
 		C5R_TRY(m_inputs.create(dev));   // ticket 4882
 		m_deviceOk = true;

@@ -35,6 +35,10 @@ enum class Material : uint8_t { Static = 87, SkinnedAlpha = 89, Skinned = 90 };
 enum class PassKind : uint8_t { ShadowMask = 0, Reflection = 1, Scene = 2 };   // the EXE's order within a frame
 const char* passName(PassKind k);
 
+// The sampler the unit draws bind in PS slots 0..5: the stock one is linear wrap with MaxAnisotropy 1.
+// anisotropy 0 or 1 keeps that exact state; 2..16 uses D3D11_FILTER_ANISOTROPIC with MaxAnisotropy clamped to 16.
+D3D11_SAMPLER_DESC unitSamplerDesc(uint32_t anisotropy);
+
 struct Float4 { float x = 0, y = 0, z = 0, w = 0; };
 
 // ---------------------------------------------------------------------------------------------- programs

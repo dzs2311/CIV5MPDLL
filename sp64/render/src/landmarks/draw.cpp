@@ -319,7 +319,7 @@ DrawStates captureStates(Material m, DrawPass p) {
     return s;
 }
 
-D3D11_SAMPLER_DESC captureSampler(uint32_t slot) {
+D3D11_SAMPLER_DESC captureSampler(uint32_t slot, uint32_t anisotropy) {
     D3D11_SAMPLER_DESC d = {};
     d.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     const D3D11_TEXTURE_ADDRESS_MODE a =
@@ -330,6 +330,12 @@ D3D11_SAMPLER_DESC captureSampler(uint32_t slot) {
     d.ComparisonFunc = D3D11_COMPARISON_NEVER;
     d.MinLOD = 0;
     d.MaxLOD = D3D11_FLOAT32_MAX;
+    // Only the part's t0 / t1 model textures (s0 / s1); the environment cubes (t2-t4) and the frame inputs (t5-t9)
+    // keep the captured linear states.
+    if (anisotropy > 1 && slot < 2) {
+        d.Filter = D3D11_FILTER_ANISOTROPIC;
+        d.MaxAnisotropy = anisotropy > 16 ? 16 : anisotropy;
+    }
     return d;
 }
 
@@ -477,7 +483,7 @@ uint32_t skinnedBoneMask(const uint8_t* skinnedVertices, size_t vertexBytes, con
 }
 
 Status ModelRenderer::init(ID3D11Device* dev, BuildingPrograms& programs, ModelLibrary& lib,
-                           const gamefs::GameFiles& files) {
+                           const gamefs::GameFiles& files, uint32_t anisotropy) {
     release();
     if (!dev) return Status::fail(Err::Device, "no device");
     dev_ = dev;
@@ -496,7 +502,7 @@ Status ModelRenderer::init(ID3D11Device* dev, BuildingPrograms& programs, ModelL
                 return Status::fail(Err::Device, "creating the pipeline states");
         }
     for (uint32_t i = 0; i < kPsSamplers; ++i) {
-        const D3D11_SAMPLER_DESC d = captureSampler(i);
+        const D3D11_SAMPLER_DESC d = captureSampler(i, anisotropy);
         if (FAILED(dev->CreateSamplerState(&d, &samplers_[i]))) return Status::fail(Err::Device, "creating a sampler");
     }
     D3D11_DEPTH_STENCIL_DESC idd = captureStates(Material::Instanced, DrawPass::Scene).depth;

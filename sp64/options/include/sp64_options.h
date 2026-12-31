@@ -213,6 +213,10 @@ enum Id
 // landmark is server-drawn (the landmarks option wins). 0 = off (default): the game draws the facilities as before.
 // Consumer: server/src/render (the model layer's Great River facility scope), server/src/render/landmarks/srv_models_scene.*
 kServerGreatRiverFacilities = 47,
+// id 48 (model anisotropy, MPDLL renderer): anisotropic filtering for the models the server draws. 0 = off
+// (default: the stock trilinear sampling); 1..16 = D3D11 anisotropic filtering with that many samples (8 or 16
+// recommended). Consumer: server/src/render (units and the landmark/city models); see SrvOptions().ModelAnisotropy().
+	kModelAnisotropy = 48,
 	kCount
 };
 
@@ -378,6 +382,7 @@ struct Options
 	int ServerCities() const { return value[kServerCities]; }                    // 0 = off, 1 = on
 	int ServerLandmarks() const { return value[kServerLandmarks]; }              // 0 = off, 1 = on
 	int ServerGreatRiverFacilities() const { return value[kServerGreatRiverFacilities]; }   // 0 = off, 1 = on
+	int ModelAnisotropy() const { return value[kModelAnisotropy]; }              // 0 = off, 1..16 = AF samples
 	int GameEventsOneCrossing() const { return value[kGameEventsOneCrossing]; }  // 0 = off, 1 = on
 	int HiddenEmbarks() const { return value[kHiddenEmbarks]; }                  // 0 = off, 1 = on
 	int ServerCombat() const { return value[kServerCombat]; }                    // 0 = off, 1 = on (with ServerUnits 1)

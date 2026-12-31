@@ -79,7 +79,10 @@ struct DrawStates {
 };
 DrawStates captureStates(Material m, DrawPass p);
 // Samplers s0-s9 of PS f0e1f0a6 / c704c80b: linear, wrap; s6 and s9 clamp (the captures [C]).
-D3D11_SAMPLER_DESC captureSampler(uint32_t slot);
+// anisotropy: 0 or 1 = the captured trilinear state. 2..16 turns s0 and s1 (the part's t0/t1 model textures) into
+// D3D11_FILTER_ANISOTROPIC with MaxAnisotropy clamped to 16; s2-s9 (environment cubes and frame inputs) stay as
+// captured.
+D3D11_SAMPLER_DESC captureSampler(uint32_t slot, uint32_t anisotropy = 1);
 constexpr uint32_t kPsSamplers = 10;
 
 // ---------------------------------------------------------------------------------------------- inputs per draw
@@ -157,8 +160,10 @@ public:
     ModelRenderer& operator=(const ModelRenderer&) = delete;
     // programs must be opened; files: the install the library's textures are read from. Creates the programs, the
     // states of captureStates, the samplers and the id program [Device]. programs, lib and files are borrowed: they
-    // must outlive the renderer's use of them (the renderer never releases the programs).
-    Status init(ID3D11Device* dev, BuildingPrograms& programs, ModelLibrary& lib, const gamefs::GameFiles& files);
+    // must outlive the renderer's use of them (the renderer never releases the programs). anisotropy: 0 or 1 = the
+    // captured trilinear samplers; 2..16 = anisotropic filtering of s0/s1 (the part textures).
+    Status init(ID3D11Device* dev, BuildingPrograms& programs, ModelLibrary& lib, const gamefs::GameFiles& files,
+                uint32_t anisotropy = 1);
     // Draws the scene's items of view.target in their order. Checks: not initialised [Device]; a view without an rtv
     // [BadLayout]; a Map or create failing [Device]. Per item problems are counted in the report, not errors.
     Status draw(ID3D11DeviceContext* ctx, const ModelScene& scene, const ViewInput& view, const EnvInput& env,

@@ -81,6 +81,16 @@ C5R_TEST(tables) {
     CHECK_EQ(captureStates(Material::Skinned, DrawPass::Scene).depth.DepthFunc, D3D11_COMPARISON_LESS_EQUAL);
     CHECK_EQ(captureSampler(6).AddressU, D3D11_TEXTURE_ADDRESS_CLAMP);
     CHECK_EQ(captureSampler(0).AddressU, D3D11_TEXTURE_ADDRESS_WRAP);
+    // ModelAnisotropy: s0/s1 (t0/t1) may turn anisotropic; s2-s9 keep the captured linear state; 0/1 is stock.
+    CHECK_EQ(captureSampler(0, 8).Filter, D3D11_FILTER_ANISOTROPIC);
+    CHECK_EQ(captureSampler(0, 8).MaxAnisotropy, 8u);
+    CHECK_EQ(captureSampler(1, 16).MaxAnisotropy, 16u);
+    CHECK_EQ(captureSampler(0, 99).MaxAnisotropy, 16u);
+    CHECK_EQ(captureSampler(2, 8).Filter, D3D11_FILTER_MIN_MAG_MIP_LINEAR);
+    CHECK_EQ(captureSampler(6, 8).Filter, D3D11_FILTER_MIN_MAG_MIP_LINEAR);
+    CHECK_EQ(captureSampler(9, 8).AddressU, D3D11_TEXTURE_ADDRESS_CLAMP);
+    CHECK_EQ(captureSampler(0, 1).Filter, D3D11_FILTER_MIN_MAG_MIP_LINEAR);
+    CHECK_EQ(captureSampler(0, 0).MaxAnisotropy, 1u);
 }
 
 C5R_TEST(draw_one_block) {

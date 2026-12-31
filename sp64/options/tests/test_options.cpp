@@ -831,7 +831,7 @@ void TestAiDrainUnordered()
 {
 	Options o;
 	CHECK(o.AiDrainUnordered() == 0 && o.fromFile[kAiDrainUnordered] == 0);
-	CHECK(kAiDrainUnordered == 10 && kCount == 46);   // 11 GameEventsOneCrossing (0504), 14 reserved, 12 and 13 the models' (4875),
+	CHECK(kAiDrainUnordered == 10 && kCount == 49);   // 11 GameEventsOneCrossing (0504), 14 reserved, 12 and 13 the models' (4875),
 	                                                  // 15 HiddenEmbarks (0573), 16-27 [Extras] (4931; 16 before it; 22 4938,
 	                                                  // 23-27 epic 0455), 28 ServerCombat (4783)
 	CHECK(Definition(kAiDrainUnordered).defaultValue == 0 && Definition(kAiDrainUnordered).minValue == 0 &&
@@ -944,7 +944,7 @@ void TestModelOption(Id id, const char* key, Id other)
 void TestModelOptions()
 {
 	CHECK(kServerCities == 12 && kServerLandmarks == 13 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 &&
-	      kCount == 46);   // 16 until 4931, 22 until 4938, 23 until 0455, 28 until 4783
+	kCount == 49);   // 16 until 4931, 22 until 4938, 23 until 0455, 28 until 4783
 	TestModelOption(kServerCities, "ServerCities", kServerLandmarks);
 	TestModelOption(kServerLandmarks, "ServerLandmarks", kServerCities);
 	Options o;
@@ -974,7 +974,7 @@ void TestGameEventsOneCrossing()
 {
 	Options o;
 	CHECK(o.GameEventsOneCrossing() == 0 && o.fromFile[kGameEventsOneCrossing] == 0);
-	CHECK(kGameEventsOneCrossing == 11 && kCount == 46);   // 16 when 0504 was cut; 29 with 4783's ServerCombat (28)
+	CHECK(kGameEventsOneCrossing == 11 && kCount == 49);   // 16 when 0504 was cut; 29 with 4783's ServerCombat (28)
 	CHECK(Definition(kGameEventsOneCrossing).defaultValue == 0 && Definition(kGameEventsOneCrossing).minValue == 0 &&
 	      Definition(kGameEventsOneCrossing).maxValue == 1);
 	CHECK(strcmp(Definition(kGameEventsOneCrossing).section, "Performance") == 0);
@@ -1014,7 +1014,7 @@ void TestHiddenEmbarks()
 {
 	Options o;
 	CHECK(o.HiddenEmbarks() == 0 && o.fromFile[kHiddenEmbarks] == 0);
-	CHECK(kHiddenEmbarks == 15 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 && kCount == 46);   // 16 until 4931,
+	CHECK(kHiddenEmbarks == 15 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 && kCount == 49);   // 16 until 4931,
 	                                                                                                    // 22 until 4938, 23 until 0455, 28 until 4783
 	CHECK(Definition(kHiddenEmbarks).defaultValue == 0 && Definition(kHiddenEmbarks).minValue == 0 &&
 	      Definition(kHiddenEmbarks).maxValue == 1);
@@ -1068,7 +1068,7 @@ void TestServerCombat()
 {
 	Options o;
 	CHECK(o.ServerCombat() == 1 && o.fromFile[kServerCombat] == 0);
-	CHECK(kServerCombat == 28 && kCount == 46);
+	CHECK(kServerCombat == 28 && kCount == 49);
 	CHECK(Definition(kServerCombat).defaultValue == 1 && Definition(kServerCombat).minValue == 0 &&
 	      Definition(kServerCombat).maxValue == 1);
 	CHECK(strcmp(Definition(kServerCombat).section, "Renderer") == 0 && Definition(kServerCombat).category == kCatNone &&
@@ -1124,7 +1124,7 @@ void TestModelStore()
 {
 	Options o;
 	CHECK(o.ModelStore() == 1 && o.fromFile[kModelStore] == 0);
-	CHECK(kModelStore == 40 && kHideTreadEffect == 39 && kCount == 46);
+	CHECK(kModelStore == 40 && kHideTreadEffect == 39 && kCount == 49);
 	CHECK(Definition(kModelStore).defaultValue == 1 && Definition(kModelStore).minValue == 0 &&
 	      Definition(kModelStore).maxValue == 1);
 	CHECK(strcmp(Definition(kModelStore).section, "Renderer") == 0 && Definition(kModelStore).category == kCatNone &&
@@ -1175,7 +1175,7 @@ void TestGuardsWhenOff()
 {
 	Options o;
 	CHECK(o.GuardsWhenOff() == 1 && o.fromFile[kGuardsWhenOff] == 0);
-	CHECK(kServerCombat == 28 && kGuardsWhenOff == 29 && kCount == 46);
+	CHECK(kServerCombat == 28 && kGuardsWhenOff == 29 && kCount == 49);
 	const Def& d = Definition(kGuardsWhenOff);
 	CHECK(strcmp(d.key, "GuardsWhenOff") == 0 && strcmp(d.section, "Proxy") == 0 && d.defaultValue == 1 &&
 	      d.minValue == 0 && d.maxValue == 1 && d.category == kCatNone && d.needsKey == NULL);
@@ -1228,7 +1228,7 @@ void TestGuardsWhenOff()
 void TestD255Options()
 {
 	Options o;
-	CHECK(kKeyboardHookThread == 34 && kLeaderScenes == 35 && kRenderFrameJobs == 36 && kCount == 46);
+	CHECK(kKeyboardHookThread == 34 && kLeaderScenes == 35 && kRenderFrameJobs == 36 && kCount == 49);
 	CHECK(o.KeyboardHookThread() == 1 && o.LeaderScenes() == 0 && o.RenderFrameJobs() == -1);
 	CHECK(o.fromFile[kKeyboardHookThread] == 0 && o.fromFile[kLeaderScenes] == 0 && o.fromFile[kRenderFrameJobs] == 0);
 	struct Row
@@ -1314,7 +1314,7 @@ void TestD255Options()
 void TestKeepRuns()
 {
 	Options o;
-	CHECK(kKeepRuns == 38 && kCount == 46 && o.KeepRuns() == 3 && o.fromFile[kKeepRuns] == 0);
+	CHECK(kKeepRuns == 38 && kCount == 49 && o.KeepRuns() == 3 && o.fromFile[kKeepRuns] == 0);
 	const Def& d = Definition(kKeepRuns);
 	CHECK(strcmp(d.section, "Logs") == 0 && strcmp(d.key, "KeepRuns") == 0 && d.defaultValue == 3 && d.minValue == 1 &&
 	      d.maxValue == 100 && d.category == kCatNone && d.needsKey == NULL && d.title && strlen(d.title) <= 45 &&
@@ -1375,7 +1375,7 @@ void TestKeepRuns()
 void TestHideTreadEffect()
 {
 	Options o;
-	CHECK(kHideTreadEffect == 39 && kKeepRuns == 38 && kCount == 46);   // 40 until 0789's ModelStore
+	CHECK(kHideTreadEffect == 39 && kKeepRuns == 38 && kCount == 49);   // 40 until 0789's ModelStore
 	CHECK(o.HideTreadEffect() == 1 && o.fromFile[kHideTreadEffect] == 0);
 	const Def& d = Definition(kHideTreadEffect);
 	CHECK(strcmp(d.section, "Renderer") == 0 && strcmp(d.key, "HideTreadEffect") == 0 && d.defaultValue == 1 &&
@@ -1569,7 +1569,7 @@ void TestExtrasTable()
 	      kServerCombat == 28 && kGuardsWhenOff == 29 && kRoadJunction == 30 && kRoadJitter == 31 &&
 	      kPerimeterGarrisons == 32 && kFixMinimapUnexplored == 33 && kFixSmoothWheel == 37 && kDeferAIDiplomacy == 41 &&
 	      kQuickCombatAnimations == 42 && kEnableGameplayChanges == 43 &&
-	      kCount == 46);   // 23-26: MC #7491, #7901; 27: MC #8114; 28: MC #8627 (4783); 29: MC #9004 (0635);
+	kCount == 49);   // 23-26: MC #7491, #7901; 27: MC #8114; 28: MC #8627 (4783); 29: MC #9004 (0635);
 	                       // 30-31: MC #10673 (4940); 18 renamed FixRoadLayout -> RoadLayout (4940, MC #8258);
 	                       // 32: MC #11877 (4983, D243); 33: ticket 0727; 34-36: ticket 0745 (outside [Extras]);
 	                       // 37: ticket 0755; 38: ticket 0747 (outside [Extras]); 41: reserved for 0787 (MC-B #18619);
@@ -2624,7 +2624,7 @@ void TestFixSmoothWheel()
 void TestQuickCombatAnimations()
 {
 	Options o;
-	CHECK(kQuickCombatAnimations == 42 && kDeferAIDiplomacy == 41 && kModelStore == 40 && kCount == 46);
+	CHECK(kQuickCombatAnimations == 42 && kDeferAIDiplomacy == 41 && kModelStore == 40 && kCount == 49);
 	CHECK(o.QuickCombatAnimations() == 0 && o.Get(kQuickCombatAnimations) == 0 && o.fromFile[kQuickCombatAnimations] == 0);
 	const Def& d = Definition(kQuickCombatAnimations);
 	CHECK(strcmp(d.section, "Extras") == 0 && strcmp(d.key, "QuickCombatAnimations") == 0 && d.type == kTypeInt &&
@@ -2772,7 +2772,7 @@ void TestQuickCombatAnimations()
 void TestDeferAIDiplomacy()
 {
 	Options o;
-	CHECK(kDeferAIDiplomacy == 41 && kEnableGameplayChanges == 43 && kQuickCombatAnimations == 42 && kCount == 46);
+	CHECK(kDeferAIDiplomacy == 41 && kEnableGameplayChanges == 43 && kQuickCombatAnimations == 42 && kCount == 49);
 	CHECK(o.DeferAIDiplomacy() == 0 && o.EnableGameplayChanges() == 0 && o.fromFile[kDeferAIDiplomacy] == 0 &&
 	      o.fromFile[kEnableGameplayChanges] == 0);
 	const Def& d = Definition(kDeferAIDiplomacy);
@@ -2900,6 +2900,49 @@ void TestDeferAIDiplomacy()
 	CHECK(Parse(buf, n, back, Collect, &s6) == 0 && back.DeferAIDiplomacy() == 0 && back.EnableGameplayChanges() == 0 &&
 	      back.fromFile[kDeferAIDiplomacy] == 0 && back.fromFile[kEnableGameplayChanges] == 0 &&
 	      !Extra(back, kDeferAIDiplomacy).on);
+}
+
+// ModelAnisotropy (id 48): [Renderer] ModelAnisotropy, 0 to 16, default 0; 0/1 stock, 2..16 anisotropic.
+void TestModelAnisotropy()
+{
+	Options o;
+	CHECK(kModelAnisotropy == 48 && kCount == 49);
+	CHECK(o.ModelAnisotropy() == 0 && o.fromFile[kModelAnisotropy] == 0);
+	const Def& d = Definition(kModelAnisotropy);
+	CHECK(strcmp(d.section, "Renderer") == 0 && strcmp(d.key, "ModelAnisotropy") == 0 && d.defaultValue == 0 &&
+	      d.minValue == 0 && d.maxValue == 16 && d.category == kCatNone && d.needsKey == NULL && d.title &&
+	      strlen(d.title) <= 45 && d.testOnly == 0 && d.valueCategory == NULL);
+	CHECK(FindKey("modelanisotropy", 15) == kModelAnisotropy && FindKey("ModelAnisotrop", 14) == kCount &&
+	      FindKey("ModelAnisotropyy", 16) == kCount);
+	CHECK(Extra(o, kModelAnisotropy).why == kExtraNotAnExtra);
+	Sink s;
+	CHECK(P("[Renderer]\nModelAnisotropy = 8\n", o, s) == 0 && o.ModelAnisotropy() == 8 &&
+	      o.fromFile[kModelAnisotropy] == 1 && o.ServerRenderer() == 0);
+	const char* bad[] = {"17", "-1", "yes", "1x", ""};
+	for (size_t b = 0; b < sizeof(bad) / sizeof(bad[0]); ++b)
+	{
+		char text[64];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Renderer]\nModelAnisotropy = %s\n", bad[b]);
+		Options g;
+		Sink sb;
+		const unsigned n = P(text, g, sb);
+		const bool ok = n == 1 && g.ModelAnisotropy() == 0 && g.fromFile[kModelAnisotropy] == 0;
+		if (!ok) printf("  ModelAnisotropy bad value '%s': %u warnings, value %d: %s", bad[b], n, g.ModelAnisotropy(), sb.text);
+		CHECK(ok);
+	}
+	{
+		Options g;
+		Sink sb;
+		CHECK(P("[Renderer]\nModelAnisotropy = 17\n", g, sb) == 1 &&
+		      sb.Has("line 2: ModelAnisotropy = 17: not a whole number from 0 to 16; the default 0 is used"));
+	}
+	static char buf[32768];
+	const size_t n = DefaultFileText(buf, sizeof(buf));
+	const char* ma = strstr(buf, "\r\n; ModelAnisotropy = 0\r\n");
+	CHECK(n < sizeof(buf) && ma != NULL);
+	Options back;
+	Sink s4;
+	CHECK(Parse(buf, n, back, Collect, &s4) == 0 && back.ModelAnisotropy() == 0 && back.fromFile[kModelAnisotropy] == 0);
 }
 
 void TestDocs(const char* docsPath)
@@ -3039,6 +3082,7 @@ int main(int argc, char** argv)
 	TestDefaultTextExtras();
 	TestTitles();
 	TestTextOptions();
+	TestModelAnisotropy();
 	TestDocs(argv[1]);
 	printf("%d passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;
