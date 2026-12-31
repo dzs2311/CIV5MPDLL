@@ -459,6 +459,10 @@ void ResetUnits();
 // never in this one; unit-server-scene.md 3.4's race). Before the first Drain with the units on: empty, generation 0.
 void CopyUnits(std::vector<UnitRecord>& out, uint32_t& unitTableGen);
 void CopyPlayers(std::vector<PlayerRecord>& out);                       // every row ever set, sorted by player
+// River art needs player styles even with the unit event stream off.
+void WantRiverStyles(bool on);
+bool RiverStylesWanted();
+bool RiverStyle(uint32_t plot, int& art, int& era);
 // A consistent copy of the game database for the render side's unit art (MC #2105 Q5: SQLite's backup API or an
 // in-memory copy, never immutable=1 on the file the DLL writes). Written by 4452 at game start (and after a mod or
 // database change), read by the scene (4454); gen + 1 per new copy.

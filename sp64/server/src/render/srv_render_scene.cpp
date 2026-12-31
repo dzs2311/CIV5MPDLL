@@ -1236,7 +1236,11 @@ void Scene::updateGreatRiver()
 			}
 			RNote("Great River: facility placement sections %zu (bridge axis = section normal, local X scaled by water width / %.3f)",
 			      sections.size(), srvextras::GreatRiverFacilitySections::kArchSpan);
-			srvextras::PublishGreatRiverFacilitySections(std::move(sections));
+			const float* m = m_grid.hexToWorld;
+			srvextras::PublishGreatRiverFacilitySections(std::move(sections), {
+				m[0]*m_grid.sx,m[1]*m_grid.sy,m[4]*m_grid.sx,m[5]*m_grid.sy,
+				m[12]*m_grid.sx-m_grid.ox,m[13]*m_grid.sy-m_grid.oy,
+				(int)m_grid.mapW,(int)m_grid.mapH,m_grid.wrapX!=0});
 		}
 		m_greatRiverLakeBanks = lakeBanks;
 		m_greatRiverRillMask = rillMask;

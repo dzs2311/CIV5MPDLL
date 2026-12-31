@@ -49,6 +49,8 @@
 #include "c5r/landmarks/inputs.h"
 #include "c5r/landmarks/library.h"
 #include "c5r/landmarks/tap.h"
+#include "srv_river_houses.h"
+#include "feed/srv_feed.h"
 #include "c5r/cities/catalogue.h"
 #include "c5r/gamefs/gamefiles.h"
 #include "c5models/art.h"
@@ -266,7 +268,10 @@ public:
 		fo.extraLooseRoots = o.looseRoots;
 		C5R_TRY(m_files.open(o.install, fo));
 		C5R_TRY(m_art.load(m_files, m_db));
-		C5R_TRY(m_lib.load(m_files, m_db, m_art));
+		std::vector<std::string> ports;
+		if(o.greatriverFacilities)
+			ports = {"harbor_anc.gr2","harbor_mid.gr2","harbor_ind.gr2","harbor_mod.gr2"};
+		C5R_TRY(m_lib.load(m_files, m_db, m_art, ports));
 		m_index.reset(new WireIndex(m_lib, m_files));
 		C5R_TRY(m_index->build());
 		addCpuTextureNames(*m_index);   // ticket 4879: the bridge's maps (no library file names them)
@@ -295,6 +300,44 @@ public:
 		// over; with ServerLandmarks = 1 every other landmark is taken over as well, while the SPGR_* files still
 		// follow ServerGreatRiverFacilities alone (off: they stay with the EXE).
 		m_facilitiesOnly = o.greatriverFacilities && !o.landmarks;
+		m_citiesEnabled = o.cities;
+		m_houses = riverhouses::Houses();
+		if(o.greatriverFacilities)
+		{
+			for(const auto& cs : m_art.citySets())
+			{
+				if(cs.culture>=6 || cs.eraSlot>=4) continue;
+				const int fi=m_lib.fileIndex(cs.granny,1.f);
+				const FileBuffers* buffers=nullptr;
+				riverhouses::Set buildings;
+				if(fi>=0 && m_lib.resident(fi,&buffers).ok() && buffers &&
+				   buildings.select(fi,m_lib.files()[fi],*buffers))
+				{
+					m_houses.styles[{(int)cs.culture,(int)cs.eraSlot}]=std::move(buildings);
+					m_houses.resources.insert(fi);
+				}
+			}
+			for(size_t slot=0; slot<ports.size(); ++slot)
+			{
+				const int fi=m_lib.fileIndex(ports[slot],1.f);
+				if(fi>=0) m_houses.selectDock(slot,fi,m_lib.files()[fi]);
+			}
+			m_riverCulture.clear();
+			m_riverEra.clear();
+			std::vector<c5m::DbRow> rows;
+			const char* types[]={"ARTSTYLE_SOUTH_AMERICA","ARTSTYLE_ASIAN","ARTSTYLE_MIDDLE_EAST",
+			                     "ARTSTYLE_EUROPEAN","ARTSTYLE_GRECO_ROMAN","ARTSTYLE_POLYNESIAN"};
+			if(m_db.rows("ArtStyleTypes",{"ID","Type"},rows,&e))
+				for(const auto& row:rows)
+					for(int i=0;i<6;++i)
+						if(row.size()==2 && row[1].text==types[i]) m_riverCulture[std::atoi(row[0].text.c_str())]=i;
+			rows.clear();
+			if(m_db.rows("Eras",{"ID","Type"},rows,&e))
+				for(const auto& row:rows)
+					if(row.size()==2) m_riverEra[std::atoi(row[0].text.c_str())]=(std::max)(0,m_art.eraSlot(row[1].text));
+			RNote("models: Great River bridge houses: %u sets, ports=%d/%d/%d/%d cities=%d", (unsigned)m_houses.styles.size(),
+			      m_houses.docks[0],m_houses.docks[1],m_houses.docks[2],m_houses.docks[3],o.cities ? 1 : 0);
+		}
 		m_greatriverFacilities = o.greatriverFacilities;
 		m_landmarksOnly = o.landmarks && !o.greatriverFacilities;
 		RNote("models: scope: cities=%d landmarks=%d greatriver_facilities=%d; Great River facilities are %s (marker %s); "
@@ -370,6 +413,12 @@ public:
 		}
 		RNote("models: Great River facility marker: %u GR2 name(s) from SP_GreatRiverFacilities", (unsigned)m_facilityFiles.size());
 	}
+	bool inScope(const ModelFile& mf) const
+	{
+		if(mf.cls == ModelClass::Unknown) return false;
+		return !m_facilitiesOnly || IsFacilityFile(mf) ||
+		       (m_citiesEnabled && (mf.cls == ModelClass::CityBlock || mf.cls == ModelClass::CityPiece));
+	}
 	bool prepare(double budgetMs) override
 	{
 		if(!m_deviceOk || m_next >= m_prepared.size())
@@ -381,7 +430,7 @@ public:
 			const uint32_t f = (uint32_t)m_next++;
 			if(!m_lib.files()[f].ok)
 				continue;
-			if(m_facilitiesOnly && !IsFacilityFile(m_lib.files()[f]))
+			if(!inScope(m_lib.files()[f]) && !m_houses.resources.count((int)f))
 				continue;
 			// [Renderer] ServerGreatRiverFacilities: the facility switch owns the SPGR_* files. With ServerLandmarks = 1
 			// and ServerGreatRiverFacilities = 0 the full landmark layer takes every other landmark and leaves the
@@ -408,7 +457,7 @@ public:
 		{
 			if(!m_prepared[f])
 				continue;
-			if(m_facilitiesOnly && !IsFacilityFile(m_lib.files()[f]))
+			if(!inScope(m_lib.files()[f]))
 				continue;
 			if(m_landmarksOnly && IsFacilityFile(m_lib.files()[f]))
 				continue;
@@ -441,7 +490,7 @@ public:
 			}
 		}
 		// ticket 4879: the CPU-built meshes whose buffers are held and whose textures are drawable
-		if(m_facilitiesOnly)
+		if(m_facilitiesOnly && !m_citiesEnabled)
 			return;
 		for(const auto& kv : m_cpuKeys)
 		{
@@ -574,8 +623,9 @@ public:
 		placeBridges(s);   // ticket 0808: under RoadLayout, the EXE's bridges onto our roads' crossings
 		// [Renderer] ServerGreatRiverFacilities: with ID47 on, the SPGR_* bridge is placed on the river section in both
 		// the facility-only and the full landmark layer. With ID47 off it keeps the EXE's own pose and shadow.
+		riverhouses::Poses houseWidths;
 		if(m_greatriverFacilities)
-			placeGreatRiverFacilities(s);
+			placeGreatRiverFacilities(s, houseWidths);
 		checkMissed(f, s);   // ticket 0789: the residual flash of the frame drawn before this tap
 		// ticket 0789: the keys this tap DROPPED (the offline stand-in for the published sets, R5), and the classes it
 		// dropped (with the header's latch: the offline stand-in for the server's mode bits)
@@ -601,6 +651,19 @@ public:
 		m_tap.tappedBits = f.wantBits | f.latchedBits | droppedBits;
 		KeepTapBox(m_tap, f.boxFlags, f.boxCalls, f.box);   // ticket 0792: the landmark cull box (the scene pass uses it)
 		m_offlineBits = f.latchedBits | droppedBits;
+		// Capture the houses in held as well as seen so the history store cannot
+		// replay a second copy. Each group inherits the parent bridge's tapDraw.
+		if(!houseWidths.empty())
+		{
+			const size_t before = s.items.size();
+			m_houses.append(s, m_lib.files(), houseWidths, m_prepared);
+			if(m_grHouseNotes < 3 && s.items.size() > before)
+			{
+				++m_grHouseNotes;
+				RNote("models: Great River bridge houses: %u bridge poses, %u group draws across targets, cities=%d",
+				      (unsigned)houseWidths.size(), (unsigned)(s.items.size()-before), m_citiesEnabled ? 1 : 0);
+			}
+		}
 		// ticket 0709 / 0789: per pass (0 scene, 1 reflection with the store), every instance the tap holds on the pass's
 		// target (any flag) and its main camera
 		for(int p = 0; p < 2; ++p)
@@ -1286,7 +1349,7 @@ private:
 	// bank-to-bank midpoint of the nearest main-channel section, turned about Z onto the section's normal and scaled
 	// along local X by water width / 22.506. The rows are replaced in place (one placement per instance block; the same
 	// block may be shared by several parts). Z stays the EXE's. No placer / no section nearby: the rows stay as tapped.
-	void placeGreatRiverFacilities(ModelScene& s)
+	void placeGreatRiverFacilities(ModelScene& s, riverhouses::Poses& houseWidths)
 	{
 		const std::shared_ptr<const srvextras::GreatRiverFacilityPlacer> pl = srvextras::GetGreatRiverFacilityPlacer();
 		if(!pl)
@@ -1336,6 +1399,18 @@ private:
 				{
 					Float4& f = s.rows[at + (size_t)j];
 					f.x = r.rows[4 * j]; f.y = r.rows[4 * j + 1]; f.z = r.rows[4 * j + 2]; f.w = r.rows[4 * j + 3];
+				}
+				if(const auto* bridge=riverhouses::bridge(m_lib.files()[it.file].gr2))
+				{
+					riverhouses::Pose pose{r.width,3,bridge->defaultEra};
+					int art=-1, era=-1;
+					const int plot=pl->grid.plot(in[12],in[13]);
+					if(plot>=0 && SrvFeed::RiverStyle((uint32_t)plot,art,era))
+					{
+						if(m_riverCulture.count(art)) pose.culture=m_riverCulture.at(art);
+						if(m_riverEra.count(era)) pose.era=m_riverEra.at(era);
+					}
+					houseWidths[(uint32_t)at]=pose;
 				}
 				m_grMoved++;
 				m_grMaxShift = (std::max)(m_grMaxShift, r.shift);
@@ -1684,7 +1759,11 @@ private:
 	size_t m_next = 0;
 	uint32_t m_prepareFailed = 0;
 	bool m_deviceOk = false;
-	bool m_facilitiesOnly = false;         // ID47 only: the marked Great River facilities
+	bool m_facilitiesOnly = false;         // landmark scope limited to Great River facilities
+	bool m_citiesEnabled = false;
+	riverhouses::Houses m_houses;
+	std::map<int,int> m_riverCulture, m_riverEra;
+	unsigned m_grHouseNotes = 0;
 	bool m_greatriverFacilities = false;   // ID47: the marked facilities are placed and cast the server shadow
 	bool m_landmarksOnly = false;          // ServerLandmarks = 1, ID47 = 0: all landmarks except the marked facilities
 	// [Renderer] ServerGreatRiverFacilities: the explicit marker (SP_GreatRiverFacilities.Model); when the table is

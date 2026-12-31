@@ -220,7 +220,8 @@ public:
     // files (the art catalogue), every named file read once and laid out (keys computed, the bytes dropped). Checks:
     // the art catalogue not loaded [NotFound]; ArtDefine_Landmarks missing [NotFound]. A model file that is missing or
     // refused is not an error: its ModelFile has ok = false and a problem, and its parts hold no keys.
-    Status load(const gamefs::GameFiles& files, c5m::TableSource& db, const cities::ArtCatalogue& art);
+    Status load(const gamefs::GameFiles& files, c5m::TableSource& db, const cities::ArtCatalogue& art,
+                const std::vector<std::string>& extraPieces = {});
     bool loaded() const { return loaded_; }
 
     const std::vector<ModelFile>& files() const { return files_; }

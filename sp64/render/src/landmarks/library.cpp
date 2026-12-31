@@ -106,7 +106,8 @@ const Model* ModelLibrary::model(const std::string& name) const {
     return it == modelIndex_.end() ? nullptr : &models_[it->second];
 }
 
-Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, const cities::ArtCatalogue& art) {
+Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, const cities::ArtCatalogue& art,
+                          const std::vector<std::string>& extraPieces) {
     const auto t0 = std::chrono::steady_clock::now();
     evictAll();
     loaded_ = false;
@@ -255,6 +256,8 @@ Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, 
     }
     counts_.citySetEntries = static_cast<uint32_t>(art.citySets().size());
     counts_.citySetFiles = static_cast<uint32_t>(setFiles.size());
+    // Private scenery has no tap identity. Reuse any existing catalogue entry at this scale.
+    for (const auto& name : extraPieces) addFile(name, 1.0f, ModelClass::Unknown);
 
     // 5. Every file read once and laid out; the keys of its parts.
     std::map<MeshKey, std::vector<uint32_t>> owners;   // key -> files holding it

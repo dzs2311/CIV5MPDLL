@@ -829,6 +829,25 @@ static void TestPlayerRows()
 	Fresh(false);
 	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, 10);
 	CHECK(g_game.playerReads == 0);
+	// River houses work without either the unit stream or a city scene.
+	SrvFeed::WantRiverStyles(true);
+	g_players[1].art = 1;
+	g_players[1].era = 3;
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, 13);
+	SrvFeed::BeginSnapshot(1,1);
+	SrvFeed::PlotRecord r = {};
+	r.owner = 1;
+	SrvFeed::SetPlot(0,r);
+	SrvFeed::EndSnapshot();
+	int art=-1, era=-1;
+	CHECK(SrvFeed::RiverStyle(0,art,era) && art==1 && era==3);
+	SrvRemoteFeed::OnEraChanged(1,4);
+	CHECK(SrvFeed::RiverStyle(0,art,era) && era==4);
+	r.owner = -1;
+	SrvFeed::SetPlot(0,r);
+	CHECK(!SrvFeed::RiverStyle(0,art,era));
+	CHECK(!SrvFeed::RiverStyle(1,art,era));
+	SrvFeed::WantRiverStyles(false);
 }
 
 // units off (render_units=0): no DLL call, no event, no record, for every entry point

@@ -237,6 +237,24 @@ inline std::shared_ptr<const BridgePlacer> GetBridgePlacer()
 // spans the water width. Z stays the EXE's; the bridge ends are meant to sit in the ground. The scale is clamped
 // (0.55..1.35) so a taper/end section cannot collapse the bridge. No section within 48 units: rows unchanged.
 struct GreatRiverFacilitySection { float cx = 0, cy = 0, nx = 1, ny = 0, leftHalf = 0, rightHalf = 0; };
+// Invert the height grid's axial transform at the original (pre-fit) bridge centre.
+struct RiverPlotGrid
+{
+	float xx=0, xy=0, yx=0, yy=0, ox=0, oy=0;
+	int w=0, h=0;
+	bool wrap=false;
+	int plot(float x, float y) const
+	{
+		const float det=xx*yy-xy*yx;
+		if(w<=0 || h<=0 || !(std::fabs(det)>1e-6f)) return -1;
+		x-=ox; y-=oy;
+		const int row=(int)std::lround((xx*y-xy*x)/det);
+		if(row<0 || row>=h) return -1;
+		int col=(int)std::lround((yy*x-yx*y)/det)+(row>>1);
+		if(wrap) col=(col%w+w)%w;
+		return col<0 || col>=w ? -1 : row*w+col;
+	}
+};
 struct GreatRiverFacilityPlaceResult
 {
 	bool moved = false;
@@ -247,6 +265,7 @@ struct GreatRiverFacilityPlaceResult
 class GreatRiverFacilityPlacer
 {
 public:
+	RiverPlotGrid grid;
 	virtual ~GreatRiverFacilityPlacer() {}
 	virtual GreatRiverFacilityPlaceResult place(const float rowsIn[16]) const = 0;
 	virtual uint64_t generation() const = 0;
@@ -339,10 +358,12 @@ inline void SetGreatRiverFacilityPlacer(std::shared_ptr<const GreatRiverFacility
 	std::lock_guard<std::mutex> lk(s.mx);
 	s.placer = std::move(p);
 }
-inline void PublishGreatRiverFacilitySections(std::vector<GreatRiverFacilitySection> sections)
+inline void PublishGreatRiverFacilitySections(std::vector<GreatRiverFacilitySection> sections, RiverPlotGrid grid = {})
 {
 	static std::atomic<uint64_t> gen{0};
-	SetGreatRiverFacilityPlacer(std::make_shared<GreatRiverFacilitySections>(std::move(sections), ++gen));
+	auto placer = std::make_shared<GreatRiverFacilitySections>(std::move(sections), ++gen);
+	placer->grid = grid;
+	SetGreatRiverFacilityPlacer(placer);
 }
 inline std::shared_ptr<const GreatRiverFacilityPlacer> GetGreatRiverFacilityPlacer()
 {

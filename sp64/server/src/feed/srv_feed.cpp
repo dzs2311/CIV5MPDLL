@@ -50,6 +50,7 @@ std::unordered_map<uint32_t, Pending> g_pending;   // layout patches before the 
 
 // ---- issue 4452 (epic 0375): the unit table, the player table, the path and combat side tables ----
 volatile LONG g_unitsEnabled = 0;
+volatile LONG g_riverStyles = 0;
 std::map<uint64_t, UnitRecord> g_units;               // key (owner, id), ordered by owner then id
 struct PreBits { uint8_t mask, bits; };
 std::unordered_map<uint64_t, PreBits> g_pre;          // call-derived bits of keys not created yet
@@ -428,9 +429,21 @@ bool SetCombatResult(uint32_t seq, uint32_t returned)
 	return ok;
 }
 
+void WantRiverStyles(bool on) { InterlockedExchange(&g_riverStyles, on ? 1 : 0); }
+bool RiverStylesWanted() { return g_riverStyles != 0; }
+bool RiverStyle(uint32_t plot, int& art, int& era)
+{
+	AcquireSRWLockShared(&g_lock);
+	const int p = plot < g_plots.size() ? g_plots[plot].owner : -1;
+	const bool ok = p >= 0 && p < 64 && g_playerSet[p];
+	if(ok) { art = g_players[p].artStyle; era = g_players[p].era; }
+	ReleaseSRWLockShared(&g_lock);
+	return ok;
+}
+
 void SetPlayer(const PlayerRecord& r)
 {
-	if (!g_enabled || !g_unitsEnabled) return;
+	if (!g_enabled || (!g_unitsEnabled && !RiverStylesWanted())) return;
 	AcquireSRWLockExclusive(&g_lock);
 	if (r.player < 0 || r.player > 63)
 		++g_c2.playerBadIndex;
@@ -446,10 +459,13 @@ void SetPlayer(const PlayerRecord& r)
 			x.changeGen = ++g_playerGen;
 			g_players[p] = x;
 			g_playerSet[p] = true;
-			if (std::find(g_playersChanged.begin(), g_playersChanged.end(), p) == g_playersChanged.end())
-				g_playersChanged.push_back(p);
+			if (g_unitsEnabled)
+			{
+				if (std::find(g_playersChanged.begin(), g_playersChanged.end(), p) == g_playersChanged.end())
+					g_playersChanged.push_back(p);
+				g_dirty = true;
+			}
 			++g_c2.playerRowsChanged;
-			g_dirty = true;
 		}
 	}
 	ReleaseSRWLockExclusive(&g_lock);
@@ -810,6 +826,7 @@ void ResetForTest()
 	g_c2 = Counters2();
 	// issue 4452
 	g_unitsEnabled = 0;
+	g_riverStyles = 0;
 	g_units.clear(); g_pre.clear(); g_unitGen = 0;
 	g_pathPlots.clear(); g_paths.clear(); g_combats.clear(); g_members.clear();
 	g_late.clear(); g_lateLost = 0; g_lateKept = true;   // issue 4783

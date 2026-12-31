@@ -994,13 +994,17 @@ namespace
 	// when unit events were dropped (the allocator is out of step, unit-server-scene.md 2.5).
 	void UnitsAtLeaveUpdate(ICvGame1* pGame, int iTurn)
 	{
-		if(!SrvFeed::UnitsEnabled())
+		if(!SrvFeed::UnitsEnabled() && !SrvFeed::RiverStylesWanted())
 			return;
-		if(InterlockedExchange(&s_playersStale, 0) || iTurn != s_lastPlayersTurn)
+		static LONG64 lastSnapshot = -1;
+		const LONG64 snapshot = InterlockedCompareExchange64(&s_nSnapshots, 0, 0);
+		if(InterlockedExchange(&s_playersStale, 0) || iTurn != s_lastPlayersTurn || snapshot != lastSnapshot)
 		{
 			RefreshPlayers(pGame);
+			lastSnapshot = snapshot;
 			s_lastPlayersTurn = iTurn;
 		}
+		if(!SrvFeed::UnitsEnabled()) return;
 		const uint64_t d = SrvFeed::GetCounters2().droppedUnit;
 		if(d != s_lastDroppedUnit)
 		{
@@ -1730,14 +1734,14 @@ void OnCityEvent(uint16_t uKind, ICvCity1* pCity, int iA2, int iA3)
 
 void OnEraChanged(int iPlayer, int iEra)
 {
-	if(!SrvFeed::UnitsEnabled())
+	if(!SrvFeed::UnitsEnabled() && !SrvFeed::RiverStylesWanted())
 		return;
 	try
 	{
 		SrvFeed::Event e = MakeEvent(SrvFeed::kEraChanged, -1);
 		e.a[0] = iPlayer;
 		e.a[1] = iEra;
-		SrvFeed::PushUnit(e, NULL, SrvFeed::UnitOp::kNone);
+		if(SrvFeed::UnitsEnabled()) SrvFeed::PushUnit(e, NULL, SrvFeed::UnitOp::kNone);
 		// the player row's era from the call (no getter needed; the next read confirms it)
 		SrvFeed::PlayerRecord r;
 		if(SrvFeed::GetPlayerRow(iPlayer, r))

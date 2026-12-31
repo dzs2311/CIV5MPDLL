@@ -2713,6 +2713,7 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 	// the Great River facility models (SPGR_*.gr2); every other landmark stays with the game. Works with
 	// ServerLandmarks = 0 (no render_landmarks line); ServerLandmarks = 1 keeps the full landmark layer.
 	g_models.greatriverFacilities = SrvOptions().ServerGreatRiverFacilities() != 0;
+	SrvFeed::WantRiverStyles(g_models.greatriverFacilities);
 	if(!(v = get("render_models_source")).empty())
 	{
 		if(v == "exe")
