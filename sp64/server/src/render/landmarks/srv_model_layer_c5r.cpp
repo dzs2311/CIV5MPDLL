@@ -241,6 +241,11 @@ static bool IsGreatRiverFacilityFileByPrefix(const ModelFile& mf)
 	return true;
 }
 
+// [Renderer] ServerGreatRiverFacilities: the facility shadow mask is temporarily OFF (2026-12-31, user request: the
+// bridge shadow looked wrong). The colour placement and the compositor's drop of the EXE's old bridge-mask pass stay
+// active, so the bridge casts no shadow for now. Set true to re-enable the material 4 mask pass and its merge.
+static const bool kGreatRiverFacilityServerShadow = false;
+
 class C5rLayer : public ModelLayer
 {
 public:
@@ -268,7 +273,7 @@ public:
 		C5R_TRY(m_index->build());
 		addCpuTextureNames(*m_index);   // ticket 4879: the bridge's maps (no library file names them)
 		C5R_TRY(m_programs.open(o.exe));
-		if(o.greatriverFacilities)
+		if(o.greatriverFacilities && kGreatRiverFacilityServerShadow)
 		{
 			const c5r::Status ms = m_programs.openMask(o.exe);
 			if(ms.ok())
@@ -277,6 +282,9 @@ public:
 				RNote("LOUD: models: the Great River facility shadow mask programs are unavailable (%s); the facilities keep their "
 				      "colour pass and cast no server shadow", ms.str().c_str());
 		}
+		else if(o.greatriverFacilities)
+			RNote("models: Great River facility server shadows are OFF (temporary): the bridge keeps its placement on the river "
+			      "section and the EXE's old bridge shadow mask stays dropped");
 		// ticket 4882: the PS inputs the EXE supplies itself (t2-t6, t9), from the same install
 		C5R_TRY(m_inputs.open(m_files));
 		// the sources that use each file (a skinned part's bit comes from it)
@@ -850,6 +858,8 @@ public:
 		*out = FacilityShadowReport();
 		if(!m_greatriverFacilities)
 			return false;   // ID47 off: the bridge keeps the EXE's own pose and shadow
+		if(!kGreatRiverFacilityServerShadow)
+			return false;   // temporarily off: no bridge shadow; the compositor still drops the EXE's old one
 		if(!m_deviceOk || !ctx || !rtv || !shadowMatrix0 || !w || !h)
 		{
 			out->why = "no device, target, size or ShadowMatrix0";
