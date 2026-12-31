@@ -544,6 +544,9 @@ public:
 	bool hasGreatRiverFerry() const;
 	bool hasGreatRiverBridge() const;
 	int riverBridgeLevel() const;
+	bool isMilitaryRiverBridge() const;
+	int riverDefenseBonus(TeamTypes defender) const;
+	bool hasRiverRoadAccess() const;
 	BuildTypes plannedRiverCrossing(PlayerTypes owner, bool bridge, const CvUnit* worker = NULL) const;
 	RouteTypes networkRoute(TeamTypes team) const;
 

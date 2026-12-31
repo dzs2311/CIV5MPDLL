@@ -820,7 +820,7 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 			const bool planned = pPlot->GetBuilderAIScratchPadTurn() == GC.getGame().getGameTurn() &&
 				pPlot->GetBuilderAIScratchPadPlayer() == pUnit->getOwner();
 			const bool repair = pPlot->IsImprovementPillaged();
-			BuildTypes build = (planned || repair) ? pPlot->plannedRiverCrossing(pUnit->getOwner(), true, pUnit) : NO_BUILD;
+			BuildTypes build = (planned || repair || pPlot->hasGreatRiverBridge()) ? pPlot->plannedRiverCrossing(pUnit->getOwner(), true, pUnit) : NO_BUILD;
 			if(build == NO_BUILD)
 				build = pPlot->plannedRiverCrossing(pUnit->getOwner(), false, pUnit);
 			if(build != NO_BUILD)

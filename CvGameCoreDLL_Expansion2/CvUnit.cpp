@@ -16947,6 +16947,8 @@ int CvUnit::GetMaxDefenseStrength(const CvPlot* pInPlot, const CvUnit* pAttacker
 		// If we receive normal defensive bonuses OR iTempModifier is actually a PENALTY, then add in the mod
 		if(!noDefensiveBonus() || iTempModifier < 0)
 			iModifier += iTempModifier;
+		if(getDomainType() == DOMAIN_LAND && !isEmbarked() && !noDefensiveBonus())
+			iModifier += pInPlot->riverDefenseBonus(getTeam());
 
 		// Fortification
 		iTempModifier = fortifyModifier();
@@ -17804,6 +17806,8 @@ int CvUnit::GetMaxRangedCombatStrengthWithBase(int iBaseStrength, const CvUnit* 
 		// If we receive normal defensive bonuses OR iTempModifier is actually a PENALTY, then add in the mod
 		if(!noDefensiveBonus() || iTempModifier < 0)
 			iModifier += iTempModifier;
+		if(getDomainType() == DOMAIN_LAND && !isEmbarked() && !noDefensiveBonus())
+			iModifier += plot()->riverDefenseBonus(getTeam());
 
 
 /////new range defense effect

@@ -3861,6 +3861,23 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 	if(!isGreatRiverWater() || getOwner() != owner || isCity() || owner == NO_PLAYER)
 		return NO_BUILD;
 
+	const bool rail = GetBuilderAIScratchPadTurn() == GC.getGame().getGameTurn() &&
+		GetBuilderAIScratchPadPlayer() == owner && GetBuilderAIScratchPadRoute() == ROUTE_RAILROAD;
+	bool threatened = false;
+	// Only evaluate known threats for real workers, never during hypothetical route searches.
+	if(worker && bridge)
+	{
+		const TeamTypes team = GET_PLAYER(owner).getTeam();
+		for(int x = -2; x <= 2 && !threatened; ++x)
+			for(int y = -2; y <= 2 && !threatened; ++y)
+			{
+				const CvPlot* nearPlot = plotXYWithRangeCheck(getX(), getY(), x, y, 2);
+				if(!nearPlot || !nearPlot->isVisible(team)) continue;
+				const TeamTypes other = nearPlot->getTeam();
+				threatened = nearPlot->isVisibleEnemyUnit(owner) ||
+					(other != NO_TEAM && GET_TEAM(team).isAtWar(other));
+			}
+	}
 	const ImprovementTypes current = getImprovementType();
 	const bool repair = current != NO_IMPROVEMENT && IsImprovementPillaged();
 	if(current != NO_IMPROVEMENT)
@@ -3869,7 +3886,8 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 		if(!info || (!info->IsGreatRiverBridge() && !info->IsGreatRiverFerry())) return NO_BUILD;
 		if(!repair && !bridge) return NO_BUILD;
 		if(!repair && info->IsGreatRiverBridge() &&
-			(GetBuilderAIScratchPadRoute() != ROUTE_RAILROAD || abs(RiverBridgeTier(current)) >= 3)) return NO_BUILD;
+			!(threatened && RiverBridgeTier(current) > 0) &&
+			(!rail || abs(RiverBridgeTier(current)) >= 3)) return NO_BUILD;
 		if(repair && bridge != info->IsGreatRiverBridge()) return NO_BUILD;
 	}
 
@@ -3889,8 +3907,6 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 
 	BuildTypes choice = NO_BUILD;
 	int bestRank = INT_MAX;
-	const bool rail = GetBuilderAIScratchPadTurn() == GC.getGame().getGameTurn() &&
-		GetBuilderAIScratchPadPlayer() == owner && GetBuilderAIScratchPadRoute() == ROUTE_RAILROAD;
 	for(int i = 0; i < GC.getNumBuildInfos(); ++i)
 	{
 		const BuildTypes build = (BuildTypes)i;
@@ -3911,9 +3927,11 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 			{
 				const int tier = RiverBridgeTier(type);
 				if(worker && rail && abs(tier) < 3) continue;
-				if(RiverBridgeTier(current) * tier < 0) continue;
-				// Prefer the least expensive civilian span that meets the route request.
-				rank = abs(tier) + (tier < 0 ? 4 : 0);
+				const int oldTier = RiverBridgeTier(current);
+				if(oldTier * tier < 0 && !(threatened && tier == -oldTier && tier < 0)) continue;
+				// Keep military spans after peace. A rail request takes priority over conversion.
+				if(oldTier && !rail && tier != -oldTier && !getBuildProgress(build)) continue;
+				rank = abs(tier) + ((tier < 0) != threatened ? 4 : 0);
 			}
 		}
 		// A worker still on land cannot pass the on-site domain check until it embarks.
@@ -3941,6 +3959,41 @@ bool CvPlot::hasGreatRiverBridge() const
 int CvPlot::riverBridgeLevel() const
 {
 	return hasGreatRiverBridge() ? abs(RiverBridgeTier(getImprovementType())) : 0;
+}
+
+bool CvPlot::isMilitaryRiverBridge() const
+{
+	return isGreatRiverWater() && hasGreatRiverBridge() && RiverBridgeTier(getImprovementType()) < 0;
+}
+
+int CvPlot::riverDefenseBonus(TeamTypes defender) const
+{
+	if(defender == NO_TEAM || getTeam() != defender) return 0;
+	if(isGreatRiverWater()) return isMilitaryRiverBridge() ? 25 : 0;
+	if(!isGreatRiverBank()) return 0;
+	for(int d = 0; d < NUM_DIRECTION_TYPES; ++d)
+	{
+		const CvPlot* span = plotDirection(getX(), getY(), (DirectionTypes)d);
+		if(span && span->getTeam() == defender && span->isMilitaryRiverBridge()) return 10;
+	}
+	return 0;
+}
+
+bool CvPlot::hasRiverRoadAccess() const
+{
+	if(!isGreatRiverWater() || !hasGreatRiverBridge() || !isOwned()) return false;
+	// Match the opposite-bank pairs used by the worker planner. A junction
+	// with several pairs still earns only one access payment.
+	for(int d = 0; d < NUM_DIRECTION_TYPES / 2; ++d)
+	{
+		const CvPlot* a = plotDirection(getX(), getY(), (DirectionTypes)d);
+		const CvPlot* b = plotDirection(getX(), getY(), (DirectionTypes)(d + NUM_DIRECTION_TYPES / 2));
+		if(!a || !b || a->isNavalWater() || b->isNavalWater()) continue;
+		if(a->getTeam() != getTeam() || b->getTeam() != getTeam()) continue;
+		if((a->isCity() || a->networkRoute(getTeam()) != NO_ROUTE) &&
+			(b->isCity() || b->networkRoute(getTeam()) != NO_ROUTE)) return true;
+	}
+	return false;
 }
 
 RouteTypes CvPlot::networkRoute(TeamTypes team) const

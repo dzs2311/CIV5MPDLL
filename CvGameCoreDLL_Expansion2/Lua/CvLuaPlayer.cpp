@@ -3342,7 +3342,14 @@ int CvLuaPlayer::lGetCityConnectionGold(lua_State* L)
 int CvLuaPlayer::lGetCityConnectionGoldTimes100(lua_State* L)
 {
 	CvPlayerAI* pkPlayer = GetInstance(L);
-	lua_pushinteger(L, pkPlayer->GetTreasury()->GetCityConnectionGoldTimes100());
+	const bool breakdown = lua_toboolean(L, 2) != 0;
+	int crossings = 0;
+	lua_pushinteger(L, pkPlayer->GetTreasury()->GetCityConnectionGoldTimes100(&crossings));
+	if(breakdown)
+	{
+		lua_pushinteger(L, crossings);
+		return 2;
+	}
 	return 1;
 }
 //------------------------------------------------------------------------------

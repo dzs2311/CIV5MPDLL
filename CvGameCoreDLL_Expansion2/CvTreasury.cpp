@@ -9,6 +9,8 @@
 #include "CvGameCoreDLLPCH.h"
 #include "CvBarbarianTribes.h"
 #include "CvGameCoreUtils.h"
+#include "CvTradeClasses.h"
+#include <map>
 #include "ICvDLLUserInterface.h"
 #include "CvCityStateUAClasses.h"
 #include "CvBuildingCityAura.h"
@@ -263,16 +265,84 @@ int CvTreasury::GetCityConnectionRouteGoldTimes100(CvCity* pNonCapitalCity) cons
 }
 
 
-/// Returns cached amount of Gold being brought in for having Cities connected via a Route
+namespace
+{
+	struct RiverTraffic
+	{
+		int land, sea, lastRoute;
+		RiverTraffic() : land(0), sea(0), lastRoute(-1) {}
+	};
+
+	int CrossingIncomeTimes100(const CvPlot& site, const RiverTraffic& traffic)
+	{
+		if(site.hasGreatRiverFerry()) return traffic.sea > 0 ? 100 : 0;
+		const int tier = site.riverBridgeLevel();
+		if(!tier) return 0;
+		int gold = site.hasRiverRoadAccess() ? 1 : 0;
+		// IsTradeRoute is the capital connection overlay, not a caravan.
+		const PlayerTypes owner = site.getOwner();
+		if(owner >= 0 && owner < 32 && site.IsTradeRoute(owner)) gold += 2;
+		gold += 2 * traffic.land + traffic.sea;
+		return std::min(gold, 2 * tier + 1) * (site.isMilitaryRiverBridge() ? 50 : 100);
+	}
+}
+
+// Derive from active paths at query time. No turn counter, saved balance or
+// payout event that could double-credit a route after a reload.
+int CvTreasury::GetRiverCrossingGoldTimes100() const
+{
+	if(!m_pPlayer || !m_pPlayer->isAlive() || m_pPlayer->isBarbarian()) return 0;
+	typedef std::map<int, RiverTraffic> Sites;
+	Sites sites;
+	const CvPlotsVector& owned = m_pPlayer->GetPlots();
+	for(uint i = 0; i < owned.size() && owned[i] >= 0; ++i)
+	{
+		const CvPlot* p = GC.getMap().plotByIndex(owned[i]);
+		if(p && p->getOwner() == m_pPlayer->GetID() && p->isGreatRiverWater() &&
+			(p->hasGreatRiverBridge() || p->hasGreatRiverFerry())) sites[owned[i]];
+	}
+	if(sites.empty()) return 0;
+
+	CvGameTrade* trade = GC.getGame().GetGameTrade();
+	for(uint i = 0; trade && i < trade->m_aTradeConnections.size(); ++i)
+	{
+		if(trade->IsTradeRouteIndexEmpty(i)) continue;
+		const TradeConnection& route = trade->m_aTradeConnections[i];
+		if(route.m_iCircuitsCompleted >= route.m_iCircuitsToComplete) continue;
+#if defined(MOD_API_TRADEROUTES)
+		if(route.m_bTradeUnitRecalled) continue;
+#endif
+		const TradeConnectionPlotList& path = route.m_aPlotList;
+		for(uint j = 0; j < path.size(); ++j)
+		{
+			const int index = GC.getMap().plotNum(path[j].m_iX, path[j].m_iY);
+			Sites::iterator hit = sites.find(index);
+			if(hit == sites.end()) continue;
+			RiverTraffic& counts = hit->second;
+			if(counts.lastRoute == (int)i) continue;
+			counts.lastRoute = (int)i;
+			if(route.m_eDomain == DOMAIN_LAND) ++counts.land;
+			if(route.m_eDomain == DOMAIN_SEA) ++counts.sea;
+		}
+	}
+	int total = 0;
+	for(Sites::const_iterator it = sites.begin(); it != sites.end(); ++it)
+		total += CrossingIncomeTimes100(*GC.getMap().plotByIndex(it->first), it->second);
+	return total;
+}
+
+/// Connection revenue combines the cached city total with current crossing traffic.
 int CvTreasury::GetCityConnectionGold() const
 {
-	return m_iCityConnectionGoldTimes100 / 100;
+	return GetCityConnectionGoldTimes100() / 100;
 }
 
 /// Returns cached amount of Gold being brought in for having Cities connected via a Route
-int CvTreasury::GetCityConnectionGoldTimes100() const
+int CvTreasury::GetCityConnectionGoldTimes100(int* crossingGold) const
 {
-	return m_iCityConnectionGoldTimes100;
+	const int crossings = GetRiverCrossingGoldTimes100();
+	if(crossingGold) *crossingGold = crossings;
+	return m_iCityConnectionGoldTimes100 + crossings;
 }
 
 /// How much Gold is being brought in for having Cities connected via a Route

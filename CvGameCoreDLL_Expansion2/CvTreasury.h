@@ -52,7 +52,8 @@ public:
 	// City connections
 	int GetCityConnectionRouteGoldTimes100(CvCity* pNonCapitalCity) const;
 	int GetCityConnectionGold() const;
-	int GetCityConnectionGoldTimes100() const;
+	int GetCityConnectionGoldTimes100(int* crossingGold = NULL) const;
+	int GetRiverCrossingGoldTimes100() const;
 	void DoUpdateCityConnectionGold();
 
 	// City Connection Route Modifiers
