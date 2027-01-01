@@ -982,6 +982,8 @@ private:
 	bool m_greatRiverShoreDirty = false;
 	float m_greatRiverBounds[4] = {1e30f, 1e30f, -1e30f, -1e30f};
 	std::shared_ptr<const c5r::decal::DecalSet> m_greatRiverBankSet;
+	std::shared_ptr<c5r::decal::DecalSet> m_aqFields;
+	uint64_t m_aqFieldKey=0;
 	std::vector<std::array<float, 3>> m_greatRiverMouths;
 	std::vector<std::pair<float, float>> m_greatRiverDocks;   // stock thin-river docks (world x, y)
 	// Final composed bounds include suppressed stock caps and clipped beaches.

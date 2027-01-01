@@ -49,6 +49,8 @@
 #include "c5r/landmarks/inputs.h"
 #include "c5r/landmarks/library.h"
 #include "c5r/landmarks/tap.h"
+#include "srv_aqueduct.h"
+#include "../sunlit/state.h"
 #include "srv_river_houses.h"
 #include "srv_canal_layout.h"
 #include "srv_reservoir.h"
@@ -304,6 +306,19 @@ public:
             "spgr_damscaf0.gr2","spgr_damscaf1.gr2","spgr_damflow0.gr2","spgr_damflow1.gr2",
             "spgr_damfoam0.gr2","spgr_damfoam1.gr2"};
         if(dams) for(size_t i=2;i<m_dam.size();++i) if(i!=8) ports.emplace_back(damFiles[i]);
+        const bool aqueduct=o.greatriverFacilities && m_facilityFiles.count("spgr_aqwheel.gr2")
+            && m_facilityFiles.count("spgr_aqstraight.gr2");
+        m_wheelId=improvementId(aqueduct,"SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_WHEEL'");
+        m_aqId=improvementId(aqueduct,"SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_AQUEDUCT'");
+        std::vector<std::string> aqNames;
+        if(m_wheelId>=0 && m_aqId>=0) {
+            for(auto kind:{"wheel","straight","turn60","turn120","divider","basin","spur"})
+                for(auto suffix:{"","work","ruin","water"})
+                    aqNames.push_back(std::string("spgr_aq")+kind+suffix+".gr2");
+            aqNames.emplace_back("spgr_aqwheelrotor.gr2");
+            for(int i=0;i<3;i++) ports.push_back(spaq::cropName(i));
+            for(auto& name:aqNames) if(!m_facilityFiles.count(name)) ports.push_back(name);
+        }
         const bool canal=o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2");
 		const char* pieces[]={"spgr_canalastraight.gr2","spgr_canalabent.gr2","spgr_canalaend.gr2",
 							  "spgr_canalistraight.gr2","spgr_canalibent.gr2","spgr_canaliend.gr2",
@@ -363,6 +378,25 @@ public:
 		m_facilitiesOnly = o.greatriverFacilities && !o.landmarks;
 		m_citiesEnabled = o.cities;
 		m_houses = riverhouses::Houses();
+        m_aq.fill(-1);
+        for(int i=0;i<3;i++){
+            const int fi=aqNames.empty()?-1:m_lib.fileIndex(spaq::cropName(i),1.f);
+            m_crop[i]=fi;
+            if(fi>=0) m_houses.resources.insert(fi);
+            RNote("SPGR crop %d file=%d parts=%u",i,fi,fi<0?0u:unsigned(m_lib.files()[fi].layout.parts.size()));
+        }
+        for(size_t i=0;i<aqNames.size();++i) {
+            int f=m_lib.fileIndex(aqNames[i],1.f);
+            if(f<0 || !m_lib.files()[f].ok || m_lib.files()[f].layout.parts.size()!=1) {
+                RNote("SPGR aqueduct: invalid %s, keeping native models",aqNames[i].c_str());
+                m_aq.fill(-1);
+                break;
+            }
+            m_aq[i]=f;
+            m_facilityFiles.insert(aqNames[i]);
+        }
+        spaq::wheelPlot().store(m_aq[0]>=0?m_wheelId:-1);
+        spaq::canalPlot().store(m_aq[0]>=0?m_aqId:-1);
         m_dam.fill(-1);
         if(dams) for(size_t i=0;i<m_dam.size();++i) {
             const int f=m_lib.fileIndex(damFiles[i],1.f);
@@ -542,7 +576,8 @@ public:
 			if(!inScope(m_lib.files()[f]) && !m_houses.resources.count((int)f)
 			   // Private variants need GPU buffers but have no EXE tap key.
 			   && !(m_greatriverFacilities && (std::find(m_canal.begin(),m_canal.end(),int(f))!=m_canal.end()
-			       || std::find(m_dam.begin(),m_dam.end(),int(f))!=m_dam.end())))
+			       || std::find(m_aq.begin(),m_aq.end(),int(f))!=m_aq.end()
+                   || std::find(m_dam.begin(),m_dam.end(),int(f))!=m_dam.end())))
 				continue;
 			// [Renderer] ServerGreatRiverFacilities: the facility switch owns the SPGR_* files. With ServerLandmarks = 1
 			// and ServerGreatRiverFacilities = 0 the full landmark layer takes every other landmark and leaves the
@@ -742,6 +777,7 @@ public:
             placeGreatRiverFacilities(s, houseWidths);
 			placeCanals(s);
             placeDams(s);
+            placeAqueducts(s);
 		}
 		checkMissed(f, s);   // ticket 0789: the residual flash of the frame drawn before this tap
 		// ticket 0789: the keys this tap DROPPED (the offline stand-in for the published sets, R5), and the classes it
@@ -938,7 +974,18 @@ public:
 		if((m_scene.items.empty() && m_scene.cpuItems.empty() && !kept) || target < 0)
 			return c5r::Status::Ok();
 		ViewInput v;
-		if(m_greatriverFacilities) v.riverSeconds = QpcToMs(Qpc()) * .001;
+		if(m_greatriverFacilities) {
+            v.riverSeconds = QpcToMs(Qpc()) * .001;
+            v.riverWaves[0]=ft.riverWaves[0];
+            v.riverWaves[1]=ft.riverWaves[1];
+            const int binding=(v.riverWaves[0]?1:0)|(v.riverWaves[1]?2:0);
+            if(binding!=m_waveBinding){
+                RNote("SPGR aqueduct water: slope textures smooth=%d rough=%d",binding&1,binding>>1);
+                m_waveBinding=binding;
+            }
+            const int mode=sunlit::riverState().load();
+            v.aqueductSunlit=mode==sunlit::On || mode==sunlit::Pending;
+        }
 		v.pass = pass ? DrawPass::Reflection : DrawPass::Scene;
 		v.target = (uint32_t)target;
 		v.rtv = rtv;
@@ -1539,7 +1586,252 @@ private:
         ++box.serial;
     }
 
-	bool damAnchor(const DrawItem& d) const
+	int aqAnchor(const DrawItem& d) const
+    {
+        if(d.material==Material::Instanced && m_aq[0]>=0)
+            for(int i:{0,1,2,4,5,6}) if(m_aq[i]==int(d.file)) return i;
+        return -1;
+    }
+
+    void placeAqueducts(ModelScene& s)
+    {
+        using namespace spaq;
+        if(m_aq[0]<0 || std::none_of(s.items.begin(),s.items.end(),
+            [&](const DrawItem& d){return aqAnchor(d)>=0;})) return;
+        for(int f:m_aq) if(f<0 || !m_prepared[f]) return;
+        const auto beds=std::atomic_load(&spaq::crops());
+        const auto pl=srvextras::GetGreatRiverFacilityPlacer();
+        if(!pl || pl->grid.w<=0) return;
+        const auto& g=pl->grid;
+        // One shared scale for every wheel, shaft, flume and pier on this map.
+        // Bank width changes placement only. The connecting span takes up the gap.
+        const float pitch=std::hypot(g.xx,g.xy), unit=pitch/64.f;
+        if(!(pitch>1)) return;
+        constexpr float step=1.0471975512f;
+        const float base=std::atan2(g.xy,g.xx);
+        // Reconcile the height of both ends on sloping banks without scaling the wheel.
+        std::unordered_map<int,float> levels;
+        std::unordered_map<int,Float4> nodes;
+        std::unordered_map<int,int> distance;
+        std::vector<int> work;
+        for(const auto& item:s.items) {
+            int key=aqAnchor(item);
+            if(key<0) continue;
+            for(uint32_t k=0;k<item.instanceCount;++k) {
+                const size_t at=item.instRow+4u*k;
+                if(at+3>=s.rows.size()) break;
+                const auto& o=s.rows[at+3];
+                int plot=g.plot(o.x,o.y);
+                if(plot<0) continue;
+                if(key>=4) levels[plot]=o.z;
+                if(key==0 || key==4) nodes[plot]=o;
+                if(key==0 && distance.emplace(plot,0).second) work.push_back(plot);
+            }
+        }
+        // Multi-source shortest paths over finished, visible modules only.
+        for(size_t k=0;k<work.size();++k) {
+            const int id=work[k], next=distance.at(id)+1;
+            auto p=nodes.at(id);
+            for(int i=0;i<6;++i) {
+                const float a=base+i*step;
+                const int j=g.plot(p.x+pitch*std::cos(a),p.y+pitch*std::sin(a));
+                if(nodes.count(j) && distance.emplace(j,next).second) work.push_back(j);
+            }
+        }
+        std::vector<DrawItem> out;
+        out.reserve(s.items.size());
+        for(const auto& item:s.items) {
+            const int key=aqAnchor(item);
+            if(key<0) {out.push_back(item);continue;}
+            for(uint32_t k=0;k<item.instanceCount;++k) {
+                const uint32_t at=item.instRow+4*k;
+                if(at+3>=s.rows.size()) break;
+                const Float4 o=s.rows[at+3];
+                const int plot=g.plot(o.x,o.y);
+                DrawItem d=item;
+                d.instanceCount=1;d.instRow=at;
+                if(plot<0) {out.push_back(d);continue;}
+                const bool intake=key<4;
+                const int state=key%4;
+                if(!state && beds) {
+                    auto b=beds->find(plot);
+                    if(b!=beds->end()) for(const auto& crop:b->second){
+                        const int fi=m_crop[crop.variant];
+                        if(fi<0 || !m_prepared[fi]) continue;
+                        DrawItem q=d;q.file=fi;q.part=0;q.instRow=uint32_t(s.rows.size());
+                        const float x=unit*std::cos(crop.angle),y=unit*std::sin(crop.angle);
+                        s.rows.push_back({x*crop.width,y*crop.width,crop.dzX,0});
+                        s.rows.push_back({-y*crop.depth,x*crop.depth,crop.dzY,0});
+                        s.rows.push_back({0,0,unit,0});
+                        s.rows.push_back({o.x+crop.dx,o.y+crop.dy,crop.z,o.w});
+                        out.push_back(q);
+                    }
+                }
+                int art=-1,era=-1;
+                SrvFeed::PlotRecord here{};
+                SrvFeed::RiverStyle(plot,art,era,&here);
+                unsigned mask=0;
+                float edgeZ[6];
+                int rank[6]={};
+                for(int i=0;i<6;++i) {
+                    const float a=base+i*step;
+                    int j=g.plot(o.x+pitch*std::cos(a),o.y+pitch*std::sin(a));
+                    if(j<0 || j==plot) continue;
+                    int ac=-1,ec=-1;
+                    SrvFeed::PlotRecord n{};
+                    SrvFeed::RiverStyle(j,ac,ec,&n);
+                    if((n.fow&1) && (n.improvement==m_aqId || (!intake && n.improvement==m_wheelId)))
+                    {
+                        mask|=1u<<i;
+                        rank[i]=distance.count(j)?distance.at(j):1000000;
+                        auto z=levels.find(j);
+                        edgeZ[i]=z==levels.end()?o.z:intake?z->second:(o.z+z->second)*.5f;
+                    }
+                }
+                float dzX=0,dzY=0,cutOffset=0,flowSign=1;
+                auto emit=[&](int part,Float4 p,float a,float length,uint8_t motion) {
+                    const float x=std::cos(a),y=std::sin(a);
+                    DrawItem q=d;
+                    q.file=m_aq[part];q.part=0;q.instRow=uint32_t(s.rows.size());
+                    q.aqueductMotion=motion;
+                    q.channelDirection=flowSign;
+                    q.intakeSocket=intake && part>=Spur && part<Spur+4;
+                    q.spurTurn=cutOffset;
+                    q.spurAspect=length/unit;
+                    s.rows.push_back({x*length,y*length,dzX,0});
+                    s.rows.push_back({-y*unit,x*unit,dzY,0});
+                    s.rows.push_back({0,0,unit,0});
+                    s.rows.push_back(p);
+                    out.push_back(q);
+                };
+                auto module=[&](int part,Float4 p,float a,float length) {
+                    emit(part+state,p,a,length,0);
+                    if(!state) emit(part+3,p,a,length,2);
+                };
+                auto link=[&](Float4 p,int i,float inset) {
+                    const float a=base+i*step;
+                    const float dx=o.x+pitch*.5f*std::cos(a)-p.x,dy=o.y+pitch*.5f*std::sin(a)-p.y;
+                    const float total=std::hypot(dx,dy);
+                    if(total<unit) return;
+                    const float offset=(std::min)(inset*unit,total*.65f);
+                    p.x+=dx*offset/total;p.y+=dy*offset/total;
+                    const float len=total-offset;
+                    flowSign=(!intake && distance.count(plot) && rank[i]<distance.at(plot))?-1.f:1.f;
+                    dzX=(edgeZ[i]-p.z)/32;
+                    if(len>unit) {
+                        const float chord=std::atan2(dy,dx);
+                        // Keep the intake outside the wheel and limit the initial deflection.
+                        cutOffset=socketAngle(chord,a)-chord;
+                        module(Spur,p,chord,len/32);
+                        cutOffset=0;
+                    }
+                    dzX=0;
+                };
+                auto homes=[&](Float4 p,float a,float u,float v) {
+                    if(state) return;
+                    int culture=m_riverCulture.count(art)?m_riverCulture.at(art):3;
+                    int slot=m_riverEra.count(era)?m_riverEra.at(era):0;
+                    for(auto style:{std::make_pair(culture,slot),std::make_pair(3,slot),std::make_pair(3,0)}) {
+                        auto h=m_houses.styles.find(style);
+                        if(h==m_houses.styles.end() || !m_prepared[h->second.file]) continue;
+                        const auto& set=h->second;
+                        const float x=std::cos(a),y=std::sin(a);
+                        for(int j=0;j<3;++j) {
+                            int group=(plot+j)%4;
+                            float sc=set.scale[group]*unit;
+                            float dx=(u+(j==2?5.f:0.f))*unit-sc*set.cx[group];
+                            float dy=(v+(j==1?5.f:0.f))*unit-sc*set.cy[group];
+                            DrawItem q=d;q.material=Material::Blocks;q.file=set.file;
+                            q.instRow=uint32_t(s.rows.size());
+                            s.rows.push_back({x*sc,y*sc,0,0});s.rows.push_back({-y*sc,x*sc,0,0});
+                            s.rows.push_back({0,0,sc,0});
+                            s.rows.push_back({p.x+x*dx-y*dy,p.y+y*dx+x*dy,p.z,p.w});
+                            for(auto part:set.parts[group]) {q.part=part;out.push_back(q);}
+                        }
+                        break;
+                    }
+                };
+                const unsigned seed=unsigned(plot)*2654435761u;
+                if(!intake) {
+                    const auto shape=route(mask);
+                    float a=base+shape.rotation*step;
+                    if(shape.part==Basin) a-=step*.5f; // +Y inlet faces the connected edge
+                    Float4 center=o;
+                    if(mask && (shape.part==Straight || shape.part==Bend60 || shape.part==Bend120)) {
+                        const int bend=shape.part==Straight?0:shape.part==Bend60?1:2;
+                        const float left=edgeZ[(shape.rotation+3)%6], right=edgeZ[(shape.rotation+bend)%6];
+                        flowSign=rank[(shape.rotation+3)%6]>rank[(shape.rotation+bend)%6]?-1.f:1.f;
+                        center.z=.5f*(left+right);
+                        dzX=(right-left)/64;
+                        if(bend) dzY=dzX*std::tan(bend*step*.5f);
+                    }
+                    module(shape.part,center,a,unit);
+                    if(!state && shape.part==Divider)
+                        for(int i=0;i<6;++i) if(mask&(1u<<i))
+                            out[out.size()-2].tankOutlets.push_back(base+i*step-a);
+                    if(shape.part==Basin || shape.part==Divider) {
+                        for(int i=0;i<6;++i) if(mask&(1u<<i)) link(o,i,shape.part==Basin?4.62f:6.13f);
+                        if(shape.part==Basin) {
+                            homes(o,a,-20,-10);
+                        } else {
+                            // Occupy wedges between spokes, even at a six-way junction.
+                            const float gap=base+(.5f+float((seed>>16)%6))*step;
+                            homes(o,gap,16,-3);
+                            homes(o,gap+3*step,16,-3);
+                        }
+                    } else if(shape.part!=Straight) {
+                        // The inner bisector lies between local -X and the outgoing edge.
+                        const float inner=a+(shape.part==Bend60?2.f:2.5f)*step;
+                        if(shape.part==Bend60) homes(o,inner,19,-3);
+                        else homes(o,inner,24,-3);
+                    }
+                    continue;
+                }
+                float in[16]={1,0,0,0,0,1,0,0,0,0,1,0,o.x,o.y,o.z,o.w};
+                const auto r=pl->place(in);
+                if(!r.moved || !std::isfinite(r.surfaceZ)) {out.push_back(d);continue;}
+                const float normal=std::atan2(r.rows[1],r.rows[0]);
+                for(int side:{1,-1}) {
+                    const float a=normal+(side==1?0:3*step);
+                    unsigned bank=0;
+                    for(int i=0;i<6;++i) if(mask&(1u<<i)) {
+                        const float dx=o.x+pitch*.5f*std::cos(base+i*step)-r.targetX;
+                        const float dy=o.y+pitch*.5f*std::sin(base+i*step)-r.targetY;
+                        if(wheelFacing(dx,dy,r.rows[0],r.rows[1])==side) bank|=1u<<i;
+                    }
+                    const float shift=.5f*r.width+1.5f*unit;
+                    Float4 p{r.targetX-shift*std::cos(a),r.targetY-shift*std::sin(a),r.surfaceZ,o.w};
+                    if(!bank && (mask || side<0)) {
+                        homes(p,a,-12,-3);
+                        continue;
+                    }
+                    const size_t tank=out.size();
+                    module(Wheel,p,a,unit);
+                    if(!state) out[tank].tankOutlets.push_back(0.f);
+                    // Main stem sections run downstream; their left normal is +X.
+                    // The immersed paddle moves along local +Y for positive phase.
+                    if(!state) emit(Rotor,p,a,unit,side==1?3:1);
+                    homes(p,a,-13,-17);
+                    // Shaft and receiving tank stay fixed. Take the shortest path off the bank.
+                    const float x=-1.84f*unit,y=-7.12f*unit;
+                    p.x+=x*std::cos(a)-y*std::sin(a);
+                    p.y+=x*std::sin(a)+y*std::cos(a);
+                    for(int i=0;i<6;++i) if(bank&(1u<<i)) {
+                        const float theta=base+i*step;
+                        const float dx=o.x+pitch*.5f*std::cos(theta)-p.x;
+                        const float dy=o.y+pitch*.5f*std::sin(theta)-p.y;
+                        if(!state && std::hypot(dx,dy)>2.86f*unit)
+                            out[tank].tankOutlets.push_back(std::atan2(dy,dx)-a);
+                        link(p,i,4.875f);
+                    }
+                    if(!state) out[tank+1].tankOutlets=out[tank].tankOutlets;
+                }
+            }
+        }
+        s.items.swap(out);
+    }
+
+    bool damAnchor(const DrawItem& d) const
     {
         return d.material==Material::Instanced &&
             (int(d.file)==m_dam[0] || int(d.file)==m_dam[1] || int(d.file)==m_dam[8]);
@@ -1703,7 +1995,7 @@ private:
 		{
 			if(it.material != Material::Instanced) continue;
 			if(it.file >= m_lib.files().size() || !IsFacilityFile(m_lib.files()[it.file])) continue;
-			if(int(it.file)==m_canal[0] || damAnchor(it)) continue;
+			if(int(it.file)==m_canal[0] || damAnchor(it) || aqAnchor(it)>=0) continue;
 			if(!done.insert(std::make_pair(it.instRow, it.instanceCount)).second) continue;
 			for(uint32_t k = 0; k < it.instanceCount; ++k)
 			{
@@ -2120,7 +2412,11 @@ private:
 	bool m_facilitiesOnly = false;         // landmark scope limited to Great River facilities
 	bool m_citiesEnabled = false;
 	riverhouses::Houses m_houses;
-	std::array<int,14> m_dam;
+	std::array<int,29> m_aq{};
+    std::array<int,3> m_crop{{-1,-1,-1}};
+    int m_wheelId=-1, m_aqId=-1;
+    int m_waveBinding=-1;
+    std::array<int,14> m_dam;
     std::array<int,22> m_canal;
 	std::map<int,int> m_riverCulture, m_riverEra;
     unsigned m_grHouseNotes = 0;

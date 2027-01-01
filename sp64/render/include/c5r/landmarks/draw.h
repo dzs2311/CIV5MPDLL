@@ -98,6 +98,8 @@ struct ViewInput {
     // wrote last, drawn after the colour pass with depth equal (the per-object compare).
     ID3D11RenderTargetView* idRtv = nullptr;
     double riverSeconds = -1;
+    bool aqueductSunlit = false;
+    ID3D11ShaderResourceView* riverWaves[2] = {};
 };
 
 // The PS's environment and frame textures: t2-t4 by identity (TapDraw::env), t5-t9 per frame. A draw whose env
@@ -205,6 +207,10 @@ private:
     struct FileGpu {
         std::vector<canal_fire::Fire> lights;
         std::vector<river_motion::Strip> flags;
+        std::vector<uint8_t> spurRest, spurScratch;
+        std::vector<float> lastOutlets;
+        bool lastIntake=false;
+        float lastTurn=0, lastAspect=0;
 
 
         int64_t flagTick = -1;
@@ -231,7 +237,9 @@ private:
     ID3D11BlendState* fireBlend_=nullptr;
     ID3D11DepthStencilState* fireDepth_=nullptr;
     ID3D11RasterizerState* fireRaster_=nullptr;
+    ID3D11PixelShader* aqueductPs_=nullptr;
     ID3D11Buffer* lightStyle_=nullptr;
+    ID3D11Buffer* channelStyle_=nullptr;
     ID3D11PixelShader* lampPs_=nullptr;
     ID3D11PixelShader* firePs_=nullptr;
     ID3D11DepthStencilState* idDepth_ = nullptr;

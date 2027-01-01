@@ -11,7 +11,10 @@ sys.path.insert(0, r"E:\CIV5MOD\21_art_tools\scripts")
 from dds_encode import write_dds_dxt5
 
 ext = sys.argv[1] if len(sys.argv) > 1 else r"F:\c5-64bit-work\decal_extract"
-outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(__file__), "..", "..", "..", "(1) CIV5MPDLL", "ART", "Decals")
+root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "GreatRiver"))
+outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "SP Great River", "Art", "Decals")
+preview = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "art_source", "Decals")
+os.makedirs(preview, exist_ok=True)
 outdir = os.path.abspath(outdir); os.makedirs(outdir, exist_ok=True)
 
 rb = Image.open(os.path.join(ext, "riverbank_d.dds")).convert("RGBA")
@@ -45,7 +48,7 @@ alpha_lake = np.clip((v - edge) / 0.24, 0, 1)
 alpha_lake = alpha_lake * alpha_lake * (3 - 2 * alpha_lake)
 lake = Image.fromarray((np.dstack([np.clip(lake_rgb, 0, 1), alpha_lake]) * 255.0 + 0.5).astype(np.uint8), "RGBA")
 write_dds_dxt5(lake, os.path.join(outdir, "sp_lakeshore_bank_d.dds"))
-lake.save(os.path.join(outdir, "sp_lakeshore_bank_d.png"))
+lake.save(os.path.join(preview, "sp_lakeshore_bank_d.png"))
 
 # transition: thin-river bank look at U=0 -> lake-shore bank look at U=1 (noisy ramp)
 t = np.clip((u - 0.18) / 0.62 + 0.12 * detail, 0, 1)
@@ -54,6 +57,6 @@ trans_rgb = rb_np[:, :, :3] * (1 - t[:, :, None]) + lake_rgb * t[:, :, None]
 trans_a = rb_np[:, :, 3] * (1 - t) + alpha_lake * t
 trans = Image.fromarray((np.dstack([np.clip(trans_rgb, 0, 1), np.clip(trans_a, 0, 1)]) * 255.0 + 0.5).astype(np.uint8), "RGBA")
 write_dds_dxt5(trans, os.path.join(outdir, "sp_bank_transition_d.dds"))
-trans.save(os.path.join(outdir, "sp_bank_transition_d.png"))
+trans.save(os.path.join(preview, "sp_bank_transition_d.png"))
 print("written to", outdir)
 print("lake mean rgb", float(lake_rgb[..., 0].mean()), float(lake_rgb[..., 1].mean()), float(lake_rgb[..., 2].mean()), "alpha mean", float(alpha_lake.mean()))

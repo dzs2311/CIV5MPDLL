@@ -141,6 +141,10 @@ struct DrawItem {
     std::vector<uint8_t> localLights; // per-instance state bit, zero when hidden
     bool lightsOnly = false;
     bool mirrored = false; // reverse winding for reflected canal bends
+    uint8_t aqueductMotion = 0; // 1 / 3 opposite rotor senses, 2 water
+    std::vector<float> tankOutlets; // local headings, including wooden feeder
+    bool intakeSocket = false;
+    float spurTurn = 0, spurAspect = 0, channelDirection = 1;
     uint8_t damMotion = 0; // 1: spill sheets, 2: foam
     float ferryTravel = 0, ferryPeriod = 0; // first instance only
 };

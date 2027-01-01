@@ -11,6 +11,7 @@
 #include "flood/pass.h"
 #include "sunlit/basins.h"
 #include "srv_canal_water.h"
+#include "srv_aq_fields.h"
 #include "srv_reservoir.h"
 #include "srv_greatriver_weld.h"         // runtime local weld: main + stock thin rivers in one mesh
 #include "srv_greatriver_decals.h"       // Great River bank decals
@@ -195,6 +196,7 @@ Scene::~Scene()
 {
 	releaseDevice();
 	detach();
+	if(m_aqFields) CutOverlaySlot().setAqueduct(nullptr);
 	if(m_farmCutSets && CutOverlaySlot().active())
 		CutOverlaySlot().set(nullptr);   // ticket 4853: this scene's footprints leave the process-wide cut overlay
 	if(m_roadsCutSeen && CutOverlaySlot().roadsActive())
@@ -1152,6 +1154,28 @@ void Scene::updateGreatRiver(uint32_t initialTilePlots)
     const uint32_t mask = spdam::signature(p,n,damId) ^ canals ^ greatriver::GreatRiverMaskHash(p, n, m_fow.tableWidth(), m_grid.wrapX);
 	const uint32_t rillMask = greatriver::GreatRiverRillMaskHash(p, n);
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
+	const int aq=spaq::canalPlot().load(),wheel=spaq::wheelPlot().load();
+	const auto fieldPlacer=srvextras::GetGreatRiverFacilityPlacer();
+	const uint64_t fieldKey=aqfield::signature(p,n,aq,wheel)^(fieldPlacer?fieldPlacer->generation():0);
+	if((newLoad || fieldKey!=m_aqFieldKey) && m_fow.tableWidth()*size_t(m_fow.tableHeight())==n) {
+		m_aqFieldKey=fieldKey;
+		auto fields=std::make_shared<c5r::decal::DecalSet>();
+		c5r::farmfields::FarmLayout footprint;
+		auto crops=std::make_shared<spaq::Beds>();
+		aqfield::build(p,int(m_fow.tableWidth()),int(m_fow.tableHeight()),aq,wheel,m_grid,*fields,footprint,crops.get());
+		std::atomic_store(&spaq::crops(),crops);
+		std::shared_ptr<c5r::farmfields::FieldFootprint> cut;
+		if(!footprint.fields.empty()) {
+			cut=std::make_shared<c5r::farmfields::FieldFootprint>();
+			cut->setFrame(m_grid.ox,m_grid.oy);
+			const float wr[]={0.f,0.f,float(m_grid.samplesX-1),float(m_grid.samplesY-1)};
+			if(!cut->build(footprint,wr).ok()) cut.reset();
+		}
+		CutOverlaySlot().setAqueduct(cut);
+		RNote("SPGR aqueduct fields: %zu patches, cut=%d",fields->decals.size(),cut?1:0);
+		if(m_aqFields || !fields->decals.empty()) m_greatRiverDecalsDirty=true;
+		m_aqFields=fields->decals.empty()?nullptr:fields;
+	}
 	const bool maskChanged = mask != m_greatRiverMask;
 	if (!newLoad && !maskChanged && !m_greatRiverShoreDirty && stockRevision==m_greatRiverStockRevision)
 	{
@@ -2615,7 +2639,20 @@ std::shared_ptr<const c5r::decal::DecalSet> Scene::composeGreatRiverDecals(
 		for (const auto& d : m_greatRiverDocks)
 			docks.push_back({(d.first + m_grid.ox) / m_grid.sx, (d.second + m_grid.oy) / m_grid.sy});
 	}
-	if(greatriver::MergeBankDecals(tap, m_greatRiverBankSet, out, &docks, &m_greatRiverMouths, &m_grid, &m_riverComposedRects))
+	auto banks=m_greatRiverBankSet;
+	if(m_aqFields) {
+		auto mix=std::make_shared<c5r::decal::DecalSet>(*banks);
+		const auto first=uint32_t(mix->vertices.size()),tex=uint32_t(mix->textures.size());
+		mix->textures.insert(mix->textures.end(),m_aqFields->textures.begin(),m_aqFields->textures.end());
+		mix->vertices.insert(mix->vertices.end(),m_aqFields->vertices.begin(),m_aqFields->vertices.end());
+		for(auto d:m_aqFields->decals) {
+			d.firstVertex+=first;
+			for(auto& t:d.texture) if(t!=c5r::decal::kNoTexture) t+=tex;
+			mix->decals.push_back(d);
+		}
+		banks=mix;
+	}
+	if(greatriver::MergeBankDecals(tap, banks, out, &docks, &m_greatRiverMouths, &m_grid, &m_riverComposedRects))
 		return out;
 	RNote("LOUD: Great River bank decals were not merged into the decal set; the terrain decals are unchanged");
 	return tap;
@@ -3333,7 +3370,9 @@ srvmodels::FrameTextures Scene::modelsFrameTextures() const
 	// white mask (D136) stays in the EXE's own model draws only
 	srvmodels::FrameTextures ft = m_modelsCam;   // ticket 4882: the frame's camera rows (set in draw())
 	const FowTerrainInputs& fi = m_fow.terrainInputs();
-	ft.fogOn = fi.on;
+	ft.riverWaves[0]=m_water.riverSlopeMap(false);
+    ft.riverWaves[1]=m_water.riverSlopeMap(true);
+    ft.fogOn = fi.on;
 	if(fi.on)
 	{
 		ft.t[srvmodels::kFrameFogMask] = fi.mask;

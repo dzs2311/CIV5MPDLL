@@ -564,6 +564,17 @@ Status ModelRenderer::init(ID3D11Device* dev, BuildingPrograms& programs, ModelL
         C5R_TRY(idProgram(dev, *programs.vsBytes(m), &idPs_[static_cast<int>(m)]));
     // Optional effect: a shader failure must not disable the landmark layer.
     C5R_TRY(makeBuffer(dev,nullptr,16,D3D11_BIND_CONSTANT_BUFFER,D3D11_USAGE_DEFAULT,&lightStyle_));
+    C5R_TRY(makeBuffer(dev,nullptr,96,D3D11_BIND_CONSTANT_BUFFER,D3D11_USAGE_DEFAULT,&channelStyle_));
+    // Optional, as with canal lights. Keep the ordinary material as fallback.
+    static constexpr char channelSource[] =
+#include "aqueduct.hlsl.inc"
+    ;
+    ID3DBlob* channelCode=nullptr;
+    if(SUCCEEDED(D3DCompile(channelSource,sizeof(channelSource)-1,"aqueduct",nullptr,nullptr,
+        "main","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&channelCode,nullptr))) {
+        dev->CreatePixelShader(channelCode->GetBufferPointer(),channelCode->GetBufferSize(),nullptr,&aqueductPs_);
+        channelCode->Release();
+    }
     (void)idProgram(dev,*programs.vsBytes(Material::Instanced),&lampPs_,nullptr,true);
     if(idProgram(dev,*programs.vsBytes(Material::Instanced),&firePs_,&fireGs_).ok()) {
         auto state=captureStates(Material::Instanced,DrawPass::Scene);
@@ -629,7 +640,7 @@ void ModelRenderer::release() {
     raster_.clear();
     idPs_.clear();
 
-    rel(lightStyle_); rel(lampPs_); rel(firePs_); rel(fireGs_); rel(fireDepth_); rel(fireBlend_); rel(fireRaster_);
+    rel(channelStyle_); rel(aqueductPs_); rel(lightStyle_); rel(lampPs_); rel(firePs_); rel(fireGs_); rel(fireDepth_); rel(fireBlend_); rel(fireRaster_);
     rel(idDepth_);
     rel(idBlend_);
     rel(maskRaster_);
@@ -702,10 +713,33 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
             for(auto& a:model.fixtures.lamps) append(a,true);
             for(auto& a:model.fixtures.bowls) append(a,false);
         }
+        // Lift the side lighting of static aqueduct masonry. Keep the animated
+        // wheel, water and upward-facing capstones in their original light.
+        if(s.ok() && model.layout.form==VertexForm::Half20 &&
+           model.gr2.compare(0,7,"spgr_aq")==0 && model.gr2.find("water.gr2")==std::string::npos &&
+           model.gr2!="spgr_aqwheelrotor.gr2") {
+            using namespace DirectX::PackedVector;
+            if(adjusted.empty()) adjusted=b->vertices;
+            for(size_t off=8;off+6<=adjusted.size();off+=20) {
+                uint16_t h[3];
+                std::memcpy(h,adjusted.data()+off,sizeof h);
+                float x=XMConvertHalfToFloat(h[0]),y=XMConvertHalfToFloat(h[1]),z=XMConvertHalfToFloat(h[2]);
+                const float len=std::sqrt(x*x+y*y+z*z);
+                if(!(len>0) || std::fabs(z)>=.85f*len) continue;
+                z+=.20f*len*(1.f-std::fabs(z)/(.85f*len));
+                const float k=len/std::sqrt(x*x+y*y+z*z);
+                h[0]=XMConvertFloatToHalf(x*k);
+                h[1]=XMConvertFloatToHalf(y*k);
+                h[2]=XMConvertFloatToHalf(z*k);
+                std::memcpy(adjusted.data()+off,h,sizeof h);
+            }
+        }
         const auto& vb=adjusted.empty()?b->vertices:adjusted;
+        if(model.layout.form==VertexForm::Half20 && (model.gr2.find("spgr_aqspur")==0 || model.gr2=="spgr_aqdivider.gr2" || model.gr2=="spgr_aqwheel.gr2" || model.gr2=="spgr_aqwheelwater.gr2"))
+            g.spurRest=vb;
         if (s.ok() && !vb.empty())
             s = makeBuffer(dev_, vb.data(), vb.size(), D3D11_BIND_VERTEX_BUFFER,
-                           g.flags.empty() && model.fixtures.bowls.empty() ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT, &g.vb);
+                           g.spurRest.empty() && g.flags.empty() && model.fixtures.bowls.empty() ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT, &g.vb);
         if (s.ok() && !b->skinnedVertices.empty())
             s = makeBuffer(dev_, b->skinnedVertices.data(), b->skinnedVertices.size(), D3D11_BIND_VERTEX_BUFFER,
                            D3D11_USAGE_IMMUTABLE, &g.skinVb);
@@ -892,6 +926,25 @@ Status ModelRenderer::uploadFrame(ID3D11DeviceContext* ctx, const ModelScene& sc
             for (const auto& it : scene.items) {
                 const size_t row = it.instRow;
                 if (row+3 >= scene.rows.size()) continue;
+                if (it.aqueductMotion) {
+                    auto* dst = static_cast<uint8_t*>(ms.pData)+row*sizeof(Float4);
+                    auto pos=scene.rows[row+3];
+                    if (it.aqueductMotion==1 || it.aqueductMotion==3) {
+                        // Rotate the two local axes and compensate for the off-origin shaft.
+                        const auto y=scene.rows[row+1], z=scene.rows[row+2];
+                        const double phase=seconds*(it.aqueductMotion==3?-.74:.74)+.031*pos.x+.041*pos.y;
+                        const float c=float(std::cos(phase)), t=float(std::sin(phase));
+                        const Float4 ry{c*y.x+t*z.x,c*y.y+t*z.y,c*y.z+t*z.z,0};
+                        const Float4 rz{c*z.x-t*y.x,c*z.y-t*y.y,c*z.z-t*y.z,0};
+                        pos.x+=-7.12f*(y.x-ry.x)+14.56f*(z.x-rz.x);
+                        pos.y+=-7.12f*(y.y-ry.y)+14.56f*(z.y-rz.y);
+                        pos.z+=-7.12f*(y.z-ry.z)+14.56f*(z.z-rz.z);
+                        std::memcpy(dst+sizeof(Float4),&ry,sizeof ry);
+                        std::memcpy(dst+2*sizeof(Float4),&rz,sizeof rz);
+                    }
+                    std::memcpy(dst+3*sizeof(Float4),&pos,sizeof pos);
+                    continue;
+                }
                 if (it.damMotion == 1) continue; // fixed lip; stream moves in the vertex buffer
                 if (it.damMotion == 2) {
                     const auto& origin = scene.rows[row+3];
@@ -1046,12 +1099,39 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             skip("buffers of " + mf.gr2);
             continue;
         }
-        if (!g->flags.empty() && view.riverSeconds >= 0) {
+        const bool basinWater=it.aqueductMotion==2 && mf.gr2=="spgr_aqbasinwater.gr2";
+        if(basinWater && aqueductPs_ && !g->flags.empty() && view.riverSeconds>=0) {
+            const auto tick=static_cast<int64_t>(view.riverSeconds*30);
+            if(tick!=g->flagTick) {
+                auto& basin=g->flags.front();
+                basin.spill(view.riverSeconds,true);
+                ctx->UpdateSubresource(g->vb,0,nullptr,basin.data.data(),0,0);
+                g->flagTick=tick;
+            }
+        } else if (!g->spurRest.empty() && !it.tankOutlets.empty()) {
+            if(g->lastOutlets!=it.tankOutlets) {
+                g->spurScratch=g->spurRest;
+                if(mf.gr2=="spgr_aqdivider.gr2") river_motion::openDivider(g->spurScratch,it.tankOutlets);
+                else river_motion::openTank(g->spurScratch,it.tankOutlets);
+                ctx->UpdateSubresource(g->vb,0,nullptr,g->spurScratch.data(),0,0);
+                g->lastOutlets=it.tankOutlets;
+            }
+        } else if (!g->spurRest.empty() && it.spurAspect>0) {
+            // A shared file can be drawn at several distinct bends in the same pass.
+            if(g->lastIntake!=it.intakeSocket || g->lastTurn!=it.spurTurn || g->lastAspect!=it.spurAspect) {
+                g->spurScratch=g->spurRest;
+                river_motion::bendSpur(g->spurScratch,it.spurTurn,it.spurAspect,it.intakeSocket);
+                g->lastIntake=it.intakeSocket;
+                ctx->UpdateSubresource(g->vb,0,nullptr,g->spurScratch.data(),0,0);
+                g->lastTurn=it.spurTurn;g->lastAspect=it.spurAspect;
+            }
+        } else if (!g->flags.empty() && view.riverSeconds >= 0 && !(it.aqueductMotion==2 && aqueductPs_)) {
             const auto tick = static_cast<int64_t>(view.riverSeconds*30);
             if (tick != g->flagTick) {
                 g->flagTick = tick;
                 for (auto& strip : g->flags) {
                     if (it.damMotion==1) strip.spill(view.riverSeconds);
+                    else if(it.aqueductMotion==2) strip.current(view.riverSeconds);
                     else strip.wave(view.riverSeconds);
                     const UINT start = strip.first*20;
                     D3D11_BOX box = {start,0,0,start+static_cast<UINT>(strip.data.size()),1,1};
@@ -1173,7 +1253,40 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             const UINT strides[2] = {stride0, 64};
             const UINT offs[2] = {0, it.instRow * 16u};
             b.vertexBuffers(ctx, 2, vbs, strides, offs);
-            if(!it.lightsOnly) ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
+            if(!it.lightsOnly && !ids && it.aqueductMotion==2 && aqueductPs_ &&
+               view.riverSeconds>=0 && m==Material::Instanced) {
+                ID3D11Buffer* old=nullptr;
+                ctx->PSGetConstantBuffers(12,1,&old);
+                ID3D11ShaderResourceView* prior[2]={};
+                ctx->PSGetShaderResources(12,2,prior);
+                ctx->PSSetShaderResources(12,2,view.riverWaves);
+                float style[24]={float(std::fmod(view.riverSeconds,4096.)),
+                    view.aqueductSunlit?1.f:0.f,(basinWater || g->flags.empty())?0.f:it.channelDirection,view.riverWaves[0] && view.riverWaves[1]?1.f:0.f};
+                const auto& vp=view.viewport;
+                if(it.vsCb1<scene.consts.size() && vp.Width>0 && vp.Height>0) {
+                    const auto& cb=scene.consts[it.vsCb1];
+                    if(cb.rows>=4 && size_t(cb.firstRow)+4<=scene.rows.size()) {
+                        DirectX::XMFLOAT4X4 m;
+                        std::memcpy(&m,&scene.rows[cb.firstRow],sizeof m);
+                        auto inv=DirectX::XMMatrixInverse(nullptr,DirectX::XMLoadFloat4x4(&m));
+                        if(!DirectX::XMMatrixIsNaN(inv) && !DirectX::XMMatrixIsInfinite(inv)) {
+                            DirectX::XMStoreFloat4x4(&m,inv);
+                            std::memcpy(style+8,&m,sizeof m);
+                            style[4]=vp.TopLeftX;style[5]=vp.TopLeftY;
+                            style[6]=2/vp.Width;style[7]=-2/vp.Height;
+                        }
+                    }
+                }
+                ctx->UpdateSubresource(channelStyle_,0,nullptr,style,0,0);
+                ctx->PSSetConstantBuffers(12,1,&channelStyle_);
+                ctx->PSSetShader(aqueductPs_,nullptr,0);
+                ctx->DrawIndexedInstanced(ic,it.instanceCount,si,bv,0);
+                ctx->PSSetShader(ps,nullptr,0);
+                ctx->PSSetShaderResources(12,2,prior);
+                rel(prior[0]);rel(prior[1]);
+                ctx->PSSetConstantBuffers(12,1,&old);
+                rel(old);
+            } else if(!it.lightsOnly) ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
             if(!it.localLights.empty() && !ids && !g->lights.empty()) {
                 ID3D11Buffer* oldStyle=nullptr;
                 ctx->PSGetConstantBuffers(12,1,&oldStyle);

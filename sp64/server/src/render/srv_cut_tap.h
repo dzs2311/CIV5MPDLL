@@ -85,9 +85,13 @@ public:
 	// route cells to clear (bit 0x02 where the tap's route curves ran on bare plots, trees.md 14.1): the reader takes the
 	// clear source's bits out of the EXE's grid before the overlays are ORed in. null, null: none. Moves generation() on.
 	void setRoads(std::shared_ptr<const c5r::forest::CutSource> roads, std::shared_ptr<const c5r::forest::CutSource> clear);
+	void setAqueduct(std::shared_ptr<const c5r::forest::CutSource> src) {
+		if(m_aqueduct!=src) {m_aqueduct=std::move(src); ++m_gen;}
+	}
 	uint8_t bitsAt(float worldX, float worldY) const
 	{
-		return (m_src ? m_src->bitsAt(worldX, worldY) : 0) | (m_roads ? m_roads->bitsAt(worldX, worldY) : 0);
+		return (m_src ? m_src->bitsAt(worldX, worldY) : 0) | (m_roads ? m_roads->bitsAt(worldX, worldY) : 0)
+		     | (m_aqueduct ? m_aqueduct->bitsAt(worldX,worldY) : 0);
 	}
 	uint8_t clearAt(float worldX, float worldY) const { return m_clear ? m_clear->bitsAt(worldX, worldY) : 0; }
 	uint64_t generation() const { return m_gen; }
@@ -96,6 +100,7 @@ public:
 
 private:
 	std::shared_ptr<const c5r::forest::CutSource> m_src;
+	std::shared_ptr<const c5r::forest::CutSource> m_aqueduct;
 	std::shared_ptr<const c5r::forest::CutSource> m_roads, m_clear;
 	uint64_t m_gen = 0;
 };

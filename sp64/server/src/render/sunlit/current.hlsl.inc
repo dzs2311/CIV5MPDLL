@@ -145,12 +145,9 @@ float4 ps(V v):SV_Target{
    calm*=trunk*(1-useMouth);
    race*=trunk*(1-useMouth);
  }
- float2 shift=flow*(frac(time*.16)-.5)*7;
- float2 other=flow*(frac(time*.16+.5)-.5)*7;
- float mixPhase=abs(frac(time*.16)*2-1);
- float2 broad=lerp(smoothWave.Sample(linearWrap,(p-shift)/float2(61,33)).rg,smoothWave.Sample(linearWrap,(p-other)/float2(61,33)).rg,mixPhase)-.5;
- float2 fine=roughWave.Sample(linearWrap,p/float2(24,14)+float2(.021,.034)*time+broad*.21).rg-.5;
- float2 crossWave=roughWave.Sample(linearWrap,float2(p.x+p.y,p.y-p.x)/float2(52,32)+float2(.02,-.027)*time).rg-.5;
+)current"
+#include "c5r/landmarks/river_waves.hlsl.inc"
+R"current(
  float2 normal=(broad*.77+fine*.33+crossWave*.24)*(.49+.51*channel)*(1+.24*churn);
  // Filter short waves at strategic zoom before they move the riverbed.
  float footprint=length(fwidth(p));
@@ -314,9 +311,10 @@ estuary+=float3(.041,.052,.034)*(featherM-.5);
  float3 body=lerp(float3(.018,.133,.139),float3(.053,.284,.222),saturate(.64*pool+.36*shelf));
  float basinShade=smoothstep(2.,9.,effective)*smoothstep(.14,.82,pocket);
  body=lerp(body,float3(.012,.098,.119),.56*basinShade);
- float3 transmission=exp(-float3(.405,.249,.212)*max(.0,effective-(1.3*shoalPatch+1.1*deposit)*(1-deep)));
- float3 scatter=lerp(float3(.029,.217,.164),float3(.006,.058,.078),smoothstep(.21,.91,deep));
- float3 clearWater=lerp(lerp(body,scatter,.87),bottom,.87*transmission+.105*clear*(1-deep));
+ float opticalDepth=max(.0,effective-(1.3*shoalPatch+1.1*deposit)*(1-deep));
+)current"
+#include "c5r/landmarks/river_optics.hlsl.inc"
+R"current(
  clearWater+=float3(.044,.069,.033)*bar*grain;
  clearWater=lerp(clearWater,bottom*float3(.45,.76,.71),.18*bedMix);
  clearWater*=.93+.18*grain+.20*(pocket-.5);

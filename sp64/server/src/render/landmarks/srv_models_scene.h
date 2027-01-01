@@ -112,6 +112,7 @@ bool any() const { return cities || landmarks || greatriverFacilities; }
 // the mask placement the terrain is drawn with this frame (city-renderer.md 11.11; the tap may be a Present older).
 struct FrameTextures
 {
+	ID3D11ShaderResourceView* riverWaves[2] = {}; // borrowed for this pass
 	ID3D11ShaderResourceView* t[5] = {};   // [0] = t5 ... [4] = t9
 	bool fogOn = false;                    // the server's fog was drawn this frame (render_fow=1, the mask built)
 	bool haveViewProj = false;

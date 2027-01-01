@@ -106,6 +106,10 @@ struct Houses
 	// Fit their combined rigid mesh into one reserved house footprint.
 	void selectShore(int slot,int file,const ModelFile& f,const FileBuffers& buffers)
 	{
+		fitDetail(shore[slot],file,f,buffers,slot==2?"buildings01":slot==3?"MOD_Trading_Post":nullptr,4.9f,slot<2?10.f:5.f);
+	}
+	void fitDetail(Shore& dest,int file,const ModelFile& f,const FileBuffers& buffers,const char* mesh,float width,float maxHeight)
+	{
 		if(!f.ok || f.layout.form!=VertexForm::Half20) return;
 		Shore fit;
 		float lo[3]={1e9f,1e9f,1e9f},hi[3]={-1e9f,-1e9f,-1e9f};
@@ -115,8 +119,7 @@ struct Houses
 			if(part.skinned || part.t0.empty() || !part.vertexCount) continue;
 			// Trading posts contain overlapping variants at the same pivot.
 			// Lighthouses instead use two complementary meshes (rocks and tower).
-			if(slot==2 && part.mesh!="buildings01") continue;
-			if(slot==3 && part.mesh!="MOD_Trading_Post") continue;
+			if(mesh && part.mesh!=mesh) continue;
 			if(part.key.baseVertex<0 || size_t(part.key.baseVertex)+part.vertexCount>buffers.vertices.size()/20) return;
 			for(uint32_t j=0;j<part.vertexCount;++j)
 			{
@@ -134,8 +137,8 @@ struct Houses
 		const float span=(std::max)(hi[0]-lo[0],hi[1]-lo[1]),height=hi[2]-lo[2];
 		if(!(span>0 && height>0)) return;
 		fit.file=file; fit.cx=(lo[0]+hi[0])*.5f; fit.cy=(lo[1]+hi[1])*.5f; fit.base=lo[2];
-		fit.scale=(std::min)(4.9f/span,(slot<2?10.f:5.f)/height);
-		shore[slot]=fit;
+		fit.scale=(std::min)(width/span,maxHeight/height);
+		dest=fit;
 		resources.insert(file);
 	}
 	std::map<std::pair<int,int>,Set> styles;

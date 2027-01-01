@@ -7,7 +7,8 @@ from PIL import Image
 sys.path.append(r"E:\CIV5MOD\21_art_tools\scripts")
 from dds_encode import write_dds_dxt5
 
-OUT = Path(__file__).resolve().parents[3] / "(1) CIV5MPDLL" / "ART" / "Decals"
+OUT = Path(__file__).resolve().parents[4] / "GreatRiver" / "SP Great River" / "Art" / "Decals"
+OUT.mkdir(parents=True, exist_ok=True)
 v, u = np.mgrid[0:1:256j, 0:1:512j]
 
 
