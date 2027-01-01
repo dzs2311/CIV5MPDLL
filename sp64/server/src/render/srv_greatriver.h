@@ -2467,6 +2467,14 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		return {(a[0]+a[8])*0.5f,(a[1]+a[9])*0.5f};
 	};
 	auto dist = [](P2 a, P2 b) { return std::hypot(a.x-b.x,a.y-b.y); };
+	const float period=c5r::arc::worldWidth(g);
+	auto shiftTo=[&](float x,float target) {
+		return period>0 ? period*std::round((target-x)/period) : 0.f;
+	};
+	auto nearby=[&](P2 a,P2 b) {
+		a.x+=shiftTo(a.x,b.x);
+		return dist(a,b);
+	};
 	if (ribbonStarts) {
 		for (size_t k:*ribbonStarts) {
 			if (k>=base || k%6 || (starts.empty()?k!=0:k<=starts.back())) return 0;
@@ -2497,7 +2505,7 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		// Match the overlap to its own water strip, including very short
 		// stock rivers whose far end is already fading out.
 		size_t first=base, last=base, cut=neck;
-		float best=8.0f;
+		float best=std::numeric_limits<float>::max(), shift=0;
 		for (size_t r=1; r<starts.size(); ++r) {
 			const size_t k=starts[r-1];
 			const size_t end=starts[r];
@@ -2505,7 +2513,8 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 			const size_t tip=back?end-1:k;
 			if (std::fabs(gv[8*tip+5]-(1-kStockJoinU))>0.002f) continue;
 			const P2 head=back?P2{(gv[8*tip]+gv[8*(end-4)])*.5f,(gv[8*tip+1]+gv[8*(end-4)+1])*.5f}:point(gv+8*k);
-			if (dist(head,dock)>21) continue;
+			const float dockDistance=nearby(head,dock);
+			if (dockDistance>21) continue;
 			for (size_t off=0; off<=34 && (!tail || neck>=off+2); off+=2) {
 				const size_t j=tail?neck-off:neck+off;
 				if ((!tail && j+3>=nV) || remove[j]) break;
@@ -2513,27 +2522,47 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 				const float* b=tail?a-16:a+16;
 				if ((tail ? (a[5]<0.5f || b[5]>a[5]) : (a[5]>0.81f || b[5]<a[5])) ||
 				    dist(point(a),point(b))>5) break;
-				const float score=dist(head,point(a));
-				if (score<best) { first=k; last=starts[r]; cut=j; best=score; }
+				const float gap=nearby(head,point(a));
+				if (gap>=8) continue;
+				const float score=gap+.5f*dockDistance;
+				if (score<best) {
+					first=k; last=end; cut=j; best=score;
+					shift=shiftTo(point(a).x,head.x);
+				}
 			}
 		}
 		if (first==base || remove[cut]) return false;
 		// Opposing docks on a very short strip must retain both seam rings.
 		for (size_t j=(std::min)(cap,cut);j<=(std::max)(cap,cut);j+=2)
 			if (remove[j] || protectedRing.count(j)) return false;
-		const float* a=sv+8*cut;
-		const P2 start=point(a), prev=point(tail?a-16:a+16);
+		// Keep the captured strip in its own world copy. A wrapped seam
+		// uses the generated end pair, translated by exactly one period.
+		const float* raw=sv+8*cut;
+		float local[16];
+		std::copy_n(raw,16,local);
+		local[0]+=shift; local[8]+=shift;
+		const float* a=local;
+		const P2 start=point(a);
+		P2 prev=point(tail?raw-16:raw+16);
+		prev.x+=shift;
 		const float len=dist(start,prev);
 		if (len<0.01f) return false;
 		const P2 dir{(start.x-prev.x)/len,(start.y-prev.y)/len};
 		// Walk either end inwards without reversing the stored quads.
 		auto station=[&](size_t i){ return back ? last-(i-first) : i; };
+		// Leave a tangent sample and, for two-ended runs, room for the
+		// opposite seam. Never interpolate across a previously fitted ring.
+		if(last-first<18) return false;
+		size_t limit=last-12;
+		if(back && joined.count(first)) limit=(std::min)(limit,first+last-frontStop.at(first)-6);
+		else if(!back && std::fabs(gv[8*(last-1)+5]-(1-kStockJoinU))<=.002f)
+			limit=(std::min)(limit,first+6*(((last-first)/6-1)/2));
+		if(limit<first+6) return false;
 		size_t stop=first+6;
-		while (stop+6<last && dist(point(gv+8*station(stop)),start)<17) stop+=6;
-		if (stop+6>=last || stop-first<18) return false;
+		while (stop<limit && dist(point(gv+8*station(stop)),start)<17) stop+=6;
 		const P2 finish=point(gv+8*station(stop)), next=point(gv+8*station(stop+6));
 		const float chord=dist(start,finish), dl=dist(finish,next);
-		if (dl<0.001f || chord<8 || chord>25 ||
+		if (dl<0.001f || chord<1.f || chord>25 ||
 		    (finish.x-start.x)*dir.x+(finish.y-start.y)*dir.y<0.15f*chord) return false;
 		const P2 tangent{(next.x-finish.x)/dl,(next.y-finish.y)/dl};
 		const size_t count=(stop-first)/6;
@@ -2565,8 +2594,19 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		auto area=[](const std::array<float,8>& x,const std::array<float,8>& y,const std::array<float,8>& z) {
 			return (y[0]-x[0])*(z[1]-x[1])-(y[1]-x[1])*(z[0]-x[0]);
 		};
-		for (size_t j=0;j<count*2;j+=2)
-			if (area(rings[j],rings[j+1],rings[j+3])<=0 || area(rings[j],rings[j+3],rings[j+2])<=0) return false;
+		auto valid=[&]() {
+			for (size_t j=0;j<count*2;j+=2)
+				if (area(rings[j],rings[j+1],rings[j+3])<=.0001f ||
+				    area(rings[j],rings[j+3],rings[j+2])<=.0001f) return false;
+			return true;
+		};
+		if(!valid()) {
+			// An acute bend can overshoot. Retry with straight banks,
+			// keeping both seam rings and the existing texture coordinates.
+			for(size_t j=1;j<count;++j) for(int s=0;s<2;++s) for(int c=0;c<2;++c)
+				rings[2*j+s][c]=rings[s][c]+(rings[2*count+s][c]-rings[s][c])*float(j)/count;
+			if(!valid()) return false;
+		}
 		for (size_t j=tail?cut+2:cap;j<(tail?cap+2:cut);++j) remove[j]=1;
 		usedDocks.insert(dockIndex);
 		protectedRing.insert(cut);
@@ -2581,7 +2621,7 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 			for (size_t j=0;j<count;++j) for (size_t k=0;k<6;++k) {
 				const size_t slot=last-6*(j+1)+k, ring=2*j+3-offsets[k];
 				uint32_t id;
-				if (ring<2) id=base+uint32_t(cut+(ring^size_t(reverse)));
+				if (ring<2) id=shift!=0 ? uint32_t(last-(ring?1:4)) : base+uint32_t(cut+(ring^size_t(reverse)));
 				else if (ring>=2*count && !joined.count(first))
 					id=uint32_t(station(stop)-(ring%2?1:4));
 				else id=uint32_t(last-6*(ring/2)+1-ring%2);
@@ -2603,7 +2643,7 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		}
 		for (size_t j=0;j<count;++j) for (size_t k=0;k<6;++k) {
 			const size_t slot=first+j*6+k, ring=2*j+offsets[k];
-			const uint32_t id=ring<2 ? base+uint32_t(cut+(ring^size_t(reverse))) :
+			const uint32_t id=ring<2 && shift==0 ? base+uint32_t(cut+(ring^size_t(reverse))) :
 			    uint32_t(first+6*(ring/2)+ring%2);
 			std::memcpy(mesh.ib.data()+slot*4,&id,4);
 			if (ring<2*count) std::memcpy(gv+8*slot,rings[ring].data(),32);
@@ -2613,6 +2653,28 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 	// Stock cross sections are vertex pairs. U rises from 0 at the broad
 	// cap to 0.5 at the body. Match the neck, not the displaced cap tip.
 	std::vector<float> widths(nV, 1.0f), influence(nV, 0.0f);
+	struct Candidate { float distance; size_t dock,neck; };
+	std::vector<Candidate> candidates;
+	auto tryDocks=[&](size_t cap,size_t end,bool tail) {
+		candidates.clear();
+		for(size_t di=0;di<docks.size();++di) {
+			if(usedDocks.count(di)) continue;
+			Candidate best{18.f,di,cap};
+			for(size_t j=cap;j<=end;j+=2) {
+				const float* a=sv+8*j;
+				if(a[5]<.32f) continue;
+				const float d=nearby(point(a),docks[di]);
+				if(d<best.distance) best={d,di,j};
+			}
+			if(best.distance<18.f) candidates.push_back(best);
+		}
+		std::stable_sort(candidates.begin(),candidates.end(),[](const Candidate& a,const Candidate& b) {
+			return a.distance<b.distance;
+		});
+		for(const auto& c:candidates)
+			if(stitch(cap,c.neck,c.dock,tail)) return true;
+		return false;
+	};
 	for (int pass=0;pass<2;++pass) {
 		back=pass!=0;
 		for (size_t i = 0; i + 1 < nV; i += 2) {
@@ -2621,21 +2683,8 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 			while (end + 3 < nV && sv[(end + 2) * 8 + 5] > sv[end * 8 + 5] &&
 			       sv[end * 8 + 5] < 0.5f) end += 2;
 			if (end == i || sv[end * 8 + 5] < 0.49f) continue;
-			float best = 18.0f;
-			size_t neck = i;
-			size_t matched=docks.size();
-			for (size_t j = i; j <= end; j += 2) {
-				const float* a = sv + j * 8;
-				if (a[5] < 0.32f) continue;
-				for (size_t di=0;di<docks.size();++di) {
-					if (usedDocks.count(di)) continue;
-					const auto& dock=docks[di];
-					const float d = std::hypot((a[0]+a[8])*0.5f-dock.x, (a[1]+a[9])*0.5f-dock.y);
-					if (d < best) { best = d; neck = j; matched = di; }
-				}
-			}
-			if (neck == i) continue;
-			if (stitch(i,neck,matched) || !back || remove[i] || protectedRing.count(i)) { i=end-2; continue; }
+			if (tryDocks(i,end,false) || candidates.empty() || !back || remove[i] || protectedRing.count(i)) { i=end-2; continue; }
+			const size_t neck=candidates.front().neck;
 			for (size_t j = i; j < neck; j += 2)
 				widths[j] = widths[j+1] = BankSmooth(1.0f - float(neck-j) / 12.0f);
 			for (size_t j = i; j <= end; j += 2) {
@@ -2647,9 +2696,13 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 		// A source-facing dock meets the last pair of a stock strip.
 		for (size_t i=2;i+1<nV && usedDocks.size()<docks.size();i+=2) {
 			if (sv[8*i+5]<0.999f || sv[8*(i-2)+5]>=sv[8*i+5]) continue;
-			for (size_t di=0;di<docks.size();++di)
-				if (dist(point(sv+8*i),docks[di])<18 && stitch(i,i,di,true)) break;
+			tryDocks(i,i,true);
 		}
+	}
+	// A late match must not inherit an earlier fallback's taper or Z lift.
+	for(size_t ring:protectedRing) {
+		widths[ring]=widths[ring+1]=1.f;
+		influence[ring]=influence[ring+1]=0.f;
 	}
 	// Legacy single-edge forks reuse two indices. Multi-row forks are
 	// stitched by the interval triangulator below. Resolve these edges

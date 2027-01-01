@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <fstream>
 
-static bool dualDockTest() {
+static bool dualDockTest(int quads,int wrap,bool angled=false) {
     c5r::water::Mesh m, stock;
     m.stride=stock.stride=32;
     m.indexFormat=stock.indexFormat=42;
@@ -16,27 +16,51 @@ static bool dualDockTest() {
         auto p=reinterpret_cast<uint8_t*>(v);
         mesh.vb.insert(mesh.vb.end(),p,p+32);
     };
-    for(int i=0;i<40;++i) for(int j:{0,1,3,0,3,2}) {
+    const int slots=6*quads;
+    const float length=2.f*quads;
+    for(int i=0;i<quads;++i) for(int j:{0,1,3,0,3,2}) {
         index(m,uint32_t(m.vb.size()/32));
         vertex(m,float(2*i+2*(j/2)),j%2,1-kStockJoinU);
     }
     for(int end:{0,1}) for(int i=0;i<=14;++i) {
         uint32_t base=uint32_t(stock.vb.size()/32);
-        for(int side:{0,1}) vertex(stock,end?108.f-2*i:8.f-2*i,side,
+        const float shift=(wrap & (1<<end))?(end?-512.f:512.f):0.f;
+        for(int side:{0,1}) vertex(stock,shift+(end?length+28.f:8.f)-2*i,side,
             end?(i==14?1.f:.5f):(std::min)(.5f,i*.125f));
         if(i) for(int j:{0,1,3,0,3,2}) index(stock,base-2+j);
     }
-    auto invalid=m;
-    invalid.ib[0]=1;
+    if(angled) {
+        // Turn the incoming strip 60 degrees around its seam centre.
+        auto* v=reinterpret_cast<float*>(stock.vb.data());
+        for(int k=0;k<30;++k,v+=8) {
+            float x=v[0],y=v[1];
+            v[0]=.5f*x-.8660254f*y;
+            v[1]=.8660254f*x+.5f*y;
+        }
+    }
     c5r::heightfield::HeightGrid g;
-    const std::vector<P2> docks={{0,0},{80,0}};
-    if(AppendStockThinRiverMesh(invalid,stock,g,docks)) return false;
+    g.wrapX=wrap!=0;g.samplesX=513;g.sx=1;
+    const std::vector<P2> docks={{0,0},{length,0}};
+    if(quads==40 && !wrap && !angled) {
+        auto invalid=m;
+        invalid.ib[0]=1;
+        if(AppendStockThinRiverMesh(invalid,stock,g,docks)) return false;
+    }
     SeamStats stats;
     if(!AppendStockThinRiverMesh(m,stock,g,docks,&stats)) return false;
     auto id=[&](int k){uint32_t i; memcpy(&i,m.ib.data()+4*k,4);return i;};
     if(stats.front!=1 || stats.back!=1 || stats.tails!=1 || stats.flips!=1 ||
-       id(0)<240 || id(239)<240 || id(0)==id(239)) return false;
-    for(int i=0;i<240;i+=6) {
+       (id(0)<slots)!=bool(wrap&1) || (id(slots-1)<slots)!=bool(wrap&2)) return false;
+    const auto* vb=reinterpret_cast<const float*>(m.vb.data());
+    for(int k:{0,1,slots-4,slots-1}) {
+        const float* v=vb+8*id(k);
+        const float* expected=reinterpret_cast<const float*>(stock.vb.data())+
+            8*(k<2?8+k:58+int(k==slots-4));
+        float dx=v[0]-expected[0];
+        if(wrap) dx-=512.f*std::round(dx/512.f);
+        if(std::fabs(dx)>.001f || std::fabs(v[1]-expected[1])>.001f) return false;
+    }
+    for(int i=0;i<slots;i+=6) {
         if(i && (id(i)!=id(i-1) || id(i+1)!=id(i-4))) return false;
         for(int j:{i,i+3}) {
             const auto* v=reinterpret_cast<const float*>(m.vb.data());
@@ -48,7 +72,12 @@ static bool dualDockTest() {
 }
 
 static int replayStock(const char* file) {
-    if(!dualDockTest()) return 20;
+    if(!dualDockTest(40,0,true)) return 20;
+    for(int quads:{3,5,8,16,40}) for(int wrap=0;wrap<4;++wrap)
+        if(!dualDockTest(quads,wrap)) {
+            fprintf(stderr,"dual dock failed: quads=%d wrap=%d\n",quads,wrap);
+            return 20;
+        }
     std::ifstream input(file,std::ios::binary);
     auto read=[&](void* p,size_t n){input.read(static_cast<char*>(p),n);};
     uint32_t header[8]; float meta[6];
