@@ -128,6 +128,42 @@ build.PrereqTech="TECH_TEST"
 GameInfo.Technologies={TECH_TEST={ID=3,Description="TestTech"}}
 Teams={[2]={GetTeamTechs=function()return {HasTech=function()return false end} end}}
 assert(RiverSiteLine(unit,site,build,true):find("TestTech"))
+-- Engine visibility alone must not expose future builds. Test action 0 too.
+GameInfoActions={}
+local unlocked=0
+Teams[2].GetTeamTechs=function()return {HasTech=function(_,id)return id<=unlocked end} end
+for i=0,8 do
+ local tier=math.floor((i+1)/2)
+ local tech="TECH_"..tier
+ GameInfo.Technologies[tech]={ID=tier}
+ GameInfoActions[i]={Visible=true,SubType=1,MissionData=10+i}
+ GameInfo.Builds[10+i]={ID=10+i,Type="B"..i,ImprovementType="bridge",PrereqTech=tech,
+  BuildGroup=i==0 and "ferry" or i%2==1 and "civil" or "military",BuildGroupPriority=tier}
+end
+GameInfo.Unit_Builds=function()
+ local i=-1
+ return function()i=i+1 if i<=8 then return {BuildType="B"..i} end end
+end
+local function yes()return true end
+for tier=0,4 do
+ unlocked=tier
+ local choices=BuildChoices(unit,yes,yes,{})
+ for i=0,8 do
+  assert((not not choices[i])==(i==0 or i==2*tier or i==2*tier-1))
+  if choices[i] then assert(not choices[i].enabled and #choices[i].blocked==2) end
+ end
+end
+unit.CanBuild=function(_,t,id)return (t==p[0] and id==17) or (t==p[1] and id==13) end
+Game.CanHandleAction=yes
+local sites,invalid,byPlot=ActionSites(unit,7)
+assert(#sites==2 and #invalid==0 and byPlot[0]==17 and byPlot[1]==13)
+assert(select(4,ActionSites(unit,3)))
+local command
+Game.SelectionListGameNetMessage=function(_,_,id,t)command=id assert(t==1073741825) end
+choose(17,sites,{},byPlot)
+assert(marks[0]==17 and marks[1]==13)
+SendRiverBuild(p[1])
+assert(command==13 and not next(marks))
 '''
 check(dll.luaL_loadstring(L,s.encode()))
 check(dll.lua_pcall(L,0,0,0))

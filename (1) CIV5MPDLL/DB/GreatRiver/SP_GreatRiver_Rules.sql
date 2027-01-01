@@ -1,5 +1,9 @@
 -- Great River gameplay API. Loaded once by MPDLL, before add-on data.
 -- Keep presentation and server-only tables in the other DB/GreatRiver files.
+-- Optional worker panel group (localized title key). Higher priority wins per site.
+alter table Builds add BuildGroup text;
+alter table Builds add BuildGroupPriority integer not null default 0;
+
 -- Feature marker. The add-on supplies the actual river feature.
 alter table Features add IsBigRiver boolean default 0;
 
