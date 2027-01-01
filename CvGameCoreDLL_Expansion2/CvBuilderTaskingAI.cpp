@@ -709,10 +709,16 @@ int CorrectWeight(int iWeight)
 }
 
 /// Use the flavor settings to determine what the worker should do
-CvPlot* CvBuilderTaskingAI::RiverWorkPosition(CvUnit* worker, CvPlot* site)
+CvPlot* CvBuilderTaskingAI::RiverWorkPosition(CvUnit* worker, CvPlot* site, BuildTypes build)
 {
 	if(!site || !site->isGreatRiverWater() || worker->getDomainType() != DOMAIN_LAND || m_pPlayer->isHuman() ||
 		worker->atPlot(*site)) return site;
+	// Only use a bank for jobs whose target improvement opts into it.
+	CvBuildInfo* action = build == NO_BUILD ? NULL : GC.getBuildInfo(build);
+	if(!action) return site;
+	const ImprovementTypes target = action->isRepair() ? site->getImprovementType() : (ImprovementTypes)action->getImprovement();
+	const CvImprovementEntry* info = target == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(target);
+	if(!info || !info->IsRiverBankBuild()) return site;
 	CvPlot* best = NULL;
 	int turns = MAX_INT;
 	for(int d = 0; d < NUM_DIRECTION_TYPES; ++d)
@@ -937,7 +943,7 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 		if(iPlotDistance >= GC.getAI_HOMELAND_ESTIMATE_TURNS_DISTANCE())
 #endif
 		{
-			CvPlot* position = RiverWorkPosition(pUnit, pTarget);
+			CvPlot* position = RiverWorkPosition(pUnit, pTarget, m_aDirectives.GetElement(i).m_eBuild);
 			if(!position || TurnsToReachTarget(pUnit, position) == MAX_INT)
 			{
 				// No path, need to pick a new directive

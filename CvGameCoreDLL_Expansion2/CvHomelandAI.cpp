@@ -5998,7 +5998,7 @@ bool CvHomelandAI::ExecuteWorkerMove(CvUnit* pUnit, bool bSecondary)
 		{
 			CvPlot* pPlot = GC.getMap().plot(aDirective[0].m_sX, aDirective[0].m_sY);
 			MissionTypes eMission = NO_MISSION;
-			CvPlot* position = m_pPlayer->GetBuilderTaskingAI()->RiverWorkPosition(pUnit, pPlot);
+			CvPlot* position = m_pPlayer->GetBuilderTaskingAI()->RiverWorkPosition(pUnit, pPlot, aDirective[0].m_eBuild);
 			if(!position) return false;
 			const int buildData = position == pPlot ? -1 : CvUnit::BANK_BUILD_TARGET + pPlot->GetPlotIndex();
 			if(pUnit->atPlot(*position))

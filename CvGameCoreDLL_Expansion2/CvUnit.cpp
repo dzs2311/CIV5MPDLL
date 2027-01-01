@@ -10736,13 +10736,6 @@ bool CvUnit::canPillage(const CvPlot* pPlot) const
 
 	ImprovementTypes eImprovementType = pPlot->getImprovementType();
 
-	// Walking across a ferry or bridge must not let land units destroy
-	// their own footing. Apply the same rule to embarked/hovering land units
-	// and other river improvements, without changing naval pillage checks.
-	if (getDomainType() == DOMAIN_LAND && eImprovementType != NO_IMPROVEMENT &&
-		!pPlot->IsImprovementPillaged() && pPlot->isGreatRiverWater())
-		return false;
-
 	// Either nothing to pillage or everything is pillaged to its max
 	if ((eImprovementType == NO_IMPROVEMENT || pPlot->IsImprovementPillaged()) &&
 		(pPlot->getRouteType() == NO_ROUTE || pPlot->IsRoutePillaged() /* == GC.getPILLAGE_NUM_TURNS_DISABLED()*/))
@@ -10771,6 +10764,12 @@ bool CvUnit::canPillage(const CvPlot* pPlot) const
 			{
 				return false;
 			}
+
+			// An already pillaged improvement does not protect a separate road.
+			if (!pPlot->IsImprovementPillaged() &&
+				((getDomainType() == DOMAIN_LAND && pImprovementInfo->IsLandPillageImmune()) ||
+				 (getDomainType() == DOMAIN_SEA && pImprovementInfo->IsSeaPillageImmune())))
+				return false;
 
 			if (pImprovementInfo->IsGoody())
 			{
@@ -13699,8 +13698,7 @@ bool CvUnit::canBuild(const CvPlot* pPlot, BuildTypes eBuild, bool bTestVisible,
 		const ImprovementTypes type = pkBuildInfo->isRepair() ? pPlot->getImprovementType() : (ImprovementTypes)pkBuildInfo->getImprovement();
 		if(type == NO_IMPROVEMENT || (pkBuildInfo->isRepair() && !pPlot->IsImprovementPillaged())) return false;
 		const CvImprovementEntry* info = GC.getImprovementInfo(type);
-		if(!info || (!info->IsGreatRiverFerry() && !info->IsGreatRiverBridge() &&
-                     strcmp(info->GetType(), "IMPROVEMENT_SPGR_FISHING") != 0)) return false;
+		if(!info || !info->IsRiverBankBuild()) return false;
 	}
 
 	// If prophet has started spreading religion, can't do other functions

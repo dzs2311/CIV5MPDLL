@@ -157,6 +157,14 @@ public:
 	bool IsAllowsWalkWater() const;
 	bool IsGreatRiverFerry() const;
 	bool IsGreatRiverBridge() const;
+	bool IsLandPillageImmune() const;
+	bool IsSeaPillageImmune() const;
+	bool IsRiverBankBuild() const;
+	int GetRiverBridgeTier() const { return m_iRiverBridgeTier; }
+	bool IsRiverBridgeMilitary() const { return m_bRiverBridgeMilitary; }
+	RouteTypes GetRiverBridgeRoute() const { return m_eRiverBridgeRoute; }
+	int GetRiverCrossingMinDistance() const { return m_iRiverCrossingMinDistance; }
+	bool CanRebuildRiverCrossing(ImprovementTypes target) const;
 	bool IsCreatedByGreatPerson() const;
 	bool IsSpecificCivRequired() const;
 
@@ -387,6 +395,15 @@ protected:
 	bool m_bAllowsWalkWater;
 	bool m_bGreatRiverFerry;
 	bool m_bGreatRiverBridge;
+	bool m_bLandPillageImmune;
+	bool m_bSeaPillageImmune;
+	bool m_bRiverBankBuild;
+	int m_iRiverBridgeTier;
+	bool m_bRiverBridgeMilitary;
+	RouteTypes m_eRiverBridgeRoute;
+	int m_iRiverCrossingMinDistance;
+	bool m_bRiverUseUpgradePaths;
+	std::vector<ImprovementTypes> m_vRiverUpgradePaths;
 	bool m_bCreatedByGreatPerson;
 	bool m_bSpecificCivRequired;
 

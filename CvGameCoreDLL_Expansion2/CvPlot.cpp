@@ -2574,44 +2574,25 @@ bool CvPlot::canHaveResource(ResourceTypes eResource, bool bIgnoreLatitude) cons
 
 //	--------------------------------------------------------------------------------
 // Signed tiers keep military conversions independent of construction order and era.
-static int RiverBridgeTier(ImprovementTypes type)
-{
-	if(type == NO_IMPROVEMENT) return 0;
-	const CvImprovementEntry* info = GC.getImprovementInfo(type);
-	if(!info || !info->IsGreatRiverBridge()) return 0;
-	const char* name = info->GetType();
-	static const char* const lines[][2] = {
-		{"IMPROVEMENT_SPGR_TIMBER", "IMPROVEMENT_SPGR_STOCKADE"},
-		{"IMPROVEMENT_SP_BRIDGE", "IMPROVEMENT_SPGR_FORT"},
-		{"IMPROVEMENT_SPGR_RAIL", "IMPROVEMENT_SPGR_ARMOUREDRAIL"},
-		{"IMPROVEMENT_SPGR_CABLESTAYED", "IMPROVEMENT_SPGR_BUNKER"}
-	};
-	for(int i = 0; i < 4; ++i)
-	{
-		if(strcmp(name, lines[i][0]) == 0) return i + 1;
-		if(strcmp(name, lines[i][1]) == 0) return -(i + 1);
-	}
-	return 1; // A third-party bridge without tier data provides road access.
-}
-
-static bool BlocksRiverSite(ImprovementTypes type, bool includeFerry)
+static bool BlocksRiverSite(ImprovementTypes type, int distance)
 {
 	if(type == NO_IMPROVEMENT) return false;
 	const CvImprovementEntry* info = GC.getImprovementInfo(type);
-	return info && (info->IsGreatRiverBridge() || (includeFerry && info->IsGreatRiverFerry()));
+	return info && (info->IsGreatRiverBridge() || info->IsGreatRiverFerry()) &&
+		distance < info->GetRiverCrossingMinDistance();
 }
 
-static bool HasRiverCrossingSite(const CvPlot& plot, bool includeFerry)
+static bool HasRiverCrossingSite(const CvPlot& plot, int distance)
 {
 	// Pillaged crossings and unfinished upgrades both reserve a site.
-	if(BlocksRiverSite(plot.getImprovementType(), includeFerry)) return true;
+	if(BlocksRiverSite(plot.getImprovementType(), distance)) return true;
 	if(!plot.getAnyBuildProgress()) return false;
 	for(int i = 0; i < GC.getNumBuildInfos(); ++i)
 	{
 		const BuildTypes build = (BuildTypes)i;
 		if(plot.getBuildProgress(build) <= 0) continue;
 		CvBuildInfo* action = GC.getBuildInfo(build);
-		if(action && BlocksRiverSite((ImprovementTypes)action->getImprovement(), includeFerry)) return true;
+		if(action && BlocksRiverSite((ImprovementTypes)action->getImprovement(), distance)) return true;
 	}
 	return false;
 }
@@ -2619,20 +2600,19 @@ static bool HasRiverCrossingSite(const CvPlot& plot, bool includeFerry)
 static bool CanPlaceRiverCrossing(const CvPlot& origin, ImprovementTypes target)
 {
 	if(!origin.isGreatRiverWater()) return false;
-	const int oldTier = RiverBridgeTier(origin.getImprovementType());
-	const int nextTier = RiverBridgeTier(target);
-	if(oldTier)
+	const ImprovementTypes old = origin.getImprovementType();
+	const CvImprovementEntry* current = old == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(old);
+	if(current && (current->IsGreatRiverBridge() || current->IsGreatRiverFerry()))
 	{
-		// Existing spans may move up their own line or convert at the same tier.
-		return !origin.IsImprovementPillaged() && (nextTier == -oldTier ||
-			(oldTier * nextTier > 0 && abs(nextTier) > abs(oldTier)));
+		if(!current->CanRebuildRiverCrossing(target)) return false;
+		if(current->IsGreatRiverBridge()) return !origin.IsImprovementPillaged();
 	}
 
-	// Walk only connected river tiles. At most three edges, including bends,
-	// branches and wrapped map edges. A ferry becoming a bridge must requalify.
+	// Apply the shorter of both site distances in either construction order.
+	// A ferry becoming a bridge requalifies along connected river tiles.
 	std::vector<const CvPlot*> queue(1, &origin);
 	size_t begin = 0;
-	const int limit = nextTier ? 4 : 2;
+	const int limit = GC.getImprovementInfo(target)->GetRiverCrossingMinDistance();
 	for(int distance = 1; distance < limit && begin < queue.size(); ++distance)
 	{
 		const size_t end = queue.size();
@@ -2643,7 +2623,7 @@ static bool CanPlaceRiverCrossing(const CvPlot& origin, ImprovementTypes target)
 			{
 				const CvPlot* p = plotDirection(current->getX(), current->getY(), (DirectionTypes)d);
 				if(!p || !p->isGreatRiverWater() || std::find(queue.begin(), queue.end(), p) != queue.end()) continue;
-				if(HasRiverCrossingSite(*p, distance == 1)) return false;
+				if(HasRiverCrossingSite(*p, distance)) return false;
 				if(distance + 1 < limit) queue.push_back(p);
 			}
 		}
@@ -3913,18 +3893,21 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 			banks = true;
 	}
 	if(!banks && !repair) return NO_BUILD;
-	const int oldTier = RiverBridgeTier(current);
-	const bool needRail = rail && abs(oldTier) < 3;
-	if(!repair && oldTier && !needRail && !(threatened && oldTier > 0)) return NO_BUILD;
+	const CvImprovementEntry* span = current == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(current);
+	const bool existing = span && span->IsGreatRiverBridge();
+	const bool needRail = rail && (!existing || span->GetRiverBridgeRoute() != ROUTE_RAILROAD);
+	if(!repair && existing && !needRail && !(threatened && !span->IsRiverBridgeMilitary())) return NO_BUILD;
 
 	BuildTypes choice = NO_BUILD;
 	int bestRank = INT_MAX;
+	bool bestPreferred = false;
 	for(int i = 0; i < GC.getNumBuildInfos(); ++i)
 	{
 		const BuildTypes build = (BuildTypes)i;
 		CvBuildInfo* action = GC.getBuildInfo(build);
 		if(!action) continue;
 		int rank = 0;
+		bool preferred = false;
 		if(repair)
 		{
 			if(!action->isRepair()) continue;
@@ -3937,12 +3920,11 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 			if(!info || !(bridge ? info->IsGreatRiverBridge() : info->IsGreatRiverFerry())) continue;
 			if(bridge)
 			{
-				const int tier = RiverBridgeTier(type);
-				if(worker && rail && abs(tier) < 3) continue;
-				if(oldTier * tier < 0 && !(threatened && tier == -oldTier && tier < 0)) continue;
-				// Keep military spans after peace. A rail request takes priority over conversion.
-				if(oldTier && !needRail && tier != -oldTier && !getBuildProgress(build)) continue;
-				rank = abs(tier) + ((tier < 0) != threatened ? 4 : 0);
+				if(worker && rail && info->GetRiverBridgeRoute() != ROUTE_RAILROAD) continue;
+				if(existing && !needRail && !info->IsRiverBridgeMilitary() && !getBuildProgress(build)) continue;
+				// Legality comes from canBuild, including the configured rebuild paths.
+				preferred = info->IsRiverBridgeMilitary() == (threatened || (existing && span->IsRiverBridgeMilitary()));
+				rank = info->GetRiverBridgeTier();
 			}
 		}
 		// A worker still on land cannot pass the on-site domain check until it embarks.
@@ -3953,7 +3935,12 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 		}
 		else if(!(worker ? worker->canBuild(this, build) : GET_PLAYER(owner).canBuild(this, build))) continue;
 		if(getBuildProgress(build) > 0) return build;
-		if(rank < bestRank) { choice = build; bestRank = rank; }
+		if(choice == NO_BUILD || (preferred != bestPreferred ? preferred : rank < bestRank))
+		{
+			choice = build;
+			bestRank = rank;
+			bestPreferred = preferred;
+		}
 	}
 	return choice;
 }
@@ -3969,12 +3956,12 @@ bool CvPlot::hasGreatRiverBridge() const
 // Physical routes remain separate for maintenance, rendering and worker builds.
 int CvPlot::riverBridgeLevel() const
 {
-	return hasGreatRiverBridge() ? abs(RiverBridgeTier(getImprovementType())) : 0;
+	return hasGreatRiverBridge() ? GC.getImprovementInfo(getImprovementType())->GetRiverBridgeTier() : 0;
 }
 
 bool CvPlot::isMilitaryRiverBridge() const
 {
-	return isGreatRiverWater() && hasGreatRiverBridge() && RiverBridgeTier(getImprovementType()) < 0;
+	return isGreatRiverWater() && hasGreatRiverBridge() && GC.getImprovementInfo(getImprovementType())->IsRiverBridgeMilitary();
 }
 
 int CvPlot::riverDefenseBonus(TeamTypes defender) const
@@ -4013,9 +4000,8 @@ RouteTypes CvPlot::networkRoute(TeamTypes team) const
 	if(!isGreatRiverWater()) return IsRoutePillaged() ? NO_ROUTE : getRouteType();
 	if(!isCity())
 	{
-		const int level = riverBridgeLevel();
-		if(!level) return NO_ROUTE;
-		if(level < 3) return ROUTE_ROAD;
+		if(!hasGreatRiverBridge()) return NO_ROUTE;
+		if(GC.getImprovementInfo(getImprovementType())->GetRiverBridgeRoute() != ROUTE_RAILROAD) return ROUTE_ROAD;
 	}
 	const TechTypes rail = (TechTypes)GC.getInfoTypeForString("TECH_RAILROAD");
 	return team != NO_TEAM && rail != NO_TECH && GET_TEAM(team).GetTeamTechs()->HasTech(rail)

@@ -172,6 +172,14 @@ CvImprovementEntry::CvImprovementEntry(void):
 	m_bAllowsWalkWater(false),
 	m_bGreatRiverFerry(false),
 	m_bGreatRiverBridge(false),
+	m_bLandPillageImmune(false),
+	m_bSeaPillageImmune(false),
+	m_bRiverBankBuild(false),
+	m_iRiverBridgeTier(1),
+	m_bRiverBridgeMilitary(false),
+	m_eRiverBridgeRoute(ROUTE_ROAD),
+	m_iRiverCrossingMinDistance(0),
+	m_bRiverUseUpgradePaths(false),
 	m_bCreatedByGreatPerson(false),
 	m_bSpecificCivRequired(false),
 	m_eImprovementUsageType(IMPROVEMENTUSAGE_BASIC),
@@ -462,6 +470,31 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 	m_bAllowsWalkWater = kResults.GetBool("AllowsWalkWater");
 	m_bGreatRiverFerry = kResults.GetBool("GreatRiverFerry");
 	m_bGreatRiverBridge = kResults.GetBool("GreatRiverBridge");
+	m_bLandPillageImmune = kResults.GetBool("LandPillageImmune");
+	m_bSeaPillageImmune = kResults.GetBool("SeaPillageImmune");
+	m_bRiverBankBuild = kResults.GetBool("RiverBankBuild");
+	m_iRiverBridgeTier = std::max(1, kResults.GetInt("RiverBridgeTier"));
+	m_bRiverBridgeMilitary = kResults.GetBool("RiverBridgeMilitary");
+	const char* riverRoute = kResults.GetText("RiverBridgeRoute");
+	m_eRiverBridgeRoute = riverRoute && strcmp(riverRoute, "ROUTE_RAILROAD") == 0 ? ROUTE_RAILROAD : ROUTE_ROAD;
+	m_iRiverCrossingMinDistance = kResults.GetInt("RiverCrossingMinDistance");
+	if(m_iRiverCrossingMinDistance <= 0)
+		m_iRiverCrossingMinDistance = m_bGreatRiverBridge ? 4 : 2;
+	m_bRiverUseUpgradePaths = kResults.GetBool("RiverUseUpgradePaths");
+	m_vRiverUpgradePaths.clear();
+	if(m_bRiverUseUpgradePaths)
+	{
+		const std::string key = "Improvements - RiverUpgradePaths";
+		Database::Results* paths = kUtility.GetResults(key);
+		if(!paths)
+			paths = kUtility.PrepareResults(key, "SELECT i.ID FROM Improvement_RiverUpgradePaths p "
+				"JOIN Improvements i ON i.Type=p.TargetImprovementType WHERE p.ImprovementType=?");
+		if(!paths) return false;
+		paths->Bind(1, szImprovementType, lenImprovementType, false);
+		while(paths->Step())
+			m_vRiverUpgradePaths.push_back((ImprovementTypes)paths->GetInt(0));
+		paths->Reset();
+	}
 	m_bCreatedByGreatPerson = kResults.GetBool("CreatedByGreatPerson");
 	m_bSpecificCivRequired = kResults.GetBool("SpecificCivRequired");
 	m_iResourceExtractionMod = kResults.GetInt("ResourceExtractionMod");
@@ -1570,6 +1603,34 @@ bool CvImprovementEntry::IsGreatRiverFerry() const
 bool CvImprovementEntry::IsGreatRiverBridge() const
 {
 	return m_bGreatRiverBridge;
+}
+bool CvImprovementEntry::IsLandPillageImmune() const
+{
+	return m_bLandPillageImmune;
+}
+
+bool CvImprovementEntry::IsSeaPillageImmune() const
+{
+	return m_bSeaPillageImmune;
+}
+
+bool CvImprovementEntry::IsRiverBankBuild() const
+{
+	return m_bRiverBankBuild;
+}
+
+bool CvImprovementEntry::CanRebuildRiverCrossing(ImprovementTypes target) const
+{
+	if(m_bRiverUseUpgradePaths)
+		return std::find(m_vRiverUpgradePaths.begin(), m_vRiverUpgradePaths.end(), target) != m_vRiverUpgradePaths.end();
+
+	// Preserve the original progression for other mods without an explicit graph.
+	const CvImprovementEntry* next = GC.getImprovementInfo(target);
+	if(!next || !next->IsGreatRiverBridge()) return false;
+	if(IsGreatRiverFerry()) return true;
+	return IsRiverBridgeMilitary() == next->IsRiverBridgeMilitary()
+		? next->GetRiverBridgeTier() > GetRiverBridgeTier()
+		: next->GetRiverBridgeTier() == GetRiverBridgeTier();
 }
 
 /// Does this improvement need to be built inside or adjacent to a civ's borders?

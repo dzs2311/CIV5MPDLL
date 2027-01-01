@@ -93,7 +93,7 @@ public:
 	void UpdateRoutePlots(void);
 	void UpdateKeepFeatures(CvPlayer* pPlayer);
 
-	CvPlot* RiverWorkPosition(CvUnit* worker, CvPlot* site);
+	CvPlot* RiverWorkPosition(CvUnit* worker, CvPlot* site, BuildTypes build);
 	bool EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDirectives, UINT uaDirectives, std::list<CvPlot*>& lPlayerPlots, bool bKeepOnlyBest = false, bool bOnlyEvaluateWorkersPlot = false, bool bLimit = false);
 
 	void AddImprovingResourcesDirectives(CvUnit* pUnit, CvPlot* pPlot, int iMoveTurnsAway, const std::vector<BuildTypes>& aUnitBuilds);

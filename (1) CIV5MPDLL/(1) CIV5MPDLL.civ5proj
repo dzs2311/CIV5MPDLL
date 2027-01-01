@@ -478,6 +478,11 @@
       <Action>
         <Set>OnModActivated</Set>
         <Type>UpdateDatabase</Type>
+        <FileName>DB/GreatRiver/SP_GreatRiver_Rules.sql</FileName>
+      </Action>
+      <Action>
+        <Set>OnModActivated</Set>
+        <Type>UpdateDatabase</Type>
         <FileName>DB/NewTableChanges.sql</FileName>
       </Action>
       <Action>
@@ -1343,6 +1348,10 @@
     <Content Include="UI\InGame\CorruptionUIUtils.lua">
       <SubType>Lua</SubType>
       <ImportIntoVFS>True</ImportIntoVFS>
+    </Content>
+    <Content Include="DB\GreatRiver\SP_GreatRiver_Rules.sql">
+      <SubType>Lua</SubType>
+      <ImportIntoVFS>False</ImportIntoVFS>
     </Content>
     <Content Include="DB\GreatRiver\SP_GreatRiver_ArtDefines.sql">
       <SubType>Lua</SubType>

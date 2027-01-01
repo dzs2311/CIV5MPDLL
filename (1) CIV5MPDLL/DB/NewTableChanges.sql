@@ -121,13 +121,6 @@ alter table Buildings add ReligiousUnrestModifier integer default 0;
 alter table Buildings add ClassDivideUnrestModifier integer default 0;
 alter table Buildings add EthnicConflictUnrestModifier integer default 0;
 
--- Great River support: a feature that marks a water plot as a broad river running
--- through the tile (centre river, land banks, city founding allowed, city acts as bridge).
-alter table Features add IsBigRiver boolean default 0;
--- River crossing improvements on a Great River: ferry stops further movement, bridge
--- behaves as a road / railroad (tech dependent) for movement.
-alter table Improvements add GreatRiverFerry boolean default 0;
-alter table Improvements add GreatRiverBridge boolean default 0;
 -- Barbarian kings: a barbarian camp can turn into a city with a king. The table is empty here, and a mod that wants kings
 -- adds one row for each. Every king appears at most once per game, so there are never more barbarian cities than kings.
 CREATE TABLE IF NOT EXISTS BarbarianKings (
