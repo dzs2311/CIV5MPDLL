@@ -136,6 +136,8 @@ CvUnitEntry::CvUnitEntry(void) :
 	m_bMilitarySupport(false),
 	m_bMilitaryProduction(false),
 	m_bPillage(false),
+	m_iRiverDownstreamCostPercent(100),
+	m_iRiverUpstreamCostPercent(100),
 	m_bFound(false),
 	m_bFoundAbroad(false),
 	m_iCultureBombRadius(0),
@@ -322,6 +324,8 @@ bool CvUnitEntry::CacheResults(Database::Results& kResults, CvDatabaseUtility& k
 	m_bMilitarySupport = kResults.GetBool("MilitarySupport");
 	m_bMilitaryProduction = kResults.GetBool("MilitaryProduction");
 	m_bPillage = kResults.GetBool("Pillage");
+	m_iRiverDownstreamCostPercent = std::max(1, std::min(1000, kResults.GetInt("RiverDownstreamCostPercent")));
+	m_iRiverUpstreamCostPercent = std::max(1, std::min(1000, kResults.GetInt("RiverUpstreamCostPercent")));
 	m_bFound = kResults.GetBool("Found");
 	m_bFoundAbroad = kResults.GetBool("FoundAbroad");
 	m_iCultureBombRadius = kResults.GetInt("CultureBombRadius");

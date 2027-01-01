@@ -1707,6 +1707,8 @@ public:
 
 	bool isPromotionValid(PromotionTypes ePromotion) const;
 	bool isHasPromotion(PromotionTypes eIndex) const;
+	bool IgnoresRiverCurrent() const { return m_Promotions.IgnoresRiverCurrent(); }
+	bool IgnoresRiverFerryStop() const { return m_Promotions.IgnoresRiverFerryStop(); }
 	void setHasPromotion(PromotionTypes eIndex, bool bNewValue);
 
 	int getSubUnitCount() const;

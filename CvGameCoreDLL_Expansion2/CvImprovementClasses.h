@@ -160,6 +160,8 @@ public:
 	bool IsLandPillageImmune() const;
 	bool IsSeaPillageImmune() const;
 	bool IsRiverBankBuild() const;
+	int GetRiverRoadCostPercent() const { return m_iRiverRoadCostPercent; }
+	bool GetRiverEndsMovement() const { return m_bRiverEndsMovement; }
 	int GetRiverBridgeTier() const { return m_iRiverBridgeTier; }
 	bool IsRiverBridgeMilitary() const { return m_bRiverBridgeMilitary; }
 	RouteTypes GetRiverBridgeRoute() const { return m_eRiverBridgeRoute; }
@@ -406,6 +408,8 @@ protected:
 	bool m_bLandPillageImmune;
 	bool m_bSeaPillageImmune;
 	bool m_bRiverBankBuild;
+	int m_iRiverRoadCostPercent;
+	bool m_bRiverEndsMovement;
 	int m_iRiverBridgeTier;
 	bool m_bRiverBridgeMilitary;
 	RouteTypes m_eRiverBridgeRoute;

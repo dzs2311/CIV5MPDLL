@@ -158,6 +158,8 @@ public:
 	bool IsMilitarySupport() const;
 	bool IsMilitaryProduction() const;
 	bool IsPillage() const;
+	int GetRiverDownstreamCostPercent() const { return m_iRiverDownstreamCostPercent; }
+	int GetRiverUpstreamCostPercent() const { return m_iRiverUpstreamCostPercent; }
 	bool IsFound() const;
 	bool IsFoundAbroad() const;
 	int GetCultureBombRadius() const;
@@ -366,6 +368,8 @@ private:
 	bool m_bMilitarySupport;
 	bool m_bMilitaryProduction;
 	bool m_bPillage;
+	int m_iRiverDownstreamCostPercent;
+	int m_iRiverUpstreamCostPercent;
 	bool m_bFound;
 	bool m_bFoundAbroad;
 	int m_iCultureBombRadius;

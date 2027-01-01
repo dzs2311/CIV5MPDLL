@@ -6,34 +6,55 @@
 #include "CvUnitMovement.h"
 #include "CvGameCoreUtils.h"
 #include "CvCityStateUAClasses.h"
+#include "CvImprovementClasses.h"
 //	---------------------------------------------------------------------------
-bool CvUnitMovement::AffectedByRiverCurrent(const CvUnit& ship)
+static int currentCost(int cost, int percent)
 {
-	if(ship.getDomainType() != DOMAIN_SEA) return false;
-	const CvUnitEntry& info = ship.getUnitInfo();
-	const int industrial = GC.getInfoTypeForString("ERA_INDUSTRIAL");
-	if(industrial < 0) return false;
-	bool known = false;
-	const int slots = GC.getNUM_UNIT_AND_TECH_PREREQS();
-	for(int i = -1; i < slots; ++i)
-	{
-		TechTypes tech = (TechTypes)(i < 0 ? info.GetPrereqAndTech() : info.GetPrereqAndTechs(i));
-		if(tech == NO_TECH) continue;
-		const CvTechEntry* entry = GC.getTechInfo(tech);
-		if(!entry || entry->GetEra() < 0 || entry->GetEra() >= industrial) return false;
-		known = true;
-	}
-	// The stock barbarian galley has no technology. Admirals remain neutral.
-	return known || ship.getUnitType() == GC.getInfoTypeForString("UNIT_BARBARIAN_GALLEY", true);
+	return (int)std::min<long long>(INT_MAX, std::max<long long>(1, (long long)cost * percent / 100));
+}
+
+int CvUnitMovement::MinimumRiverStep(const CvUnit& unit, int step)
+{
+	if(unit.getDomainType() != DOMAIN_SEA || unit.IgnoresRiverCurrent()) return step;
+	const CvUnitEntry& info = unit.getUnitInfo();
+	return std::min(step, currentCost(step, std::min(info.GetRiverDownstreamCostPercent(), info.GetRiverUpstreamCostPercent())));
+}
+
+int CvUnitMovement::RiverSearchMultiplier(const CvUnit& unit)
+{
+	if(unit.getDomainType() != DOMAIN_SEA) return 1;
+	const int base = GC.getMOVE_DENOMINATOR();
+	const int step = MinimumRiverStep(unit, base);
+	return (base + step - 1) / step;
 }
 
 static int riverStepCost(const CvUnit& unit, const CvPlot& from, const CvPlot& to, int cost)
 {
-	if(unit.getDomainType() != DOMAIN_SEA || cost == INT_MAX) return cost;
+	if(unit.getDomainType() != DOMAIN_SEA || cost == INT_MAX || unit.IgnoresRiverCurrent()) return cost;
 	const bool downstream = from.flowsInto(to);
 	const bool upstream = to.flowsInto(from);
-	if(downstream == upstream || !CvUnitMovement::AffectedByRiverCurrent(unit)) return cost;
-	return downstream ? std::max(1, cost / 2) : cost * 2;
+	if(downstream == upstream) return cost;
+	const CvUnitEntry& info = unit.getUnitInfo();
+	return currentCost(cost, downstream ? info.GetRiverDownstreamCostPercent() : info.GetRiverUpstreamCostPercent());
+}
+
+static const CvImprovementEntry* activeCrossing(const CvPlot* plot)
+{
+	if(!plot->isGreatRiverWater() || plot->IsImprovementPillaged() || plot->getImprovementType() == NO_IMPROVEMENT) return NULL;
+	const CvImprovementEntry* info = GC.getImprovementInfo(plot->getImprovementType());
+	return info && (info->IsGreatRiverBridge() || info->IsGreatRiverFerry()) ? info : NULL;
+}
+
+static int crossingRoadPercent(const CvPlot* plot)
+{
+	const CvImprovementEntry* info = activeCrossing(plot);
+	return info && info->IsGreatRiverBridge() ? info->GetRiverRoadCostPercent() : 100;
+}
+
+static bool crossingStopsLand(const CvPlot* plot, bool ignoreFerry)
+{
+	const CvImprovementEntry* info = activeCrossing(plot);
+	return info && info->GetRiverEndsMovement() && !(ignoreFerry && info->IsGreatRiverFerry());
 }
 
 void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot, int iBaseMoves, int& iRegularCost, int& iRouteCost, int& iRouteFlatCost)
@@ -141,13 +162,15 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 		iMovementCost += kUnitTeam.getRouteChange(eToRoute) + pUnit->getRouteMovementChanges(eToRoute);
 		iRouteCost = std::max(iFromMovementCost,iMovementCost);
 		iRouteFlatCost = std::max(iFromFlatMovementCost * iBaseMoves, iFlatMovementCost * iBaseMoves);
-		// Stone and later spans move road traffic faster, without granting rail connectivity.
-		if(pUnit->getDomainType() == DOMAIN_LAND && (eFromRoute == ROUTE_ROAD || eToRoute == ROUTE_ROAD) &&
-			((pFromPlot->isGreatRiverWater() && pFromPlot->riverBridgeLevel() >= 2) ||
-			 (pToPlot->isGreatRiverWater() && pToPlot->riverBridgeLevel() >= 2)))
+		// Apply the stronger road discount once, even between two spans.
+		if(pUnit->getDomainType() == DOMAIN_LAND && (eFromRoute == ROUTE_ROAD || eToRoute == ROUTE_ROAD))
 		{
-			iRouteCost = (3 * iRouteCost + 3) / 4;
-			iRouteFlatCost = (3 * iRouteFlatCost + 3) / 4;
+			const int percent = std::min(crossingRoadPercent(pFromPlot), crossingRoadPercent(pToPlot));
+			if(percent < 100)
+			{
+				iRouteCost = (int)(((long long)iRouteCost * percent + 99) / 100);
+				iRouteFlatCost = (int)(((long long)iRouteFlatCost * percent + 99) / 100);
+			}
 		}
 	}
 	else if((MOD_TRAIT_WOOD_AS_ROAD_SP || pUnit->getOwner() == pToPlot->getOwner()) && (ePlotFeature == FEATURE_FOREST || ePlotFeature == FEATURE_JUNGLE) && pTraits->IsMoveFriendlyWoodsAsRoad())
@@ -273,9 +296,9 @@ bool CvUnitMovement::ConsumesAllMoves(const CvUnit* pUnit, const CvPlot* pFromPl
 
 	if (!pUnit->isEmbarked() && (pToPlot->IsAllowsWalkWater() || pFromPlot->IsAllowsWalkWater()))
 	{
-		// Great River ferry: a land unit crosses without embarking but spends all its movement.
+		// Configured crossings end a land move on entry and exit.
 		if(pUnit->getDomainType() == DOMAIN_LAND &&
-		   (pToPlot->hasGreatRiverFerry() || pFromPlot->hasGreatRiverFerry()))
+		   (crossingStopsLand(pToPlot, pUnit->IgnoresRiverFerryStop()) || crossingStopsLand(pFromPlot, pUnit->IgnoresRiverFerryStop())))
 		{
 			return true;
 		}

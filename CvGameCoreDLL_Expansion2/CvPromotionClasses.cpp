@@ -282,6 +282,10 @@ CvPromotionEntry::CvPromotionEntry():
 	m_bBlitz(false),
 	m_bAmphib(false),
 	m_bRiver(false),
+	m_bIgnoreRiverCurrent(false),
+	m_bIgnoreRiverFerryStop(false),
+	m_iRiverBankAttack(0),
+	m_iRiverBankDefense(0),
 	m_bEnemyRoute(false),
 	m_bRivalTerritory(false),
 	m_bMustSetUpToRangedAttack(false),
@@ -495,6 +499,10 @@ bool CvPromotionEntry::CacheResults(Database::Results& kResults, CvDatabaseUtili
 	m_bBlitz = kResults.GetBool("Blitz");
 	m_bAmphib = kResults.GetBool("Amphib");
 	m_bRiver = kResults.GetBool("River");
+	m_bIgnoreRiverCurrent = kResults.GetBool("IgnoreRiverCurrent");
+	m_bIgnoreRiverFerryStop = kResults.GetBool("IgnoreRiverFerryStop");
+	m_iRiverBankAttack = kResults.GetInt("RiverBankAttack");
+	m_iRiverBankDefense = kResults.GetInt("RiverBankDefense");
 	m_bEnemyRoute = kResults.GetBool("EnemyRoute");
 	m_bRivalTerritory = kResults.GetBool("RivalTerritory");
 	m_bMustSetUpToRangedAttack = kResults.GetBool("MustSetUpToRangedAttack");
@@ -4538,12 +4546,14 @@ void CvUnitPromotions::Init(CvPromotionXMLEntries* pPromotions, CvUnit* pUnit)
 void CvUnitPromotions::Uninit()
 {
 	m_kHasPromotion.SetSize(0);
+	m_river = RiverModifiers();
 }
 
 /// Reset unit promotion array to all false
 void CvUnitPromotions::Reset()
 {
 	m_kHasPromotion.SetSize(0);
+	m_river = RiverModifiers();
 }
 
 #ifdef MOD_API_PROMOTION_TO_PROMOTION_MODIFIERS
@@ -4595,6 +4605,13 @@ void CvUnitPromotions::Read(FDataStream& kStream)
 #endif
 
 	PromotionArrayHelpers::Read(kStream, m_kHasPromotion);
+	m_river = RiverModifiers();
+	for(int i = 0; i < GC.getNumPromotionInfos(); ++i)
+	{
+		const PromotionTypes id = (PromotionTypes)i;
+		if(HasPromotion(id) && GC.getPromotionInfo(id))
+			m_river.Change(*GC.getPromotionInfo(id), 1);
+	}
 }
 
 /// Serialization write
@@ -4661,6 +4678,8 @@ void CvUnitPromotions::SetPromotion(PromotionTypes eIndex, bool bValue)
 
 	if(eIndex >= 0 && eIndex < GC.getNumPromotionInfos())
 	{
+		if(m_kHasPromotion.GetBit(eIndex) != bValue && GC.getPromotionInfo(eIndex))
+			m_river.Change(*GC.getPromotionInfo(eIndex), bValue ? 1 : -1);
 		m_kHasPromotion.SetBit(eIndex, bValue);
 
 #ifdef MOD_API_PROMOTION_TO_PROMOTION_MODIFIERS

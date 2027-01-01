@@ -15337,7 +15337,7 @@ int CvUnit::GetTurnsToReachTargetEstimate(CvPlot* pTarget, int iFlags, int iTarg
 	// double movement promotions; route movement can be cheaper still.
 	int iMinCost = GC.getMOVE_DENOMINATOR() / 2;
 	// A downstream step can also benefit from a double-move promotion.
-	if(CvUnitMovement::AffectedByRiverCurrent(*this)) iMinCost = std::max(1, iMinCost / 2);
+	iMinCost = CvUnitMovement::MinimumRiverStep(*this, iMinCost);
 
 	if(getDomainType() == DOMAIN_LAND && !flatMovementCost())
 	{
@@ -16617,6 +16617,8 @@ int CvUnit::GetMaxAttackStrength(const CvPlot* pFromPlot, const CvPlot* pToPlot,
 			}
 
 			// Attacking into a Feature
+			if(m_Promotions.RiverBankAttack() && pToPlot->isGreatRiverBank())
+				iModifier += m_Promotions.RiverBankAttack();
 			if(pToPlot->getFeatureType() != NO_FEATURE)
 			{
 				iTempModifier = featureAttackModifier(pToPlot->getFeatureType());
@@ -16988,6 +16990,8 @@ int CvUnit::GetMaxDefenseStrength(const CvPlot* pInPlot, const CvUnit* pAttacker
 		}
 
 		// Feature Defense
+		if(m_Promotions.RiverBankDefense() && pInPlot->isGreatRiverBank())
+			iModifier += m_Promotions.RiverBankDefense();
 		if(pInPlot->getFeatureType() != NO_FEATURE)
 		{
 			iTempModifier = featureDefenseModifier(pInPlot->getFeatureType());
@@ -17511,6 +17515,8 @@ int CvUnit::GetMaxRangedCombatStrengthWithBase(int iBaseStrength, const CvUnit* 
 				//  ranged variants; adding them here too would count them twice.)
 
 				// Attacking into a Feature
+				if(m_Promotions.RiverBankAttack() && pTargetPlot->isGreatRiverBank())
+					iModifier += m_Promotions.RiverBankAttack();
 				if (pTargetPlot->getFeatureType() != NO_FEATURE)
 				{
 					iTempModifier = featureAttackModifier(pTargetPlot->getFeatureType());
@@ -17850,6 +17856,8 @@ int CvUnit::GetMaxRangedCombatStrengthWithBase(int iBaseStrength, const CvUnit* 
 		}
 
 		// Feature Defense
+		if(m_Promotions.RiverBankDefense() && plot()->isGreatRiverBank())
+			iModifier += m_Promotions.RiverBankDefense();
 		if (plot()->getFeatureType() != NO_FEATURE)
 		{
 			iTempModifier = featureDefenseModifier(plot()->getFeatureType());
@@ -33063,10 +33071,10 @@ int CvUnit::SearchRange(int iRange) const
 		return 0;
 	}
 
-	if(CvUnitMovement::AffectedByRiverCurrent(*this))
-		return iRange * baseMoves() * 2;
+	if(getDomainType() == DOMAIN_SEA)
+		return iRange * baseMoves() * CvUnitMovement::RiverSearchMultiplier(*this);
 
-	if(flatMovementCost() || (getDomainType() == DOMAIN_SEA))
+	if(flatMovementCost())
 	{
 		return (iRange * baseMoves());
 	}

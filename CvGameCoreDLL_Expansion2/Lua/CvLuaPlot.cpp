@@ -813,7 +813,13 @@ int CvLuaPlot::lDefenseModifier(lua_State* L)
 //int movementCost(CyUnit* pUnit, CyPlot* pFromPlot);
 int CvLuaPlot::lMovementCost(lua_State* L)
 {
-	return BasicLuaMethod(L, &CvPlot::movementCost);
+	CvPlot* destination = GetInstance(L);
+	CvUnit* unit = CvLuaUnit::GetInstance(L, 2);
+	CvPlot* origin = GetInstance(L, 3);
+	if (!destination || !unit || !origin)
+		return luaL_error(L, "MovementCost requires a unit and origin plot");
+	lua_pushinteger(L, destination->movementCost(unit, origin, luaL_optint(L, 4, 0)));
+	return 1;
 }
 
 //------------------------------------------------------------------------------

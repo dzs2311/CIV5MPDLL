@@ -8,7 +8,8 @@ class CvUnitMovement
 {
 public:
 
-	static bool AffectedByRiverCurrent(const CvUnit& unit);
+	static int MinimumRiverStep(const CvUnit& unit, int step);
+	static int RiverSearchMultiplier(const CvUnit& unit);
 	static void GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot, int iBaseMoves, int& iRegularCost, int& iRouteCost, int& iRouteFlatCost);
 
 	static bool GetStepCost(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot, int iBaseMoves, bool bZOC, int& iCost);

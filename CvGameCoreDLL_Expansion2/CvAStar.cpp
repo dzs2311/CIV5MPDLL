@@ -4097,7 +4097,7 @@ bool CanReachInXTurns(UnitHandle pUnit, CvPlot* pTarget, int iTurns, bool bIgnor
 	// KWG: If the unit is a land unit that can embark, baseMoves() is only going to give correct value if the starting and ending locations
 	//		are in the same domain (LAND vs. SEA) and no transition occurs.
 	// Do not reject downstream destinations before the directed search runs.
-	const int range = pUnit->baseMoves() * (CvUnitMovement::AffectedByRiverCurrent(*pUnit.pointer()) ? 2 : 1);
+	const int range = pUnit->baseMoves() * CvUnitMovement::RiverSearchMultiplier(*pUnit.pointer());
 	if(iTurns == 0 && iDistance >= range)
 	{
 		return false;

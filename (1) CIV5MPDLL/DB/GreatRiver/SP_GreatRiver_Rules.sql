@@ -33,3 +33,14 @@ alter table Improvements add RiverLandTradeGold integer not null default 0;
 alter table Improvements add RiverSeaTradeGold integer not null default 0;
 alter table Improvements add RiverGoldCap integer not null default 0;
 alter table Improvements add RiverGoldPercent integer not null default 100;
+
+-- Movement and promotion rules. Percentages describe cost, not speed.
+alter table Improvements add RiverRoadCostPercent integer not null default 100;
+alter table Improvements add RiverEndsMovement boolean not null default 0;
+alter table Units add RiverDownstreamCostPercent integer not null default 100;
+alter table Units add RiverUpstreamCostPercent integer not null default 100;
+alter table UnitPromotions add IgnoreRiverCurrent boolean not null default 0;
+alter table UnitPromotions add IgnoreRiverFerryStop boolean not null default 0;
+alter table UnitPromotions add RiverBankAttack integer not null default 0;
+alter table UnitPromotions add RiverBankDefense integer not null default 0;
+-- For combat on the channel use UnitPromotions_Features.Attack and Defense.

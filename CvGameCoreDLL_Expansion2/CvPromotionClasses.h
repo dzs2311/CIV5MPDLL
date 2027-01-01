@@ -350,6 +350,10 @@ public:
 	bool IsBlitz() const;
 	bool IsAmphib() const;
 	bool IsRiver() const;
+	bool GetIgnoreRiverCurrent() const { return m_bIgnoreRiverCurrent; }
+	bool GetIgnoreRiverFerryStop() const { return m_bIgnoreRiverFerryStop; }
+	int GetRiverBankAttack() const { return m_iRiverBankAttack; }
+	int GetRiverBankDefense() const { return m_iRiverBankDefense; }
 	bool IsEnemyRoute() const;
 	bool IsRivalTerritory() const;
 	bool IsMustSetUpToRangedAttack() const;
@@ -907,6 +911,10 @@ protected:
 	bool m_bBlitz;
 	bool m_bAmphib;
 	bool m_bRiver;
+	bool m_bIgnoreRiverCurrent;
+	bool m_bIgnoreRiverFerryStop;
+	int m_iRiverBankAttack;
+	int m_iRiverBankDefense;
 	bool m_bEnemyRoute;
 	bool m_bRivalTerritory;
 	bool m_bMustSetUpToRangedAttack;
@@ -1174,6 +1182,10 @@ public:
 	CvUnit* GetUnit();
 
 	bool HasPromotion(PromotionTypes eIndex) const;
+	bool IgnoresRiverCurrent() const { return m_river.ignoreCurrent > 0; }
+	bool IgnoresRiverFerryStop() const { return m_river.ignoreStop > 0; }
+	int RiverBankAttack() const { return m_river.attack; }
+	int RiverBankDefense() const { return m_river.defense; }
 	void SetPromotion(PromotionTypes eIndex, bool bValue);
 
 	bool GetAllowFeaturePassable(FeatureTypes eFeatureType) const;
@@ -1211,6 +1223,19 @@ private:
 	bool IsInUseByPlayer(PromotionTypes eIndex, PlayerTypes ePlayer); 
 
 	CvBitfield m_kHasPromotion;
+	// Derived from promotion bits, never serialized separately.
+	struct RiverModifiers
+	{
+		int ignoreCurrent, ignoreStop, attack, defense;
+		RiverModifiers() : ignoreCurrent(0), ignoreStop(0), attack(0), defense(0) {}
+		void Change(const CvPromotionEntry& info, int delta)
+		{
+			ignoreCurrent += delta * info.GetIgnoreRiverCurrent();
+			ignoreStop += delta * info.GetIgnoreRiverFerryStop();
+			attack += delta * info.GetRiverBankAttack();
+			defense += delta * info.GetRiverBankDefense();
+		}
+	} m_river;
 	CvPromotionXMLEntries* m_pPromotions;
 	CvUnit* m_pUnit;
 };
