@@ -3264,6 +3264,9 @@ inline size_t AppendStockThinRiverMesh(c5r::water::Mesh& mesh, const c5r::water:
 			indices.insert(indices.end(),{a,u,v,u,b,c,u,c,v});
 		}
 		for (auto id:cap) gv[8*id+5]=0.055f;
+        // IDs below are the final ones after moving the stock block.
+        for (const auto& e:splits)
+            mesh.splitEdges.push_back({uint32_t(e.second-nV),e.first.first,e.first.second});
 		if (lift) {
 			lift->splitParents.resize(extra.size());
 			for (const auto& e:splits) lift->splitParents[e.second-base-nV]=e.first;

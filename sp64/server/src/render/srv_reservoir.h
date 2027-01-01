@@ -10,7 +10,7 @@
 
 namespace spdam {
 inline std::atomic<int>& improvement() { static std::atomic<int> id{-1}; return id; }
-struct Pose { float x,y,z,nx,ny; };
+struct Pose { float x,y,z,nx,ny; float period=0; int status=0; };
 using Layout=std::map<int,Pose>;
 inline std::shared_ptr<const Layout>& current() { static std::shared_ptr<const Layout> p; return p; }
 inline void publish(std::shared_ptr<const Layout> p) { std::atomic_store(&current(),p); }
@@ -59,7 +59,7 @@ bool solve(Plan& plan,int plot,float x,float y,float period,int status,Layout& l
     size_t gate=mid;
     while(gate+1<row.size() && row[gate+1].along-origin<=13.5f) ++gate;
     auto& g=row[gate];
-    layout[plot]={x+local(g.centre.x-x,period),g.centre.y,g.surfaceZ,g.normal.x,g.normal.y};
+    layout[plot]={x+local(g.centre.x-x,period),g.centre.y,g.surfaceZ,g.normal.x,g.normal.y,period,status};
     if(status==1) return true;
     const float fill=status==3?.42f:1.f;
     for(size_t j=1;j+1<row.size();++j) {

@@ -2,6 +2,7 @@
 // Written 2026-11-14 for this repository (GPL-3.0-or-later).
 #include "srv_water_scene.h"
 #include "srv_canal_layout.h"
+#include "srv_reservoir.h"
 #include "sunlit/layer.h"
 #include "sunlit/current.h"
 #include "sunlit/basin.h"
@@ -246,7 +247,7 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
                 if(!current->init(dev.Get()) || !current->upload(dev.Get(), *mainMesh)) {
                     RNote("W3.1 river: stock fallback: %s",current->error.c_str());
                     current.reset();
-                } else RNote("R6.7 river: %u vertices", current->layer.count);
+                } else RNote("R83 river: %u vertices", current->layer.count);
             }
             if(current) {
                 const int sea=sunlit::state().load();
@@ -291,11 +292,33 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
             ctx->PSSetConstantBuffers(3,1,basin.constants.GetAddressOf());
             ctx->PSSetShaderResources(21,1,basin.field.GetAddressOf());
         }
+        Microsoft::WRL::ComPtr<ID3D11Buffer> previousSite;
+        if(ctx && live.current && current) {
+            sunlit::Current::SiteData data{};
+            const auto layout=std::atomic_load(&spdam::current());
+            unsigned count=0;
+            if(layout) for(const auto& entry:*layout) {
+                const auto& pose=entry.second;
+                if(pose.status!=2) continue;
+                if(count>=128) break;
+                float* row=data.rows[count++];
+                row[0]=pose.x; row[1]=pose.y;
+                row[2]=pose.ny; row[3]=-pose.nx;
+                data.info[1]=pose.period;
+            }
+            data.info[0]=float(count);
+            data.info[2]=data.info[1]>0 ? 1.f/data.info[1] : 0.f;
+            ctx->UpdateSubresource(current->sites.Get(),0,nullptr,&data,0,0);
+            ctx->PSGetConstantBuffers(5,1,previousSite.GetAddressOf());
+            ctx->PSSetConstantBuffers(5,1,current->sites.GetAddressOf());
+        }
         auto result = drawWater(ctx,rtv,dsv,in,live,st);
+        if(ctx && live.current && current)
+            ctx->PSSetConstantBuffers(5,1,previousSite.GetAddressOf());
         if(r5Bound) {
-            ID3D11ShaderResourceView* none[5]={};
+            ID3D11ShaderResourceView* none[7]={};
             ID3D11Buffer* noBuffer=nullptr;
-            ctx->PSSetShaderResources(21,5,none);
+            ctx->PSSetShaderResources(21,7,none);
             ctx->PSSetConstantBuffers(4,1,&noBuffer);
             ctx->PSSetConstantBuffers(3,1,&noBuffer);
         }
@@ -318,7 +341,7 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
         int mode = sunlit::state().load();
         const bool ocean=mode==sunlit::Pending || mode==sunlit::On;
         const bool lakes=live.streams && mainMesh && !mainMesh->lakes.empty();
-        if((!ocean && !lakes) || !terrain || !ctx)
+        if((!ocean && !lakes && !live.current && !live.streams) || !terrain || !ctx)
             return r.draw(ctx, rtv, dsv, in, live, st);
         if(masked && in.haveOverlayProjWrap && r.inputTexture(cw::Slot::Lean0)) {
             if(!sun || !sun->map) {
@@ -346,7 +369,11 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
             ctx->PSSetShaderResources(25,1,sun->jets.GetAddressOf());
             sun->frame[4] = static_cast<float>(in.clock.seconds);
             ctx->UpdateSubresource(sun->cb.Get(),0,nullptr,sun->frame,0,0);
-            live.layer = &sun->bindings;
+            if(ocean || lakes) live.layer = &sun->bindings;
+            if(live.current || live.streams) {
+                ID3D11ShaderResourceView* bedMaps[]={sun->sand.Get(),sun->rock.Get()};
+                ctx->PSSetShaderResources(26,2,bedMaps);
+            }
             if(ocean && live.ocean && (live.current || live.streams) && rtv) {
                 Microsoft::WRL::ComPtr<ID3D11Device> dev;
                 ctx->GetDevice(&dev);

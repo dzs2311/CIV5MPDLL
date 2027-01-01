@@ -7,6 +7,7 @@ cbuffer Water:register(b1){
  float4 level;
  float4 reserved[8];
  float4 camera;
+ row_major float4x4 reflectionVP; // WaterFrame 0x160
 }
 cbuffer Basin:register(b3){float4 gridR5,axesR5[256],sizesR5[256];}
 Texture2D<float4> jets:register(t25);
@@ -19,6 +20,7 @@ uint localOutlet(float2 p){
 cbuffer Local:register(b2){float4 originScale; float4 params;float4 modes;}
 Texture2D<float4> fieldMap:register(t14);
 Texture2D rock:register(t15),sand:register(t16),waves:register(t0);
+Texture2D sceneReflection:register(t4);
 Texture2D markings:register(t9),visibility:register(t10);
 SamplerState clampMap:register(s14),repeatMap:register(s15);
 static const float4 options=float4(10,1,1,0);
@@ -234,6 +236,16 @@ estuary+=float3(.041,.052,.034)*(featherM-.5);
    col=lerp(col,float3(.83,.91,.98),white);
    alpha=max(alpha,white);
  }
+
+ // Composite the per-view model reflection after the bed and mouth.
+ // The cleared target has zero alpha. Suppress silhouettes in explored fog.
+ float4 rp=mul(float4(v.p,1),reflectionVP);
+ float2 reflectedUV=rp.xy/max(rp.w,.001)*float2(.5,-.5)+.5+slope*.008;
+ float2 edgeUV=min(reflectedUV,1-reflectedUV);
+ float valid=step(.001,rp.w)*smoothstep(.001,.012,min(edgeUV.x,edgeUV.y));
+ float4 reflectedModel=sceneReflection.SampleLevel(clampMap,saturate(reflectedUV),0);
+ float modelWeight=valid*smoothstep(.96,1.,fog.z)*saturate(reflectedModel.a);
+ col=lerp(col,reflectedModel.rgb,modelWeight*(.48+.36*fres));
 
  // Keep the material continuous while retaining the explored-area dimming.
  float luminance=dot(col,float3(.2126,.7152,.0722));

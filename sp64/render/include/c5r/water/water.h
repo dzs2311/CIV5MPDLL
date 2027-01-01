@@ -264,6 +264,9 @@ struct Mesh {
     std::vector<Mouth> mouths;
     std::vector<Stem> thin;
     std::vector<Stem> stems; // half-open vertex ranges before thin rivers and canals
+    // Vertices inserted at a welded tip precede the stock block.
+    struct SplitEdge { uint32_t vertex, a, b; };
+    std::vector<SplitEdge> splitEdges;
     Stem clippedStemIndices{}; // half-open index interval created by ClipWideJoins
     std::vector<uint8_t> ownConstants;   // e.g. the river own buffer (0x80, "river World") when static
 };

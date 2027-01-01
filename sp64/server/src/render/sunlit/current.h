@@ -10,7 +10,8 @@ struct Current {
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depth;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> clock, vertices, canalClock;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> clock, vertices, canalClock, sites;
+    struct SiteData { float info[4], rows[128][4]; };
     c5r::water::RiverLayer layer{};
     std::string error;
 
@@ -37,6 +38,8 @@ struct Current {
                SUCCEEDED(dev->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),nullptr,&ps)) &&
                SUCCEEDED(dev->CreateDepthStencilState(&ds,&depth)) &&
                SUCCEEDED(dev->CreateBuffer(&d,nullptr,&clock)) && SUCCEEDED(dev->CreateBuffer(&d,nullptr,&canalClock));
+        d.ByteWidth=sizeof(SiteData);
+        if(ready) ready=SUCCEEDED(dev->CreateBuffer(&d,nullptr,&sites));
         if(ready) layer={vs.Get(),ps.Get(),depth.Get(),clock.Get(),nullptr,0};
         return ready;
     }
@@ -55,10 +58,18 @@ struct Current {
             if(span.end>owner.size() || span.begin>span.end) return false;
             for(size_t i=span.begin;i<span.end;++i) owner[i]=k+1;
         }
+        // A split inside a trunk must use the same material on both faces.
+        // Keep mixed fan edges and feeder-only edges in the stream pass.
+        for(const auto& edge:mesh.splitEdges) {
+            if(edge.vertex>=owner.size() || edge.a>=owner.size() || edge.b>=owner.size()) return false;
+            if(owner[edge.a]==owner[edge.b]) owner[edge.vertex]=owner[edge.a];
+        }
         std::vector<uint8_t> data;
         const size_t end=mesh.canalLast && !mesh.draws.empty()
             ? size_t(mesh.draws.back().startIndex)*4 : mesh.ib.size();
         if(end>mesh.ib.size() || end%12) return false;
+        std::vector<unsigned> feeders;
+        std::vector<unsigned char> rings(thin?owner.size():0,3);
         for(size_t i=0;i+12<=end;i+=12) {
             uint32_t tri[3];
             memcpy(tri,mesh.ib.data()+i,12);
@@ -67,10 +78,26 @@ struct Current {
             const auto& cut=mesh.clippedStemIndices;
             const bool clipped= i/4>=cut.begin && i/4+3<=cut.end;
             const bool main=clipped || (stem && stem==owner[tri[1]] && stem==owner[tri[2]]);
+            if(thin && main) for(auto index:tri) rings[index]=0;
             if(main==thin) continue;
             for(auto index:tri){
+                if(thin) feeders.push_back(index);
                 const auto* a=mesh.vb.data()+size_t(index)*32;
                 data.insert(data.end(),a,a+32);
+            }
+        }
+        // Carry the trunk material across the shared fan, then fade upstream.
+        // Only the private stream overlay reuses TEXCOORD0.x; stock UVs stay intact.
+        if(thin) {
+            for(unsigned ring=0;ring<2;++ring)
+                for(size_t i=0;i<feeders.size();i+=3) {
+                    const auto* t=feeders.data()+i;
+                    if(rings[t[0]]!=ring && rings[t[1]]!=ring && rings[t[2]]!=ring) continue;
+                    for(int k=0;k<3;++k) if(rings[t[k]]>ring+1) rings[t[k]]=ring+1;
+                }
+            for(size_t i=0;i<feeders.size();++i) {
+                float stream=rings[feeders[i]]/3.f;
+                memcpy(data.data()+i*32+12,&stream,sizeof stream);
             }
         }
         if(data.empty() || data.size()>UINT32_MAX) return false;
