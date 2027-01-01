@@ -887,7 +887,8 @@ def compile_one(env, base, src: Path, out: Path, cpp: str, pch_mode: str):
         cl = _pick_msvc_cl(env)
         if cl is None:
             return cpp, 1, 'MSVC cl.exe not found (no VCToolsInstallDir in the vcvars environment and no VS 2022 toolset installed)', 0.0, []
-        cmd = [str(cl)] + msvc + objname_args(obj, out) + [cpp, f'/Fo{obj}']
+        # Concurrent builds must not share the default vc140.pdb in the source tree.
+        cmd = [str(cl)] + msvc + objname_args(obj, out) + [cpp, f'/Fo{obj}', f'/Fd{out / "CvGame-msvc.pdb"}']
         t0 = time.perf_counter()
         cp = subprocess.run(cmd, capture_output=True, text=True, errors='replace', env=env, cwd=str(src))
         return cpp, cp.returncode, cp.stdout + cp.stderr, time.perf_counter() - t0, cmd
