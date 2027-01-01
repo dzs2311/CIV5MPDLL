@@ -33,43 +33,9 @@ struct Constants {
     DirectX::XMFLOAT4X4 inverse;
     float viewport[4], params[4];
 };
-const char shader[]=R"(
-cbuffer Detail : register(b11) {
-    row_major float4x4 inverseVP;
-    float4 viewport, params;
-};
-Texture2D detail : register(t15);
-SamplerState wrapSampler : register(s0);
-#ifdef UNIT_UV
-float4 main(float4 pos:SV_Position, float4 tex:TEXCOORD0, float4 second:TEXCOORD1):SV_Target {
-    float2 uv=float2(tex.w,second.w);
-#else
-float4 main(float4 pos:SV_Position, float4 tex:TEXCOORD0):SV_Target {
-    float2 uv=tex.xy;
-#endif
-    float2 ndc=(pos.xy-viewport.xy)*viewport.zw+float2(-1,1);
-    float4 h=mul(float4(ndc,pos.z*params.z+params.w,1),inverseVP);
-    float3 p=h.xyz/h.w;
-    float3 dx=ddx(p), dy=ddy(p);
-    float2 u=ddx(uv), v=ddy(uv);
-    float det=u.x*v.y-u.y*v.x;
-    float2 xy=detail.Sample(wrapSampler,uv).rg*2-1;
-    // TBN from the deformed surface, including mirrored UV islands.
-    float3 t=dx*v.y-dy*u.y, b=dy*u.x-dx*v.x;
-    float3 face=cross(dy,dx);
-    if(abs(det)<1e-12 || dot(face,face)<1e-20 || dot(t,t)<1e-20 || dot(b,b)<1e-20)
-        return 1;
-    float3 n=normalize(face);
-    t=normalize(t)*sign(det);
-    b=normalize(cross(n,t))*sign(dot(cross(n,t),b)*det);
-    xy*=float2(params.x,params.x*params.y);
-    float3 perturbed=normalize(t*xy.x+b*xy.y+n*sqrt(max(.001,1-dot(xy,xy))));
-    float3 light=normalize(float3(-.45,.4,.8));
-    float delta=saturate(dot(perturbed,light))-saturate(dot(n,light));
-    // A flat normal must leave the stock lighting and team colour untouched.
-    return float4((.5+clamp(.275*delta,-.16,.16)).xxx,1);
-}
-)";
+const char shader[]=
+#include "c5r/normal_detail.hlsl.inc"
+;
 }
 struct NormalPass::State {
     ComPtr<ID3D11PixelShader> ps;

@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "unit_filter.h"
+#include "native_unit_detail.h"
 #include "shell_exe.h"
 #include <bcrypt.h>
 #include <stdio.h>
@@ -2856,15 +2857,111 @@ extern "C" __declspec(dllexport) int __cdecl VPShell_UIScaleDropUnitDrawV1(
 	return 0;
 }
 
+// Original draws remain authoritative. Match only the scene shader pair and
+// diffuse identity, then replay the exact indexed range with depth equality.
+namespace native_detail {
+static SRWLOCK pipelineLock=SRWLOCK_INIT;
+static Pipeline* current=nullptr;
+static volatile LONG active=0;
+static void replace(Pipeline* next) {
+    AcquireSRWLockExclusive(&pipelineLock);
+    Pipeline* old=current;
+    current=next;
+    InterlockedExchange(&active,next?1:0);
+    ReleaseSRWLockExclusive(&pipelineLock);
+    delete old;
+}
+static void present(ID3D11Device* dev,uint32_t pid) {
+    static uint32_t owner=0;
+    static ID3D11Device* device=nullptr;
+    static LONG version=0;
+    static ULONGLONG retry=0;
+    if(owner!=pid || device!=dev) {
+        replace(nullptr);
+        owner=pid; device=dev; version=0; retry=0;
+    }
+    if(!pid || !dev) return;
+    const auto now=GetTickCount64();
+    if(now<retry) return;
+    retry=now+500;
+    wchar_t name[96];
+    _snwprintf_s(name,_TRUNCATE,Mapping,pid);
+    HANDLE handle=OpenFileMappingW(FILE_MAP_READ,FALSE,name);
+    if(!handle) return;
+    const Header* data=static_cast<const Header*>(MapViewOfFile(handle,FILE_MAP_READ,0,0,MaxBytes));
+    CloseHandle(handle);
+    if(!data) return;
+    const LONG seq=data->version;
+    MemoryBarrier();
+    const unsigned count=data->count;
+    if(seq && !(seq&1) && version!=seq && count<=MaxMaps) {
+        Pipeline* next=nullptr;
+        try {
+            if(count) {
+                next=new Pipeline;
+                if(next->init(dev))
+                    for(unsigned i=0;i<count;++i) next->add(dev,data,data->maps[i]);
+                if(next->materials.empty()) { delete next; next=nullptr; }
+            }
+            MemoryBarrier();
+            if(seq==data->version) {
+                ULOG("native unit normals: loaded %u/%u materials",next?unsigned(next->materials.size()):0,count);
+                replace(next);
+                next=nullptr;
+                version=seq;
+            }
+        } catch(...) { ULOG("native unit normals: optional resource load failed"); }
+        delete next;
+    }
+    UnmapViewOfFile(data);
+}
+
+template<class Draw> static void after(ID3D11DeviceContext* c,Draw draw) {
+    if(!active || g_dropNow || g_off || ModelsOff()) return;
+    UfCtx* slot=Slot(c);
+    if(!slot || slot->ps==UF_NONE || !g_isDropPs[slot->ps] || slot->vs!=g_pairVs[slot->ps]) return;
+    ComPtr<ID3D11ShaderResourceView> diffuse;
+    c->PSGetShaderResources(0,1,&diffuse);
+    if(!diffuse) return;
+    ComPtr<ID3D11Resource> tex;
+    diffuse->GetResource(&tex);
+    uint32_t kind=0;
+    uint64_t hash=0,x=0,y=0;
+    if(!tex) return;
+    if(!ResGet(tex.Get(),kind,hash,x,y)) { ReadBackRequest(tex.Get(),true); return; }
+    if(!(kind&RK_TEX) || !hash) return;
+    AcquireSRWLockShared(&pipelineLock);
+    if(current) for(const auto& m:current->materials) if(m.diffuse==hash) {
+        ComPtr<ID3D11PixelShader> ps;
+        ComPtr<ID3D11VertexShader> vs;
+        c->PSGetShader(&ps,nullptr,nullptr);
+        c->VSGetShader(&vs,nullptr,nullptr);
+        if(ps && vs && MarkLookup(ps.Get())==slot->ps && MarkLookup(vs.Get())==slot->vs) {
+            current->apply(c,m,draw);
+            static volatile LONG logged;
+            if(InterlockedCompareExchange(&logged,1,0)==0) ULOG("native unit normals: first match %016llx",hash);
+        }
+        break;
+    }
+    ReleaseSRWLockShared(&pipelineLock);
+}
+}
+
 void UnitFilter_DrawII(PFN_UfDrawII tr, ID3D11DeviceContext* c, UINT a, UINT b, UINT s, INT bv, UINT si)
 {
 	const UfDrawArgs d = { a, b, s, si, bv, 1 };
-	if (!Drop(c, UF_E_DII, d)) tr(c, a, b, s, bv, si);
+	if (!Drop(c, UF_E_DII, d)) {
+        tr(c, a, b, s, bv, si);
+        native_detail::after(c,[&]() { tr(c, a, b, s, bv, si); });
+    }
 }
 void UnitFilter_DrawI(PFN_UfDrawI tr, ID3D11DeviceContext* c, UINT a, UINT s, INT bv)
 {
 	const UfDrawArgs d = { a, 1, s, 0, bv, 1 };
-	if (!Drop(c, UF_E_DI, d)) tr(c, a, s, bv);
+	if (!Drop(c, UF_E_DI, d)) {
+        tr(c, a, s, bv);
+        native_detail::after(c,[&]() { tr(c, a, s, bv); });
+    }
 }
 // the other entries: no model draw is ever dropped through them (no index range: no mesh key); counted as "entry"
 static const UfDrawArgs kNoArgs = { 0, 0, 0, 0, 0, 0 };
@@ -3685,6 +3782,7 @@ static void OnPresent(const UnitFilterEnv& e)
 	const bool maskDrop = drop && maskSet;
 	InterlockedExchange(&g_setNow, set ? 1 : 0);
 	InterlockedExchange(&g_dropNow, drop ? 1 : 0);
+    native_detail::present(e.dev,reason==UFL_LIVE && !set && !drop && e.mode!=UF_MODE_OFF && e.hookUnits && e.hookModels && !g_off && !ModelsOff() ? liveSpid : 0);
 	InterlockedExchange(&g_maskSetNow, maskSet ? 1 : 0);
 	InterlockedExchange(&g_maskDropNow, maskDrop ? 1 : 0);
 	LARGE_INTEGER q; QueryPerformanceCounter(&q); InterlockedExchange64(&g_latchQpc, q.QuadPart);

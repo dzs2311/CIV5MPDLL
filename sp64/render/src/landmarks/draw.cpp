@@ -715,27 +715,6 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
             for(auto& a:model.fixtures.lamps) append(a,true);
             for(auto& a:model.fixtures.bowls) append(a,false);
         }
-        // Lift the side lighting of static aqueduct masonry. Keep the animated
-        // wheel, water and upward-facing capstones in their original light.
-        if(s.ok() && model.layout.form==VertexForm::Half20 &&
-           model.gr2.compare(0,7,"spgr_aq")==0 && model.gr2.find("water.gr2")==std::string::npos &&
-           model.gr2!="spgr_aqwheelrotor.gr2") {
-            using namespace DirectX::PackedVector;
-            if(adjusted.empty()) adjusted=b->vertices;
-            for(size_t off=8;off+6<=adjusted.size();off+=20) {
-                uint16_t h[3];
-                std::memcpy(h,adjusted.data()+off,sizeof h);
-                float x=XMConvertHalfToFloat(h[0]),y=XMConvertHalfToFloat(h[1]),z=XMConvertHalfToFloat(h[2]);
-                const float len=std::sqrt(x*x+y*y+z*z);
-                if(!(len>0) || std::fabs(z)>=.85f*len) continue;
-                z+=.20f*len*(1.f-std::fabs(z)/(.85f*len));
-                const float k=len/std::sqrt(x*x+y*y+z*z);
-                h[0]=XMConvertFloatToHalf(x*k);
-                h[1]=XMConvertFloatToHalf(y*k);
-                h[2]=XMConvertFloatToHalf(z*k);
-                std::memcpy(adjusted.data()+off,h,sizeof h);
-            }
-        }
         const auto& vb=adjusted.empty()?b->vertices:adjusted;
         if(model.layout.form==VertexForm::Half20 && (model.gr2.find("spgr_aqspur")==0 || model.gr2=="spgr_aqdivider.gr2" || model.gr2=="spgr_aqwheel.gr2" || model.gr2=="spgr_aqwheelwater.gr2"))
             g.spurRest=vb;

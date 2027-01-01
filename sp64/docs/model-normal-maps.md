@@ -27,7 +27,22 @@ reconstructs the surface tangent frame from screen derivatives and applies
 a bounded diffuse lighting change with a fixed light direction. It leaves
 alpha, depth, stock specular and reflections alone. Reserve PS t15 and b11
 during these model passes. No change to CPU replay meshes, water effects,
-shadow masks, reflection passes or the original game renderer.
+shadow masks or reflection passes.
+
+With ServerRenderer=1 and ServerUnits=0, leave hook_units and hook_models
+enabled and unit_filter on auto. The server reads the material table and
+suffixes from the active VFS on a worker. The compositor matches the original
+scene shader pair and diffuse texture identity. It replays only the matched
+indexed draw with the same vertex shader, bones and instance range. No server
+unit placement, animation or combat is enabled. Deploy server.exe and
+shell_composite.dll together. Look for "native unit normals: loaded" and
+"native unit normals: first match" in the compositor log. A loaded material
+alone does not prove a draw matched.
+
+Native transport has a 64 MiB budget for the table and uncompressed DDS
+payloads as stored (block compression is preserved), up to 256 entries.
+Textures sharing a content identity should use the same normal map.
+Custom shaders and unrecognised diffuse textures keep their original drawing.
 
 Run c5r_units_test_normal_maps for the WARP tests of both UV layouts.
 

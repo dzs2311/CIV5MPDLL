@@ -3608,6 +3608,8 @@ bool HostStart(const HostConfig& cfg, std::string& why)
 			return StartRefused(cfg, why);   // ticket 0600
 		}
 	}
+    // Native unit materials need the database copy, never the unit feed.
+    if(!g_units) SrvFeed::SetModelDatabaseWanted(true);
 	SetState(*h, VPFS_STARTING);
 	h->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	h->thread = h->stop ? CreateThread(nullptr, 8 * 1024 * 1024, ThreadProc, h, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr) : nullptr;
