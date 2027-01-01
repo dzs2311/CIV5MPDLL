@@ -236,7 +236,7 @@ inline std::shared_ptr<const BridgePlacer> GetBridgePlacer()
 // (the bridge axis) lies on the section's normal, and its local X scaled so the three-arch span (22.506 at scale 1)
 // spans the water width. Z stays the EXE's; the bridge ends are meant to sit in the ground. The scale is clamped
 // (0.55..1.35) so a taper/end section cannot collapse the bridge. No section within 48 units: rows unchanged.
-struct GreatRiverFacilitySection { float cx = 0, cy = 0, nx = 1, ny = 0, leftHalf = 0, rightHalf = 0; };
+struct GreatRiverFacilitySection { float cx = 0, cy = 0, nx = 1, ny = 0, leftHalf = 0, rightHalf = 0, surfaceZ = 0; };
 // Invert the height grid's axial transform at the original (pre-fit) bridge centre.
 struct RiverPlotGrid
 {
@@ -259,7 +259,7 @@ struct GreatRiverFacilityPlaceResult
 {
 	bool moved = false;
 	bool noSection = false;
-	float scaleX = 1.0f, yawDeg = 0, shift = 0, distance = 0, width = 0, targetX = 0, targetY = 0;
+	float scaleX = 1.0f, yawDeg = 0, shift = 0, distance = 0, width = 0, targetX = 0, targetY = 0, surfaceZ = 0;
 	float rows[16] = {};
 };
 class GreatRiverFacilityPlacer
@@ -317,7 +317,7 @@ public:
 		// the bank-to-bank midpoint (left = +normal, right = -normal)
 		const float off = (bs->leftHalf - bs->rightHalf) * 0.5f;
 		const float tx = bs->cx + bs->nx * off, ty = bs->cy + bs->ny * off;
-		r.targetX = tx; r.targetY = ty;
+		r.targetX = tx; r.targetY = ty; r.surfaceZ = bs->surfaceZ;
 		const float yaw = (float)std::atan2((double)bs->ny, (double)bs->nx);
 		const float c = (float)std::cos(yaw), s = (float)std::sin(yaw);
 		r.yawDeg = yaw * 180.0f / 3.14159265358979323846f;

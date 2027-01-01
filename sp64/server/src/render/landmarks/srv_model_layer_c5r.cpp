@@ -285,6 +285,12 @@ public:
 		std::vector<c5m::DbRow> fishRows;
 		const bool fishing=ferry && m_db.query("SELECT ID FROM Improvements WHERE Type='IMPROVEMENT_SPGR_FISHING'",fishRows,&e) && !fishRows.empty();
 		if(fishing) ports.insert(ports.end(),fishFiles.begin(),fishFiles.end());
+		const bool dams=o.greatriverFacilities && m_facilityFiles.count("spgr_dam0.gr2");
+        const char* damFiles[]={"spgr_dam0.gr2","spgr_dam0ruin.gr2","spgr_dam1.gr2","spgr_dam1ruin.gr2",
+            "spgr_dam2.gr2","spgr_dam2ruin.gr2","spgr_dam3.gr2","spgr_dam3ruin.gr2",
+            "spgr_damscaf0.gr2","spgr_damscaf1.gr2","spgr_damflow0.gr2","spgr_damflow1.gr2",
+            "spgr_damfoam0.gr2","spgr_damfoam1.gr2"};
+        if(dams) for(size_t i=2;i<m_dam.size();++i) if(i!=8) ports.emplace_back(damFiles[i]);
 		const bool canal=o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2");
 		const char* pieces[]={"spgr_canalastraight.gr2","spgr_canalabent.gr2","spgr_canalaend.gr2",
 							  "spgr_canalistraight.gr2","spgr_canalibent.gr2","spgr_canaliend.gr2",
@@ -336,6 +342,14 @@ public:
 		m_facilitiesOnly = o.greatriverFacilities && !o.landmarks;
 		m_citiesEnabled = o.cities;
 		m_houses = riverhouses::Houses();
+        m_dam.fill(-1);
+        if(dams) for(size_t i=0;i<m_dam.size();++i) {
+            const int f=m_lib.fileIndex(damFiles[i],1.f);
+            if(f>=0 && m_lib.files()[f].ok && m_lib.files()[f].layout.parts.size()==1) {
+                m_dam[i]=f;
+                m_facilityFiles.insert(damFiles[i]);
+            } else RNote("SPGR dam: missing or invalid %s",damFiles[i]);
+        }
 		m_canal.fill(-1);
 		spcanal::improvement().store(-1);
 		if(canal)
@@ -508,7 +522,8 @@ public:
 				continue;
 			if(!inScope(m_lib.files()[f]) && !m_houses.resources.count((int)f)
 			   // Private variants need GPU buffers but have no EXE tap key.
-			   && !(m_greatriverFacilities && std::find(m_canal.begin(),m_canal.end(),int(f))!=m_canal.end()))
+			   && !(m_greatriverFacilities && (std::find(m_canal.begin(),m_canal.end(),int(f))!=m_canal.end()
+			       || std::find(m_dam.begin(),m_dam.end(),int(f))!=m_dam.end())))
 				continue;
 			// [Renderer] ServerGreatRiverFacilities: the facility switch owns the SPGR_* files. With ServerLandmarks = 1
 			// and ServerGreatRiverFacilities = 0 the full landmark layer takes every other landmark and leaves the
@@ -705,6 +720,7 @@ public:
 		if(m_greatriverFacilities)
 		{
 			placeGreatRiverFacilities(s, houseWidths);
+            placeDams(s);
 			placeCanals(s);
 		}
 		checkMissed(f, s);   // ticket 0789: the residual flash of the frame drawn before this tap
@@ -1457,6 +1473,57 @@ private:
         }
     }
 
+	bool damAnchor(const DrawItem& d) const
+    {
+        return d.material==Material::Instanced &&
+            (int(d.file)==m_dam[0] || int(d.file)==m_dam[1] || int(d.file)==m_dam[8]);
+    }
+    void placeDams(ModelScene& s)
+    {
+        if(m_dam[0]<0 || std::none_of(s.items.begin(),s.items.end(),[&](const DrawItem& d){return damAnchor(d);})) return;
+        const auto pl=srvextras::GetGreatRiverFacilityPlacer();
+        if(!pl) return;
+        std::vector<DrawItem> out;
+        out.reserve(s.items.size());
+        for(const auto& item:s.items) {
+            if(!damAnchor(item)) {out.push_back(item);continue;}
+            for(uint32_t i=0;i<item.instanceCount;++i) {
+                const size_t at=item.instRow+4u*i;
+                if(at+3>=s.rows.size()) break;
+                const Float4 o=s.rows[at+3];
+                float in[16]={1,0,0,0,0,1,0,0,0,0,1,0,o.x,o.y,o.z,o.w};
+                const auto r=pl->place(in);
+                if(!r.moved || !std::isfinite(r.surfaceZ)) continue;
+                int art=-1,era=-1,slot=0;
+                const int plot=pl->grid.plot(o.x,o.y);
+                SrvFeed::PlotRecord record{};
+                if(plot>=0 && SrvFeed::RiverStyle(uint32_t(plot),art,era,&record) && m_riverEra.count(era))
+                    slot=(std::min)(3,(std::max)(0,m_riverEra.at(era)));
+                const bool work=int(item.file)==m_dam[8], ruin=int(item.file)==m_dam[1];
+                // Keep the spillways, scaffold and foam in the same local frame as the arch.
+                const float scale=(r.width+17.f)/32.f;
+                constexpr float depth=1.38f, height=1.55f;
+                auto emit=[&](int index,uint8_t motion=0) {
+                    const int f=m_dam[index];
+                    if(f<0 || !m_prepared[f]) return false;
+                    DrawItem d=item;d.file=uint32_t(f);d.part=0;d.instanceCount=1;
+                    d.instRow=uint32_t(s.rows.size());d.damMotion=motion;
+                    s.rows.push_back({r.rows[0]*scale/r.scaleX,r.rows[1]*scale/r.scaleX,0,0});
+                    s.rows.push_back({r.rows[4]*depth,r.rows[5]*depth,0,0});
+                    s.rows.push_back({0,0,height,0});
+                    s.rows.push_back({r.targetX,r.targetY,r.surfaceZ+(motion ? .15f : 0.f),o.w});
+                    out.push_back(d);return true;
+                };
+                const int state=(work||ruin)?1:0;
+                if(!emit(2*slot+state)) {slot=0;if(!emit(state)) continue;}
+                if(work) emit(8+slot/2);
+                else if(!ruin) {
+                    if(emit(10+slot/2,1)) emit(12+slot/2,2);
+                }
+            }
+        }
+        s.items.swap(out);
+    }
 	void placeCanals(ModelScene& s)
 	{
 		if(m_canal[0]<0 || spcanal::improvement().load()<0) return;
@@ -1553,7 +1620,7 @@ private:
 		{
 			if(it.material != Material::Instanced) continue;
 			if(it.file >= m_lib.files().size() || !IsFacilityFile(m_lib.files()[it.file])) continue;
-			if(int(it.file)==m_canal[0]) continue;
+			if(int(it.file)==m_canal[0] || damAnchor(it)) continue;
 			if(!done.insert(std::make_pair(it.instRow, it.instanceCount)).second) continue;
 			for(uint32_t k = 0; k < it.instanceCount; ++k)
 			{
@@ -1959,6 +2026,7 @@ private:
 	bool m_facilitiesOnly = false;         // landmark scope limited to Great River facilities
 	bool m_citiesEnabled = false;
 	riverhouses::Houses m_houses;
+    std::array<int,14> m_dam;
 	std::array<int,22> m_canal;
 	std::map<int,int> m_riverCulture, m_riverEra;
 	unsigned m_grHouseNotes = 0;

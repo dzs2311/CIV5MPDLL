@@ -1244,7 +1244,7 @@ void Scene::updateGreatRiver()
 					if (!std::isfinite(b.centre.x) || !std::isfinite(b.centre.y) || !std::isfinite(b.normal.x) ||
 					    !std::isfinite(b.normal.y)) continue;
 					sections.push_back(srvextras::GreatRiverFacilitySection{
-						b.centre.x, b.centre.y, b.normal.x, b.normal.y, b.leftHalf(), b.rightHalf()});
+						b.centre.x, b.centre.y, b.normal.x, b.normal.y, b.leftHalf(), b.rightHalf(), b.surfaceZ});
 				}
 			}
 			RNote("Great River: facility placement sections %zu (bridge axis = section normal, local X scaled by water width / %.3f)",

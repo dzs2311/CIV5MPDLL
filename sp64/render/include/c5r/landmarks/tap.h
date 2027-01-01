@@ -142,6 +142,7 @@ struct DrawItem {
     bool riverSmokeOnly = false; // One bank emitter per visible pillaged crossing.
     bool canalPillaged = false, canalSmoke = false;
     bool mirrored = false; // reverse winding for reflected canal bends
+    uint8_t damMotion = 0; // 1: spill sheets, 2: foam
     float ferryTravel = 0, ferryPeriod = 0; // first instance only
 };
 
