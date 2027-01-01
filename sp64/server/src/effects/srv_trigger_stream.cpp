@@ -395,11 +395,8 @@ bool TriggerStream::open(const TriggerStreamConfig& cfg, c5m::TableSource& db, s
 			effectsWhy_ = "the install's effect definitions: " + ew;
 		else
 		{
-			c5m::ResolvedEffect smoke;
-            c5m::Error smokeError;
-            pillageArt_=fxlib_.resolve(*cfg.provider,kPillageSmoke,c5m::FxSubstitutions{},smoke,&smokeError) &&
-                        smoke.complete();
-            names_.reset(new c5r::effects::EffectNames(fxlib_));
+			facilityArt_.clear();
+			names_.reset(new c5r::effects::EffectNames(fxlib_));
 			geo_->setNames(names_.get());
 			if(cfg.bones)
 				geo_->setBoneSource(cfg.provider, cfg.strings);
@@ -449,11 +446,20 @@ void TriggerStream::propsFrame(const c5r::units::FramePlan* plans, const bool* p
                                double nowMs, std::vector<std::string>& lines)
 {
     if(em_ && sec_) {
-        const bool route=sec_->routeSTaken()==VPTRIG_TAKEN_YES && routes_ && pillageArt_;
+        const bool route=sec_->routeSTaken()==VPTRIG_TAKEN_YES && routes_ && names_;
         const auto before=facilities_.live.size();
-        facilities_.sync(smokeMailbox(),*em_,nowMs,route);
+        facilities_.sync(facilityMailbox(),*em_,nowMs,route,[this](const std::string& name){
+            auto found=facilityArt_.find(name);
+            if(found!=facilityArt_.end()) return found->second;
+            c5m::ResolvedEffect effect;
+            c5m::Error error;
+            const bool ok=cfg_.provider && fxlib_.resolve(*cfg_.provider,name,c5m::FxSubstitutions{},effect,&error)
+                && effect.complete();
+            facilityArt_.emplace(name,ok);
+            return ok;
+        });
         if(before!=facilities_.live.size())
-            lines.push_back("Great River: native pillage smoke handles="+std::to_string(facilities_.live.size()));
+            lines.push_back("Great River: native facility effect handles="+std::to_string(facilities_.live.size()));
     }
 	if(!props_)
 		return;
@@ -645,8 +651,8 @@ bool TriggerStream::close(std::string& why)
 	why.clear();
 	bool ok = true;
     if(em_ && sec_) {
-        facilities_.sync(smokeMailbox(),*em_,0,false);
-        smokeMailbox().clear();
+        facilities_.sync(facilityMailbox(),*em_,0,false,[](const std::string&){return false;});
+        facilityMailbox().clear();
     }
 	if(sec_)
 		sec_->stop();

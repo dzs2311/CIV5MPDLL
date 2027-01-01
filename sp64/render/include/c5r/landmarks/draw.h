@@ -24,8 +24,7 @@
 #include "c5r/landmarks/tap.h"
 #include "c5r/status.h"
 #include "c5r/landmarks/river_motion.h"
-#include "c5r/landmarks/canal_fire.h"
-#include "c5r/landmarks/broken_span.h"
+
 
 namespace c5r { namespace gamefs { class GameFiles; } }
 
@@ -205,9 +204,8 @@ public:
 private:
     struct FileGpu {
         std::vector<river_motion::Strip> flags;
-        canal_fire::Fire fire;
-        canal_fire::Smoke smoke;
-        BrokenSpan broken, work;
+
+
         int64_t flagTick = -1;
         ID3D11Buffer* vb = nullptr;
         ID3D11Buffer* skinVb = nullptr;
@@ -231,14 +229,7 @@ private:
     ID3D11DepthStencilState* idDepth_ = nullptr;
     ID3D11BlendState* idBlend_ = nullptr;
     ID3D11SamplerState* samplers_[kPsSamplers] = {};
-    ID3D11GeometryShader* fireGs_=nullptr;
-    ID3D11BlendState* fireBlend_=nullptr;
-    ID3D11DepthStencilState* fireDepth_=nullptr;
-    ID3D11RasterizerState* fireRaster_=nullptr;
-    ID3D11PixelShader* smokePs_=nullptr;
-    ID3D11BlendState* smokeBlend_=nullptr;
-    ID3D11PixelShader* lampPs_=nullptr;
-    ID3D11PixelShader* firePs_=nullptr;
+
     std::map<int, ID3D11PixelShader*> idPs_;   // per material: matches its VS's output signature
     ID3D11Buffer* cb0_ = nullptr;              // material 3's per-draw world rows (256 B, dynamic)
     ID3D11Buffer* idCb_ = nullptr;             // the id program's item index (16 B, dynamic)

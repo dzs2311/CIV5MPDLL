@@ -1,4 +1,3 @@
-#include "c5r/landmarks/broken_span.h"
 #include <algorithm>
 #include <cctype>
 #include "c5r/landmarks/library.h"
@@ -32,11 +31,18 @@ int main(int argc,char** argv){
        if(!std::isfinite(d) || std::abs(d)<gap)return 16;
    }
    printf("%s native state %d OK\n",name.c_str(),native);
-   continue;
  }
- // One EXE batch, with no construction scaffold and no other damaged item.
+ // A plot event can precede the new native mesh. Never replace the tapped
+ // file or split its batch. FX are submitted separately from the draw list.
  for(int state:{1,3,2}) {
-   std::vector<ModelFile> files(1); files[0].gr2=name;
+   std::vector<ModelFile> files(3);
+   files[0].gr2=name;
+   const std::string base=name.substr(0,native==2?name.size()-4:name.rfind('_'));
+   for(int k:{1,2}) {
+     files[k].gr2=base+(k==1?"_work.gr2":"_ruin.gr2");
+     files[k].ok=true;
+     files[k].layout=l;
+   }
    srvmodels::riverhouses::Houses houses;
    ModelScene scene; DrawItem parent{};parent.instanceCount=3;
    scene.items.push_back(parent);
@@ -44,48 +50,12 @@ int main(int argc,char** argv){
      scene.rows.push_back({1,0,0,0});scene.rows.push_back({0,1,0,0});
      scene.rows.push_back({0,0,1,0});scene.rows.push_back({float(j*64),0,0,1});
    }
-   houses.append(scene,files,{{0,{22,3,0,2,true}},{4,{22,3,0,state,true}},{8,{22,3,0,2,true}}},{true});
-   int working=0,damaged=0,smoke=0,whole=0;
-   for(auto& d:scene.items) {
-     if(d.riverSmokeOnly) ++smoke;
-     else if(d.workSpan) { if(d.instRow!=4 || d.instanceCount!=1 || d.brokenSpan)return 12; ++working; }
-     else if(d.brokenSpan) { if(d.instRow!=4 || d.instanceCount!=1)return 10; ++damaged; }
-     else whole+=int(d.instanceCount);
-   }
-   if(damaged!=(state==3) || smoke!=damaged || working!=(state==1) || whole+working+damaged!=3)return 11;
+   houses.append(scene,files,{{0,{22,3,0,2,true}},{4,{22,3,0,state,true}},{8,{22,3,0,2,true}}},std::vector<bool>(files.size(),true));
+   if(scene.items.size()!=1 || scene.rows.size()!=12)return 11;
+   const auto& d=scene.items.front();
+   if(d.file!=0 || d.instRow!=0 || d.instanceCount!=3)return 18;
  }
- BrokenSpan span;
- auto dst=b.vertices;
- if(!BrokenSpan::supported(name))return 5;
- span.build(l,b,dst);
- if(span.count==0 || span.count%3 || span.first*20!=b.vertices.size() ||
-    !std::equal(b.vertices.begin(),b.vertices.end(),dst.begin()))return 6;
- bool left=false,right=false;
- for(size_t j=span.first;j<span.first+span.count;++j) {
-    uint16_t xy[2]; std::memcpy(xy,dst.data()+j*20,4);
-    float x=DirectX::PackedVector::XMConvertHalfToFloat(xy[0])-.13f*DirectX::PackedVector::XMConvertHalfToFloat(xy[1]);
-    if(std::abs(x)<3.19f)return 7;
-    if(j%3==span.first%3) { left|=x<0;right|=x>0; }
-    else { uint16_t prev[2];std::memcpy(prev,dst.data()+(j-1)*20,4);
-        if(x*(DirectX::PackedVector::XMConvertHalfToFloat(prev[0])-.13f*DirectX::PackedVector::XMConvertHalfToFloat(prev[1]))<0)return 8; }
+ printf("%s mixed states OK\n",name.c_str());
  }
- if(!left||!right)return 9;
- BrokenSpan work;
- auto before=dst;
- work.build(l,b,dst,true);
- if(!work.count || work.count%3 || work.first*20!=before.size() ||
-    !std::equal(before.begin(),before.end(),dst.begin()))return 13;
- for(size_t j=work.first;j<work.first+work.count;++j) {
-   uint16_t x;std::memcpy(&x,dst.data()+j*20,2);
-   if(std::abs(DirectX::PackedVector::XMConvertHalfToFloat(x))<4.8f)return 14;
- }
- float low=1000,high=-1000;
- for(size_t j=0;j<b.vertices.size();j+=20) {
-   uint16_t x;std::memcpy(&x,b.vertices.data()+j,2);
-   float a=DirectX::PackedVector::XMConvertHalfToFloat(x);
-   low=(std::min)(a,low);high=(std::max)(a,high);
- }
- printf("%s %.1f..%.1f %zu parts %zu bytes\n",name.c_str(),low,high,l.parts.size(),b.vertices.size());
- }
- return (argc==9 || argc==19)?0:4;
+ return (argc==9 || argc==19 || argc==28)?0:4;
 }

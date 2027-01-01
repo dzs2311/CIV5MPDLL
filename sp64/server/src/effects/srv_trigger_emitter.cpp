@@ -1163,10 +1163,10 @@ uint32_t TriggerEmitter::propStart(int32_t player, int32_t unit, int32_t figure,
 
 // Noncombat records use the normal handle/generation pair, without a unit
 // identity or an animation clip. The install supplies the effect's own scale.
-uint32_t TriggerEmitter::facilitySmoke(const float pos[3])
+uint32_t TriggerEmitter::facilityEffect(const std::string& event,const float pos[3])
 {
     const float q[]={0,0,0,1};
-    return persistentStart(-1,-1,-1,kPillageSmoke,pos,q,1.f,1000,-1,0);
+    return persistentStart(-1,-1,-1,event,pos,q,1.f,1000,-1,0);
 }
 
 uint32_t TriggerEmitter::persistentStart(int32_t player,int32_t unit,int32_t figure,const std::string& name,

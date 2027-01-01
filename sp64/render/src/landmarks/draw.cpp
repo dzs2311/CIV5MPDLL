@@ -344,13 +344,12 @@ namespace {
 
 // The id program: its input mirrors the VS's output signature (as terrainreplay's id_ps, render/tools/terrainreplay),
 // its output the item index from b13.
-Status idProgram(ID3D11Device* dev, const std::vector<uint8_t>& vs, ID3D11PixelShader** out, ID3D11GeometryShader** fire=nullptr,bool lamp=false,bool smoke=false) {
+Status idProgram(ID3D11Device* dev, const std::vector<uint8_t>& vs, ID3D11PixelShader** out) {
     ID3D11ShaderReflection* r = nullptr;
     if (FAILED(D3DReflect(vs.data(), vs.size(), IID_ID3D11ShaderReflection, reinterpret_cast<void**>(&r))))
         return Status::fail(Err::Device, "D3DReflect of a BuildingShader VS");
     D3D11_SHADER_DESC sd = {};
     r->GetDesc(&sd);
-    std::string position;
     std::string src = "cbuffer IdCb : register(b13) { uint g_id; };\nstruct In {\n";
     for (UINT i = 0; i < sd.OutputParameters; ++i) {
         D3D11_SIGNATURE_PARAMETER_DESC p = {};
@@ -369,54 +368,12 @@ Status idProgram(ID3D11Device* dev, const std::vector<uint8_t>& vs, ID3D11PixelS
         std::string sem = p.SemanticName;
         std::string up = sem;
         for (char& ch : up) ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
-        if(up=="SV_POSITION") position="v"+std::to_string(i);
         if (up.compare(0, 3, "SV_") != 0) sem += std::to_string(p.SemanticIndex);
         src += std::string("  ") + (std::strcmp(typ, "float") ? "nointerpolation " : "") + typ +
                (width > 1 ? std::to_string(width) : std::string()) + " v" + std::to_string(i) + " : " + sem + ";\n";
     }
     r->Release();
-    if (fire) {
-        if(position.empty()) return Status::fail(Err::Device,"missing landmark position");
-        const std::string varying="struct Particle { float4 p:SV_Position; float2 uv:TEXCOORD0; nointerpolation float spark:TEXCOORD1; };";
-        std::string gs=src+"};"+varying+"\n#define POS "+position+R"(
-[maxvertexcount(4)]
-void main(triangle In v[3],uint id:SV_PrimitiveID,inout TriangleStream<Particle> stream) {
-    float4 c=v[0].POS;
-    if(c.w<=0) return;
-    float2 size=abs(float2(v[1].POS.x-c.x*v[1].POS.w/c.w,v[2].POS.y-c.y*v[2].POS.w/c.w));
-    [unroll] for(uint j=0;j<4;++j) {
-        Particle o;
-        o.uv=float2((j&1)?1:-1,(j&2)?1:-1);
-        o.p=c;
-        o.p.xy+=o.uv*size;
-        o.spark=(id%24>=20)?1:0;
-        stream.Append(o);
-    }
-})";
-        ID3DBlob* binary=nullptr;
-        if(FAILED(D3DCompile(gs.data(),gs.size(),"canal_particle",nullptr,nullptr,"main","gs_5_0",0,0,&binary,nullptr)))
-            return Status::fail(Err::Device,"compiling canal particle GS");
-        HRESULT made=dev->CreateGeometryShader(binary->GetBufferPointer(),binary->GetBufferSize(),nullptr,fire);
-        binary->Release();
-        if(FAILED(made)) return Status::fail(Err::Device,"creating canal particle GS");
-        src=varying+R"(
-float4 main(Particle i):SV_Target {
-    float r=saturate(1-dot(i.uv,i.uv));
-    float intensity=r*r;
-    float3 color=lerp(float3(1,.075,.004),float3(1,.57,.065),intensity);
-    return float4(color,intensity*lerp(.34,.89,i.spark));
-})";
-    }
-    else if(smoke) src=R"(
-struct Particle { float4 p:SV_Position; float2 uv:TEXCOORD0; nointerpolation float spark:TEXCOORD1; };
-float4 main(Particle i):SV_Target {
-    float2 q=i.uv;
-    float r=saturate(1-dot(q,q));
-    float cloud=r*r*(.84+.16*sin(6*q.x+3*q.y)*cos(7*q.y-4*q.x));
-    return float4(lerp(float3(.068,.065,.063),float3(.013,.012,.011),r),cloud*.32);
-})";
-    else if(lamp) src += "};\nfloat4 main(In i):SV_Target {return float4(1,.62,.19,.94);}";
-    else src += "};\nuint main(In i) : SV_Target { return g_id; }\n";
+    src += "};\nuint main(In i) : SV_Target { return g_id; }\n";
     ID3DBlob* code = nullptr;
     ID3DBlob* err = nullptr;
     const HRESULT hr = D3DCompile(src.data(), src.size(), "id_ps", nullptr, nullptr, "main", "ps_5_0",
@@ -569,27 +526,6 @@ Status ModelRenderer::init(ID3D11Device* dev, BuildingPrograms& programs, ModelL
         return Status::fail(Err::Device, "creating the id states");
     for (Material m : {Material::Single, Material::Instanced, Material::Blocks, Material::Skinned})
         C5R_TRY(idProgram(dev, *programs.vsBytes(m), &idPs_[static_cast<int>(m)]));
-    // Optional effect: a shader failure must not disable the landmark layer.
-    (void)idProgram(dev,*programs.vsBytes(Material::Instanced),&lampPs_,nullptr,true);
-    if(idProgram(dev,*programs.vsBytes(Material::Instanced),&firePs_,&fireGs_).ok()) {
-        auto state=captureStates(Material::Instanced,DrawPass::Scene);
-        state.depth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
-        state.raster.CullMode=D3D11_CULL_NONE;
-        auto& rt=state.blend.RenderTarget[0];
-        rt.BlendEnable=TRUE;
-        rt.SrcBlend=D3D11_BLEND_SRC_ALPHA;
-        rt.DestBlend=D3D11_BLEND_ONE;
-        rt.BlendOp=D3D11_BLEND_OP_ADD;
-        rt.SrcBlendAlpha=D3D11_BLEND_ZERO;
-        rt.DestBlendAlpha=D3D11_BLEND_ONE;
-        rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
-        dev->CreateBlendState(&state.blend,&fireBlend_);
-        rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
-        dev->CreateBlendState(&state.blend,&smokeBlend_);
-        (void)idProgram(dev,*programs.vsBytes(Material::Instanced),&smokePs_,nullptr,false,true);
-        dev->CreateDepthStencilState(&state.depth,&fireDepth_);
-        dev->CreateRasterizerState(&state.raster,&fireRaster_);
-    }
     // Great River facility shadow mask: material 4 pass 1's states (depth off, scaled overwrite, front faces culled as the
     // stock unit mask pass) and a 22-row cb1 (rows 0-3 ShadowMatrix0, rows 4-21 the tapped constant).
     {
@@ -637,7 +573,7 @@ void ModelRenderer::release() {
     depth_.clear();
     raster_.clear();
     idPs_.clear();
-    rel(smokePs_); rel(smokeBlend_); rel(lampPs_); rel(firePs_); rel(fireGs_); rel(fireDepth_); rel(fireBlend_); rel(fireRaster_);
+
     rel(idDepth_);
     rel(idBlend_);
     rel(maskRaster_);
@@ -695,27 +631,10 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
         s = makeBuffer(dev_, b->indices.data(), b->indices.size(), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, &g.ib);
         if (s.ok() && lib_->files()[file].layout.form == VertexForm::Half20)
             g.flags = river_motion::flags(lib_->files()[file].gr2, b->vertices);
-        std::vector<uint8_t> adjusted;
-        const auto& model=lib_->files()[file];
-        if(s.ok() && model.layout.form==VertexForm::Half20 && model.gr2.find("spgr_canal")==0) {
-            adjusted=b->vertices;
-            if(!g.fire.prepare(model.gr2,adjusted)) adjusted=b->vertices;
-            g.smoke.prepare(model.gr2,adjusted);
-        } else if(s.ok() && model.layout.form==VertexForm::Half20 && model.gr2.find("spgr_")==0) {
-            adjusted=b->vertices;
-            g.smoke.bank(adjusted);
-            // Only older packs need generated spans.
-            if(BrokenSpan::supported(model.gr2) &&
-               (lib_->fileIndex(model.gr2.substr(0,model.gr2.size()-4)+"_work.gr2",1.f)<0 ||
-                lib_->fileIndex(model.gr2.substr(0,model.gr2.size()-4)+"_ruin.gr2",1.f)<0)) {
-                g.broken.build(model.layout,*b,adjusted);
-                g.work.build(model.layout,*b,adjusted,true);
-            }
-        }
-        const auto& vb=adjusted.empty()?b->vertices:adjusted;
+        const auto& vb=b->vertices;
         if (s.ok() && !vb.empty())
             s = makeBuffer(dev_, vb.data(), vb.size(), D3D11_BIND_VERTEX_BUFFER,
-                           g.flags.empty() && adjusted.empty() ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT, &g.vb);
+                           g.flags.empty() ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT, &g.vb);
         if (s.ok() && !b->skinnedVertices.empty())
             s = makeBuffer(dev_, b->skinnedVertices.data(), b->skinnedVertices.size(), D3D11_BIND_VERTEX_BUFFER,
                            D3D11_USAGE_IMMUTABLE, &g.skinVb);
@@ -1181,45 +1100,7 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             const UINT strides[2] = {stride0, 64};
             const UINT offs[2] = {0, it.instRow * 16u};
             b.vertexBuffers(ctx, 2, vbs, strides, offs);
-            if(it.workSpan && g->work.count)
-                ctx->DrawInstanced(g->work.count,it.instanceCount,g->work.first,0);
-            else if(it.brokenSpan && g->broken.count)
-                ctx->DrawInstanced(g->broken.count,it.instanceCount,g->broken.first,0);
-            else if(!it.riverSmokeOnly) ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
-            auto& fire=g->fire;
-            auto& smoke=g->smoke;
-            const bool damaged=it.canalPillaged;
-            const bool pane=!damaged && fire.lamp;
-            const bool active=damaged ? (it.canalSmoke && !smoke.vertices.empty()) : !fire.vertices.empty();
-            auto* effectPs=damaged?smokePs_:(pane?lampPs_:firePs_);
-            auto* effectBlend=damaged?smokeBlend_:fireBlend_;
-            if(!ids && active && effectPs && (pane || fireGs_) && fireDepth_ && fireRaster_ &&
-               effectBlend && view.riverSeconds>=0 && m==Material::Instanced) {
-                const auto tick=static_cast<int64_t>(view.riverSeconds*30);
-                auto& previous=damaged?smoke.tick:fire.tick;
-                const auto& vertices=damaged?smoke.vertices:fire.vertices;
-                const UINT first=damaged?smoke.first:fire.first;
-                if(!pane && tick!=previous) {
-                    previous=tick;
-                    if(damaged) smoke.animate(view.riverSeconds);
-                    else fire.animate(view.riverSeconds);
-                    const UINT start=first*20;
-                    D3D11_BOX box={start,0,0,start+UINT(vertices.size()),1,1};
-                    ctx->UpdateSubresource(g->vb,0,&box,vertices.data(),0,0);
-                }
-                ctx->GSSetShader(pane?nullptr:fireGs_,nullptr,0);
-                ctx->OMSetBlendState(effectBlend,nullptr,0xffffffffu);
-                ctx->OMSetDepthStencilState(fireDepth_,0);
-                ctx->RSSetState(fireRaster_);
-                ctx->PSSetShader(effectPs,nullptr,0);
-                ctx->DrawInstanced(UINT(vertices.size()/20),it.instanceCount,first,0);
-                ctx->GSSetShader(nullptr,nullptr,0);
-                ctx->OMSetBlendState(blend_[sk],nullptr,0xffffffffu);
-                ctx->OMSetDepthStencilState(depth_[sk],0);
-                ctx->RSSetState(raster_[it.mirrored?-1-sk:sk]);
-                ctx->PSSetShader(ps,nullptr,0);
-                calls+=11;
-            }
+            ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
             ++calls;
         }
         if (!ids) ++rep.drawn;
@@ -1432,7 +1313,7 @@ Status ModelRenderer::drawFacilityMask(ID3D11DeviceContext* ctx, const ModelScen
         if (it.target != target || it.material != Material::Instanced || !it.instanceCount) continue;
         if (it.file >= lib_->files().size() || it.part >= lib_->files()[it.file].layout.parts.size()) continue;
         const ModelFile& mf = lib_->files()[it.file];
-        if (!isFacility(mf.gr2) || it.riverSmokeOnly) continue;
+        if (!isFacility(mf.gr2)) continue;
         ++rep.items;
         auto skip = [&](const char* why) {
             ++rep.skipped;
@@ -1504,11 +1385,7 @@ Status ModelRenderer::drawFacilityMask(ID3D11DeviceContext* ctx, const ModelScen
         const UINT offs[2] = {0, it.instRow * 16u};
         ctx->IASetVertexBuffers(0, 2, vbs, strides, offs);
         ctx->IASetIndexBuffer(g->ib, mf.layout.indexBytes == 4 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
-        if(it.workSpan && g->work.count)
-            ctx->DrawInstanced(g->work.count,it.instanceCount,g->work.first,0);
-        else if(it.brokenSpan && g->broken.count)
-            ctx->DrawInstanced(g->broken.count,it.instanceCount,g->broken.first,0);
-        else ctx->DrawIndexedInstanced(part.key.indexCount, it.instanceCount, part.key.firstIndex, part.key.baseVertex, 0);
+        ctx->DrawIndexedInstanced(part.key.indexCount, it.instanceCount, part.key.firstIndex, part.key.baseVertex, 0);
         ++rep.drawn;
         rep.instances += it.instanceCount;
     }

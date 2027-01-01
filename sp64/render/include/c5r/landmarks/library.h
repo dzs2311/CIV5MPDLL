@@ -222,6 +222,9 @@ public:
     // refused is not an error: its ModelFile has ok = false and a problem, and its parts hold no keys.
     Status load(const gamefs::GameFiles& files, c5m::TableSource& db, const cities::ArtCatalogue& art,
                 const std::vector<std::string>& extraPieces = {});
+    Status landmarkInfo(const ModelFile& model,c5m::FileInfo& info) const {
+        return readFile(model.gr2,info,nullptr);
+    }
     bool loaded() const { return loaded_; }
 
     const std::vector<ModelFile>& files() const { return files_; }

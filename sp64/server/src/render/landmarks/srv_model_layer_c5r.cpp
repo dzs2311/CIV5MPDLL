@@ -51,7 +51,7 @@
 #include "c5r/landmarks/tap.h"
 #include "srv_river_houses.h"
 #include "srv_canal_layout.h"
-#include "effects/srv_facility_effects.h"
+#include "effects/srv_landmark_triggers.h"
 #include "feed/srv_feed.h"
 #include "c5r/cities/catalogue.h"
 #include "c5r/gamefs/gamefiles.h"
@@ -291,7 +291,7 @@ public:
             "spgr_damscaf0.gr2","spgr_damscaf1.gr2","spgr_damflow0.gr2","spgr_damflow1.gr2",
             "spgr_damfoam0.gr2","spgr_damfoam1.gr2"};
         if(dams) for(size_t i=2;i<m_dam.size();++i) if(i!=8) ports.emplace_back(damFiles[i]);
-		const bool canal=o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2");
+        const bool canal=o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2");
 		const char* pieces[]={"spgr_canalastraight.gr2","spgr_canalabent.gr2","spgr_canalaend.gr2",
 							  "spgr_canalistraight.gr2","spgr_canalibent.gr2","spgr_canaliend.gr2",
 			"spgr_canalworkastraight.gr2",
@@ -350,7 +350,7 @@ public:
                 m_facilityFiles.insert(damFiles[i]);
             } else RNote("SPGR dam: missing or invalid %s",damFiles[i]);
         }
-		m_canal.fill(-1);
+        m_canal.fill(-1);
 		spcanal::improvement().store(-1);
 		if(canal)
 		{
@@ -429,6 +429,7 @@ public:
 			      m_houses.docks[0],m_houses.docks[1],m_houses.docks[2],m_houses.docks[3],o.cities ? 1 : 0);
 		}
 		m_greatriverFacilities = o.greatriverFacilities;
+        loadLandmarkFx();
 		m_landmarksOnly = o.landmarks && !o.greatriverFacilities;
 		RNote("models: scope: cities=%d landmarks=%d greatriver_facilities=%d; Great River facilities are %s (marker %s); "
 		      "other landmarks are %s",
@@ -719,9 +720,10 @@ public:
 		riverhouses::Poses houseWidths;
 		if(m_greatriverFacilities)
 		{
-			placeGreatRiverFacilities(s, houseWidths);
-            placeDams(s);
+			m_artPoints.clear();
+            placeGreatRiverFacilities(s, houseWidths);
 			placeCanals(s);
+            placeDams(s);
 		}
 		checkMissed(f, s);   // ticket 0789: the residual flash of the frame drawn before this tap
 		// ticket 0789: the keys this tap DROPPED (the offline stand-in for the published sets, R5), and the classes it
@@ -761,7 +763,7 @@ public:
 				      (unsigned)houseWidths.size(), (unsigned)(s.items.size()-before), m_citiesEnabled ? 1 : 0);
 			}
 		}
-        if(m_greatriverFacilities) collectSmoke(s);
+        if(m_greatriverFacilities) publishLandmarkFx();
 		// ticket 0709 / 0789: per pass (0 scene, 1 reflection with the store), every instance the tap holds on the pass's
 		// target (any flag) and its main camera
 		for(int p = 0; p < 2; ++p)
@@ -1067,7 +1069,7 @@ public:
 	}
 	void clearScene() override
 	{
-		if(m_greatriverFacilities) srveffects::smokeMailbox().clear();
+		if(m_greatriverFacilities) srveffects::facilityMailbox().clear();
 		m_scene = ModelScene();
 		m_tapRows.clear();
 		m_haveScene = false;
@@ -1444,33 +1446,73 @@ private:
 	}
 
 	// Expand each visible anchor in the tapped pass into the body and up to two mouths.
-    void collectSmoke(ModelScene& s)
+    std::map<uint32_t,std::vector<srveffects::Attachment>> m_landmarkFx;
+    std::map<srveffects::FacilityKey,srveffects::FacilityPoint> m_artPoints;
+
+    void loadLandmarkFx()
     {
-        auto& box=srveffects::smokeMailbox();
-        std::lock_guard<std::mutex> guard(box.lock);
-        box.wanted.clear();
-        ++box.serial;
-        const int target=TargetOf(s,0);
-        for(auto& d:s.items) {
-            if(!d.canalSmoke || d.file>=m_lib.files().size() || size_t(d.instRow)+3>=s.rows.size()) continue;
-            c5r::landmarks::canal_fire::Smoke anchors;
-            if(d.riverSmokeOnly) anchors.vents[0]={0,0,1.3f};
-            else if(!anchors.anchors(m_lib.files()[d.file].gr2)) continue;
-            const Float4* a=&s.rows[d.instRow];
-            // The fallback draws both vents together. Never layer it over
-            // a partially accepted pair when the native effect budget fills.
-            bool accepted=false;
-            for(int i=0;i<(d.riverSmokeOnly?1:2);++i) {
-                const auto p=anchors.vents[i];
-                srveffects::SmokePoint point={{a[3].x+p.x*a[0].x+p.y*a[1].x+p.z*a[2].x,
-                    a[3].y+p.x*a[0].y+p.y*a[1].y+p.z*a[2].y,
-                    a[3].z+p.x*a[0].z+p.y*a[1].z+p.z*a[2].z}};
-                const auto key=srveffects::smokeKey(point);
-                if(int(d.target)==target) box.wanted[key]=point;
-                if(box.accepted.count(key)) accepted=true;
+        m_landmarkFx.clear();
+        if(!m_greatriverFacilities) return;
+        auto read=[&](const std::string& name,std::vector<uint8_t>& bytes){
+            return m_files.read(c5m::basename_lower(name),bytes).ok();
+        };
+        auto load=[&](uint32_t index,const std::string& name,unsigned mask) {
+            const auto& file=m_lib.files()[index];
+            if(!file.ok || !IsFacilityFile(file)) return;
+            std::vector<uint8_t> xml;
+            c5m::FxsAsset asset;
+            c5m::Error err;
+            if(!read(name,xml) ||
+               !c5m::parse_fxsxml(reinterpret_cast<const char*>(xml.data()),xml.size(),asset,&err) ||
+               c5m::basename_lower(asset.mesh)!=file.gr2 || asset.timed_triggers.empty()) return;
+            c5m::FileInfo info;
+            if(!m_lib.landmarkInfo(file,info).ok()) return;
+            auto points=srveffects::attachments(asset,info,file.scale,mask,read);
+            RNote("models: %s static effect attachments=%u",name.c_str(),unsigned(points.size()));
+            if(points.empty()) return;
+            auto& dst=m_landmarkFx[index];
+            dst.insert(dst.end(),points.begin(),points.end());
+        };
+        std::set<uint32_t> registered;
+        for(const auto& m:m_lib.models()) {
+            if(m.file<0 || m.rows.empty() || m.animated) continue;
+            registered.insert(m.file);
+            unsigned mask=0;
+            for(auto row:m.rows) {
+                const auto& state=m_lib.landmarkRows()[row].row.state;
+                if(state=="UnderConstruction") mask|=2;
+                if(state=="Constructed") mask|=4;
+                if(state=="Pillaged") mask|=8;
+                if(state=="Any" || state.empty()) mask|=14;
             }
-            if(accepted) d.canalSmoke=false;
+            load(m.file,m.name,mask);
         }
+        // Variants selected after the landmark tap have no database row.
+        // Their adjacent asset must reference the actual selected mesh.
+        for(uint32_t i=0;i<m_lib.files().size();++i) {
+            const auto& file=m_lib.files()[i];
+            if(registered.count(i) || !IsFacilityFile(file)) continue;
+            load(i,file.gr2.substr(0,file.gr2.rfind('.'))+".fxsxml",14);
+        }
+    }
+
+    void placeLandmarkFx(uint32_t file,const Float4* rows,int state)
+    {
+        auto it=m_landmarkFx.find(file);
+        if(it==m_landmarkFx.end() || state<1 || state>3) return;
+        for(const auto& fx:it->second) {
+            if(!(fx.states&(1u<<state))) continue;
+            const auto point=fx.world(rows);
+            m_artPoints[srveffects::facilityKey(point,fx.event)]=point;
+        }
+    }
+
+    void publishLandmarkFx()
+    {
+        auto& box=srveffects::facilityMailbox();
+        std::lock_guard<std::mutex> guard(box.lock);
+        box.wanted.swap(m_artPoints);
+        ++box.serial;
     }
 
 	bool damAnchor(const DrawItem& d) const
@@ -1512,6 +1554,8 @@ private:
                     s.rows.push_back({r.rows[4]*depth,r.rows[5]*depth,0,0});
                     s.rows.push_back({0,0,height,0});
                     s.rows.push_back({r.targetX,r.targetY,r.surfaceZ+(motion ? .15f : 0.f),o.w});
+                    if((record.fow&2) && int(item.target)==TargetOf(s,0))
+                        placeLandmarkFx(d.file,&s.rows[d.instRow],work?1:ruin?3:2);
                     out.push_back(d);return true;
                 };
                 const int state=(work||ruin)?1:0;
@@ -1524,7 +1568,7 @@ private:
         }
         s.items.swap(out);
     }
-	void placeCanals(ModelScene& s)
+    void placeCanals(ModelScene& s)
 	{
 		if(m_canal[0]<0 || spcanal::improvement().load()<0) return;
 		const auto layout=std::atomic_load(&spcanal::current());
@@ -1554,9 +1598,8 @@ private:
 				SrvFeed::PlotRecord record{};
 				const bool modern=SrvFeed::RiverStyle(uint32_t(plot),art,era,&record) &&
 					m_riverEra.count(era) && m_riverEra.at(era)>=2;
-				d.canalPillaged=spcanal::damaged(record.improvement,spcanal::improvement().load(),
+				const bool pillaged=spcanal::damaged(record.improvement,spcanal::improvement().load(),
 					record.flags,record.improvementState,record.fow);
-				d.canalSmoke=d.canalPillaged && (record.fow&2);
 				// Retain the tapped wrap copy, but discard the EXE's random rotation.
 				const int row=plot/layout->grid.w;
 				const float cx=layout->grid.ox+(plot%layout->grid.w-(row>>1))*layout->grid.xx+row*layout->grid.yx;
@@ -1568,9 +1611,9 @@ private:
 					if(len<.0001f) continue;
 					d.mirrored=pose.width<0;
 					const int base=pose.shape+(modern?3:0);
-                    const bool work=!d.canalPillaged && record.improvement==spcanal::improvement().load()
+                    const bool work=!pillaged && record.improvement==spcanal::improvement().load()
                         && (record.fow&1) && record.improvementState==1;
-                    const int variant=base+(work?6:d.canalPillaged?12:0);
+                    const int variant=base+(work?6:pillaged?12:0);
                     const int scaffold=18+(modern?2:0)+pose.shape;
                     const bool addScaffold=work && pose.shape<2;
                     const bool available=ready(variant) && (!addScaffold || ready(scaffold));
@@ -1581,6 +1624,8 @@ private:
 					s.rows.push_back({-pose.ay*pose.width/len,pose.ax*pose.width/len,pose.dy,0});
 					s.rows.push_back({0,0,pose.height,0});
 					s.rows.push_back({pose.x+wrap,pose.y,pose.z,o.w});
+                    if((record.fow&2) && int(item.target)==TargetOf(s,0))
+                        placeLandmarkFx(d.file,&s.rows[d.instRow],work?1:pillaged?3:2);
                     out.push_back(d);
                     if(available && addScaffold) {
                         auto frame=d;
@@ -1651,9 +1696,10 @@ private:
 					Float4& f = s.rows[at + (size_t)j];
 					f.x = r.rows[4 * j]; f.y = r.rows[4 * j + 1]; f.z = r.rows[4 * j + 2]; f.w = r.rows[4 * j + 3];
 				}
-				if(const auto* bridge=riverhouses::bridge(m_lib.files()[it.file].gr2))
+				const auto* bridge=riverhouses::bridge(m_lib.files()[it.file].gr2);
+                if(bridge || m_landmarkFx.count(it.file))
 				{
-					riverhouses::Pose pose{r.width,3,bridge->defaultEra};
+					riverhouses::Pose pose{r.width,3,bridge?bridge->defaultEra:0};
 					int art=-1, era=-1;
 					const int plot=pl->grid.plot(in[12],in[13]);
 					SrvFeed::PlotRecord record{};
@@ -1671,7 +1717,9 @@ private:
 					// Native landmark states already select the corresponding GR2.
                     const int modelState=riverhouses::crossingState(m_lib.files()[it.file].gr2);
                     if(modelState!=2) pose.state=modelState;
-                    houseWidths[(uint32_t)at]=pose;
+                    if(pose.visible && int(it.target)==TargetOf(s,0))
+                        placeLandmarkFx(it.file,&s.rows[at],pose.state);
+                    if(bridge) houseWidths[(uint32_t)at]=pose;
 				}
 				m_grMoved++;
 				m_grMaxShift = (std::max)(m_grMaxShift, r.shift);
@@ -2026,10 +2074,10 @@ private:
 	bool m_facilitiesOnly = false;         // landmark scope limited to Great River facilities
 	bool m_citiesEnabled = false;
 	riverhouses::Houses m_houses;
-    std::array<int,14> m_dam;
-	std::array<int,22> m_canal;
+	std::array<int,14> m_dam;
+    std::array<int,22> m_canal;
 	std::map<int,int> m_riverCulture, m_riverEra;
-	unsigned m_grHouseNotes = 0;
+    unsigned m_grHouseNotes = 0;
 	bool m_greatriverFacilities = false;   // ID47: the marked facilities are placed and cast the server shadow
 	bool m_landmarksOnly = false;          // ServerLandmarks = 1, ID47 = 0: all landmarks except the marked facilities
 	// [Renderer] ServerGreatRiverFacilities: the explicit marker (SP_GreatRiverFacilities.Model); when the table is

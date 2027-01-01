@@ -329,20 +329,6 @@ struct Houses
 				// Keep houses square, even where the placer stretches the bridge.
 				// Leave the central approach and the stockade's wider palisades clear.
 				const Pose pose=width==widths.end()?Pose{0,3,0}:width->second;
-				if(pose.visible && (fishing?fishing:pose.state)==3)
-				{
-					// Use one unscaled local frame at the bank, independent of the
-					// marker scale, bridge stretch and number of tapped mesh parts.
-					DrawItem smoke=parent;
-					smoke.riverSmokeOnly=smoke.canalSmoke=smoke.canalPillaged=true;
-					smoke.instanceCount=1;
-					smoke.instRow=uint32_t(s.rows.size());
-					const float u=-pose.width*.5f, v=fishing?-3.f:type->edge*.5f;
-					s.rows.push_back({x,y,0,0}); s.rows.push_back({-y,x,0,0});
-					s.rows.push_back({0,0,1,0});
-					s.rows.push_back({origin.x+x*u-y*v,origin.y+y*u+x*v,origin.z,origin.w});
-					s.items.push_back(smoke);
-				}
 				if(fishing)
 				{
 					appendFishing(s,item,pose,origin,x,y,fishing,prepared);
@@ -446,47 +432,8 @@ struct Houses
 			}
 		}
 		s.items.erase(std::remove_if(s.items.begin(),s.items.end(),[&](const DrawItem& d){
-			return !d.riverSmokeOnly && d.file<files.size() && fishingState(files[d.file])!=0;
+			return d.file<files.size() && fishingState(files[d.file])!=0;
 		}),s.items.end());
-		// Split mixed batches only after placing bank scenery.
-        if(std::none_of(widths.begin(),widths.end(),[](const auto& p){return p.second.state==1 || p.second.state==3;})) return;
-        std::vector<DrawItem> result;
-		result.reserve(s.items.size());
-		for(const auto& d:s.items)
-		{
-			const auto* b=d.file<files.size()?bridge(files[d.file].gr2):nullptr;
-			if(!b || b->ferry || crossingState(files[d.file].gr2)!=2 || d.material!=Material::Instanced || d.riverSmokeOnly)
-			{
-				result.push_back(d);
-				continue;
-			}
-			// A batch can contain both finished and unfinished bridges.
-			uint32_t start=0;
-			auto keep=[&](uint32_t end){
-				if(end<=start) return;
-				auto copy=d;
-				copy.instRow+=4*start;
-				copy.instanceCount=end-start;
-				result.push_back(copy);
-			};
-			for(uint32_t k=0;k<d.instanceCount;++k)
-			{
-				const uint32_t at=d.instRow+4*k;
-				const auto pose=widths.find(at);
-				if(pose==widths.end()) continue;
-                if(pose->second.state!=1 && pose->second.state!=3) continue;
-                keep(k);
-                start=k+1;
-                auto span=d;
-                span.instRow=at;
-                span.instanceCount=1;
-                span.brokenSpan=pose->second.state==3;
-                span.workSpan=pose->second.state==1;
-                result.push_back(span);
-			}
-			keep(d.instanceCount);
-		}
-		s.items.swap(result);
 	}
 };
 }}

@@ -138,9 +138,6 @@ struct DrawItem {
     uint32_t vsCb1 = kNoConst, psCb1 = kNoConst;
     uint64_t env[3] = {0, 0, 0};
     uint32_t tapDraw = 0;            // the TapFrame draw it came from (the harness's per-object compare)
-    bool brokenSpan = false, workSpan = false;
-    bool riverSmokeOnly = false; // One bank emitter per visible pillaged crossing.
-    bool canalPillaged = false, canalSmoke = false;
     bool mirrored = false; // reverse winding for reflected canal bends
     uint8_t damMotion = 0; // 1: spill sheets, 2: foam
     float ferryTravel = 0, ferryPeriod = 0; // first instance only

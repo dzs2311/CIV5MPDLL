@@ -549,7 +549,7 @@ public:
 	// of a later frame is written before it). propStart takes a new handle from the emitter's own (one handle space per
 	// generation) with FOLLOWS; 0 when refused (no frame yet, inside a frame, no name, the sink dropped it: route S not
 	// taken, R3). Move and stop: false when the sink dropped the record. Counted in kinds, propRefused.
-    uint32_t facilitySmoke(const float pos[3]);
+    uint32_t facilityEffect(const std::string& event,const float pos[3]);
 	uint32_t propStart(int32_t player, int32_t unit, int32_t figure, const std::string& name, const float pos[3],
 	                   const float orient[4], float scale, int32_t ec, int32_t trigger, float clipTime);
 	bool propMove(uint32_t handle, int32_t player, int32_t unit, int32_t figure, const float pos[3], const float orient[4]);

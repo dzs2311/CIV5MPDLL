@@ -194,7 +194,7 @@ private:
 	// 0795: the prop route (its own poser: the props' members' clips, not the fights')
 	std::unique_ptr<c5r::effects::BonePoser> propPoser_;
 	std::unique_ptr<PoserBones> propBones_;
-	bool pillageArt_=false;
+	std::map<std::string,bool> facilityArt_;
 	FacilityEffects facilities_;
 	std::unique_ptr<WalkEffects> props_;
 	std::string propsWhy_;
