@@ -1311,6 +1311,14 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
     // buffer 26 = Water+0x34 = view 0's block (the wrap views use 0x134..0x136) [L 3601 +0x34 = 0x1A, C 0x739AE0], so
     // the EXE draws its rivers in view 0 only, not in the map-wrap copies.
     if (o.rivers && (p.river.hasMesh() || p.riverExtra.hasMesh())) {
+        if (o.estuaryCopy && o.estuaryView && o.current && o.ocean && rtv) {
+            ID3D11Resource* src = nullptr;
+            rtv->GetResource(&src);
+            ctx->OMSetRenderTargets(0, nullptr, nullptr);
+            ctx->CopyResource(o.estuaryCopy, src);
+            src->Release();
+            ctx->PSSetShaderResources(22, 1, &o.estuaryView);
+        }
         RiverShared sh;
         for (uint32_t i = 0; i < 14; ++i) sh.srv[i] = p.given[i] ? p.given[i] : p.own[i];
         for (uint32_t i = 0; i < 13; ++i) sh.samplers[i] = p.samp[i];

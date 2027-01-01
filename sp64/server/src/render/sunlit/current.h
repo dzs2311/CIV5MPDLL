@@ -44,9 +44,11 @@ struct Current {
     // The unified mesh also carries thin rivers, junction patches and canals.
     // Take only whole triangles belonging to the same generated main stem.
     bool upload(ID3D11Device* dev,const c5r::water::Mesh& mesh,bool thin=false) {
-        const auto& ranges=thin?mesh.thin:mesh.stems;
+        // Classify by triangle. Weld fans and split tip vertices are outside
+        // both original ranges. The canal uses its own indexed draw and mask.
+        const auto& ranges=mesh.stems;
         error=thin?"no stream":"no main stem";
-        if(mesh.stride!=32 || mesh.indexFormat!=DXGI_FORMAT_R32_UINT || ranges.empty()) return false;
+        if(mesh.stride!=32 || mesh.indexFormat!=DXGI_FORMAT_R32_UINT || (!thin && ranges.empty())) return false;
         std::vector<size_t> owner(mesh.vb.size()/32,0);
         for(size_t k=0;k<ranges.size();++k) {
             const auto& span=ranges[k];
@@ -54,14 +56,18 @@ struct Current {
             for(size_t i=span.begin;i<span.end;++i) owner[i]=k+1;
         }
         std::vector<uint8_t> data;
-        for(size_t i=0;i+12<=mesh.ib.size();i+=12) {
+        const size_t end=mesh.canalLast && !mesh.draws.empty()
+            ? size_t(mesh.draws.back().startIndex)*4 : mesh.ib.size();
+        if(end>mesh.ib.size() || end%12) return false;
+        for(size_t i=0;i+12<=end;i+=12) {
             uint32_t tri[3];
             memcpy(tri,mesh.ib.data()+i,12);
             if(tri[0]>=owner.size()||tri[1]>=owner.size()||tri[2]>=owner.size()) return false;
             const size_t stem=owner[tri[0]];
             const auto& cut=mesh.clippedStemIndices;
-            const bool clipped=!thin && i/4>=cut.begin && i/4+3<=cut.end;
-            if(!clipped && (!stem || stem!=owner[tri[1]] || stem!=owner[tri[2]])) continue;
+            const bool clipped= i/4>=cut.begin && i/4+3<=cut.end;
+            const bool main=clipped || (stem && stem==owner[tri[1]] && stem==owner[tri[2]]);
+            if(main==thin) continue;
             for(auto index:tri){
                 const auto* a=mesh.vb.data()+size_t(index)*32;
                 data.insert(data.end(),a,a+32);

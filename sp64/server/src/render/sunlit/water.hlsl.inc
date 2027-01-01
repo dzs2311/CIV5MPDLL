@@ -8,6 +8,13 @@ cbuffer Water:register(b1){
  float4 reserved[8];
  float4 camera;
 }
+cbuffer Basin:register(b3){float4 gridR5,axesR5[256],sizesR5[256];}
+Texture2D<float4> fieldR5:register(t21);
+uint localOutlet(float2 p){
+ float2 uvR5=(p-gridR5.xy)*gridR5.zw;
+ uint w,h;fieldR5.GetDimensions(w,h);
+ return (uint)round(fieldR5.Load(int3(floor(uvR5*float2(w,h)),0)).a*255);
+}
 cbuffer Local:register(b2){float4 originScale; float4 params;float4 modes;}
 Texture2D<float4> fieldMap:register(t14);
 Texture2D rock:register(t15),sand:register(t16),waves:register(t0);
@@ -41,8 +48,18 @@ float4 ps(V v):SV_Target{
  float2 mapUV=mul(float4(v.p,1),overlay).xy*float2(.5,-.5)+.5;
  float4 fog=visibility.SampleLevel(clampMap,mapUV,0);
  float mark=markings.SampleLevel(clampMap,mapUV,0).a;
- // Leave the stock draw untouched outside fully visible, unmarked water.
- clip(min(fog.x,fog.z)-.995);
+
+ // Feather material inside the visibility boundary. Never extend into hidden water.
+ // Mask centres: visible=101, explored=100, undiscovered=010 (RGB).
+ float seen=fog.x;
+ clip(seen-.001);
+ float2 px=abs(ddx(mapUV))+abs(ddy(mapUV));
+ float2 hStep=float2(px.x,0)*10;
+ float2 vStep=float2(0,px.y)*10;
+ float4 nearby=(visibility.SampleLevel(clampMap,mapUV+hStep,0)+visibility.SampleLevel(clampMap,mapUV-hStep,0)
+               +visibility.SampleLevel(clampMap,mapUV+vStep,0)+visibility.SampleLevel(clampMap,mapUV-vStep,0))*.25;
+ float visibleMix=smoothstep(.03,.96,seen)*smoothstep(.05,.96,nearby.x);
+ float sight=smoothstep(.02,.98,.68*fog.z+.32*nearby.z);
  clip(min(min(mapUV.x,mapUV.y),min(1-mapUV.x,1-mapUV.y)));
  clip(level.x-height(v.p.xy)-.03);
  float2 p=v.p.xy;float t=eye.w;
@@ -60,7 +77,7 @@ float4 ps(V v):SV_Target{
  float2 c=waves.Sample(repeatMap,p.yx/26+t*float2(.018,.022)).rg-.5;
  float2 longWave=float2(sin(.12*u.x+.07*u.y+t*.84),sin(.17*u.y-.05*p.x+t*1.07));
  float2 slope=(a*.46+float2(.8*b.x-.6*b.y,.6*b.x+.8*b.y)*.38+c.yx*.17+longWave*.024)*options.y;
- slope*=1-.54*lake;
+ slope*=1-.69*lake;
  float3 N=normalize(float3(slope,1)),look=normalize(eye.xyz-v.p);
  float3 R=reflect(-look,N);
  float fres=.025+.52*pow(1-saturate(dot(N,look)),4);
@@ -137,9 +154,14 @@ float4 ps(V v):SV_Target{
      body=lerp(float3(.011,.265,.282),offshore,deep);
    }
    body=lerp(body,lerp(float3(.091,.276,.218),float3(.023,.141,.146),smoothstep(1,10,optical)),lake);
+   float cold=smoothstep(330,1980,abs(p.y));
+   body=lerp(body,body*float3(.86,.92,1.18),cold*.53);
+   float green=n(p*.009+float2(.13,.52));
+   body=lerp(body,lerp(float3(.045,.18,.122),float3(.017,.117,.137),green),lake*.48);
+   trans*=1-.21*lake;
    float mixing=saturate(plume*(.82+.34*n(p*.055+float2(.09,-.04)*t)+.38*slope.x));
-   body=lerp(body,float3(.027,.158,.147),mixing*.78);
-   trans*=1-.38*mixing;
+   body=lerp(body,float3(.027,.158,.147),mixing*.24);
+   trans*=1-.18*mixing;
    sea=lerp(body,bed,trans)*(.92+.16*patch+.75*dot(slope,float2(-.61,.75)));
    if(options.x>7.5){
      float shallow=1-smoothstep(3,14,optical);
@@ -171,14 +193,38 @@ float4 ps(V v):SV_Target{
    }
    float white=saturate(foam*(1-.94*lake)*(1-.67*plume)+wash*(1-.59*lake))*smoothstep(0,.42,depth);
    // The baked field includes every outlet. Break up the mixing front in motion.
-   float discharge=saturate(plume*(1.23+.31*(n(p*.083+t*.072)-.5)+.43*slope.y));
-   float3 jade=float3(.038,.182,.171)*(1+.74*dot(slope,float2(-.54,.84)));
-   col=lerp(col,jade,discharge*.94);
-   white*=1-smoothstep(.04,.59,plume);
+
+uint idR5=localOutlet(p);
+ float4 outlet=axesR5[idR5],shape=sizesR5[idR5];
+ float2 deltaM=p-outlet.xy;
+float alongM=dot(deltaM,outlet.zw);
+float acrossM=dot(deltaM,float2(-outlet.w,outlet.z));
+float widthM=max(5.,13.3*shape.x);
+float spreadM=max(0.,alongM);
+float curlM=n(float2(alongM*.045-t*.12,acrossM*.089));
+float bendM=(curlM-.5)*(1.6+.22*spreadM)+.13*spreadM*sin(alongM*.061);
+float lateralM=abs(acrossM+bendM)/(widthM+.41*spreadM);
+float centerM=exp(-1.32*lateralM*lateralM);
+float featherM=n(p*.123-outlet.zw*t*.14);
+float mixM=(1-smoothstep(2.,49.,spreadM+14*(curlM-.5)+7*(featherM-.5)))*smoothstep(-39.,-6.,alongM);
+float3 estuary=lerp(float3(.103,.252,.209),float3(.039,.163,.153),centerM);
+estuary+=float3(.041,.052,.034)*(featherM-.5);
+   // A spreading, meandering plume lets the wave field and seabed show through.
+   float fanM=exp(-1.16*lateralM*lateralM);
+   float driftM=n(float2(alongM*.068-t*.14,acrossM*.26)+curlM);
+   float fadeM=smoothstep(-31.,-9.,alongM)*(1-smoothstep(-3.,64.,alongM+13*(curlM-.5)+6*(featherM-.5)));
+   float discharge=(idR5>0 ? modes.z : 0)*fadeM*fanM*(.82+.18*driftM);
+   white*=1-smoothstep(.035,.54,discharge);
+   estuary*=1+.58*dot(slope,float2(-.54,.84));
+   float3 scattered=estuary+.10*max(col-float3(.12,.25,.21),0.);
+   col=lerp(col,scattered,.85*discharge);
    col=lerp(col,float3(.83,.91,.98),white);
    alpha=max(alpha,white);
  }
 
- return float4(col,alpha*max(modes.x,lake)*.93*(1-saturate(mark*2)));
+ // Keep the material continuous while retaining the explored-area dimming.
+ float luminance=dot(col,float3(.2126,.7152,.0722));
+ col=lerp(lerp(col,luminance.xxx,.27)*.63,col,sight);
+ return float4(col,alpha*max(modes.x,lake)*.93*visibleMix*(1-saturate(mark*2)));
 }
 )sunlit"

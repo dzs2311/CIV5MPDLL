@@ -9,6 +9,29 @@ struct Sample {
   int plot;
   float edge = 0, offshore = 0, join = 1, stage = 0;
 };
+// Distance inside the current shoreline, in grid steps. Dry vertices have
+// zero head even at steep cuts, so depth alone cannot soften those edges.
+inline void shoreDistance(const std::vector<Sample> &cells, int side,
+                          std::vector<float> &distance) {
+  const int n = side * side;
+  distance.resize(n);
+  for (int i = 0; i < n; ++i) {
+    const auto &c = cells[i];
+    if (c.stage <= 0 || c.plot < 0 || i < side || i >= n - side ||
+        i % side == 0 || i % side == side - 1) {
+      distance[i] = 0;
+      continue;
+    }
+    distance[i] = (std::min)({10.f, distance[i - 1] + 1, distance[i - side] + 1,
+                              distance[i - side - 1] + 1.4142f,
+                              distance[i - side + 1] + 1.4142f});
+  }
+  for (int i = n - side - 1; i >= side; --i)
+    if (distance[i] > 0)
+      distance[i] = (std::min)(
+          {distance[i], distance[i + 1] + 1, distance[i + side] + 1,
+           distance[i + side - 1] + 1.4142f, distance[i + side + 1] + 1.4142f});
+}
 // Rebuild the connected water surface from active channel samples. Each
 // step loses head, so distant floodplain cells cannot inherit a crest through
 // a dry saddle. Offshore samples can receive sediment but never feed land.
@@ -52,6 +75,10 @@ inline void spreadCrest(std::vector<Sample> &cells, int side,
           if (a.offshore && !b.offshore)
             continue;
           int step = b.offshore ? (std::max)(3, loss) : loss;
+          // Climbing a bank costs more than following a low channel.
+          if (!b.offshore && b.ground > 0 && b.ground > a.ground)
+            step += (std::min)(
+                6, int(12.f * (b.ground - (std::max)(a.ground, 0.f))));
           if (dx && dy) {
             // A diagonal must have a passable corner. Do not leak across a
             // one-cell dyke or let offshore silt turn back onto land.

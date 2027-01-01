@@ -1311,7 +1311,7 @@ void Scene::updateGreatRiver()
             const auto& path=plan.paths[pi];
             const auto& sections=plan.sections[pi];
             if(sections.size()<2) continue;
-            if(unifiedRivers && path.waterPriority==3 && pi<plan.ribbonStartByPath.size()) {
+            if(unifiedRivers && (path.waterPriority==2 || path.waterPriority==3) && pi<plan.ribbonStartByPath.size()) {
                 size_t first=plan.ribbonStartByPath[pi],end=generatedVertices;
                 for(size_t j=pi+1;j<plan.ribbonStartByPath.size();++j)
                     if(plan.ribbonStartByPath[j]!=size_t(-1)){end=plan.ribbonStartByPath[j];break;}

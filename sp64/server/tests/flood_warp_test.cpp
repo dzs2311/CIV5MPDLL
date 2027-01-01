@@ -114,7 +114,13 @@ int main() {
          int(active.load()));
   CHECK(wet == 0 && field == 0 && fringe == 0 && blue == 0 &&
         active); // permanent river stays clear
-  clock += 13000;
+  CHECK(SPFloodLabV1(36036, 36036, 1, 0, 0) == 2402);
+  int bankPixels = draw(0, 1);
+  printf("wet material pixels=%d\n", bankPixels);
+  CHECK(bankPixels > 0 && blue == 0);
+  CHECK(SPFloodLabV1(36036, 36036, 0, 0, 0) == 2400);
+  CHECK(draw(0, 1) == 0);
+  clock += 20000;
   CHECK(draw(0, 1) == 0 && !active);
   CHECK(draw(200, 1) > 0 && draw(0, 1) == 0 && active);
   reset();
@@ -169,6 +175,23 @@ int main() {
   CHECK(draw(0, 1) == 0);
   reset();
   mud = 70;
+  // The two-tile slider limits the source reach. Floodwater can pass
+  // 128 units from the cursor, but cannot touch the allocation boundary.
+  CHECK(draw(250, 1) > 0);
+  int beyond = 0;
+  for (size_t i = 0; i < pass->surface.size(); ++i) {
+    const auto &c = pass->surface[i];
+    if (c.stage <= 0)
+      continue;
+    int x = int(i) % pass->gridSide, y = int(i) / pass->gridSide;
+    CHECK(x > 1 && y > 1 && x < pass->gridSide - 2 && y < pass->gridSide - 2);
+    float dx = c.x - pass->center[0], dy = c.y - pass->center[1];
+    if (dx * dx + dy * dy > 128 * 128 && c.stage > c.threshold + .15f &&
+        c.edge > 3)
+      ++beyond;
+  }
+  printf("connected samples beyond former circle=%d\n", beyond);
+  CHECK(beyond > 0);
   states[36] = c5r::fow::PlotState::Unexplored;
   int hidden = draw(200, 2);
   printf("pixels low=%d high=%d off=%d hidden=%d\n", low, high, off, hidden);

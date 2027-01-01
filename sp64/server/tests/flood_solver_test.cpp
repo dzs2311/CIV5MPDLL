@@ -5,6 +5,16 @@
 #include <cstdio>
 int main() {
   using namespace floodlab;
+  std::vector<Sample> shoreGrid(121, Sample{0, 0, .3f, .3f, 0});
+  for (auto &c : shoreGrid)
+    c.stage = 1.f;
+  std::vector<float> distances;
+  shoreDistance(shoreGrid, 11, distances);
+  assert(distances[60] == 5.f && distances[11] == 0.f);
+  shoreGrid[60].stage = 0;
+  shoreDistance(shoreGrid, 11, distances);
+  assert(distances[60] == 0 && distances[59] == 1 && distances[71] == 1);
+  assert(distances[48] > 1.4f && distances[72] < 1.42f && distances[72] > 1.4f);
   // Dry ridge, overtopping, drawdown, fog and one-way discharge.
   std::vector<Sample> plain(81, Sample{0, 0, .1f, .1f, 0});
   for (int y = 0; y < 9; ++y)

@@ -4,6 +4,7 @@
 #include "srv_canal_layout.h"
 #include "sunlit/layer.h"
 #include "sunlit/current.h"
+#include "sunlit/basin.h"
 #include <DirectXPackedVector.h>
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/shaders/shadersection.h"
@@ -137,6 +138,7 @@ struct C5rWaterModule : WaterModule
     const sunlit::Grid* terrain = nullptr; // Same lifetime as WaterScene::m_grid.
     bool masked = false;
     std::unique_ptr<sunlit::Current> current,streams;
+    sunlit::Basin basin;
     const cw::Mesh* mainMesh = nullptr; // WaterScene owns m_greatRiver, just like m_grid.
 	cw::WaveRenderer wr;   // issue 3609: the coast waves (3606's renderer, the EXE's WaveShader)
 	bool wavesOk = false;
@@ -216,6 +218,7 @@ struct C5rWaterModule : WaterModule
 c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh(s, m); }
     c5r::Status setExtraRiverMesh(const cw::Mesh& m) override {
         current.reset();
+        basin = sunlit::Basin{};
         mainMesh = nullptr;
         C5R_TRY(r.setExtraRiverMesh(m));
         mainMesh = &m;
@@ -270,7 +273,28 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
                 live.streams=&streams->layer;
             }
         }
+        if (ctx && mainMesh && (live.current || live.streams) && !basin.field) {
+            Microsoft::WRL::ComPtr<ID3D11Device> dev;
+            ctx->GetDevice(&dev);
+            if(!basin.bake(dev.Get(),*mainMesh)) {
+                basin = sunlit::Basin{};
+                RNote("R5: channel atlas unavailable; keeping stock water");
+                live.current=nullptr;
+                live.streams=nullptr;
+            }
+        }
+        const bool r5Bound=ctx && (live.current || live.streams || sunlit::state().load()!=sunlit::Stock);
+        if(r5Bound) {
+            ctx->PSSetConstantBuffers(3,1,basin.constants.GetAddressOf());
+            ctx->PSSetShaderResources(21,1,basin.field.GetAddressOf());
+        }
         auto result = drawWater(ctx,rtv,dsv,in,live,st);
+        if(r5Bound) {
+            ID3D11ShaderResourceView* none[2]={};
+            ID3D11Buffer* noBuffer=nullptr;
+            ctx->PSSetShaderResources(21,2,none);
+            ctx->PSSetConstantBuffers(3,1,&noBuffer);
+        }
         if(inland) {
             const bool waiting=!masked || !in.haveOverlayProjWrap || !terrain;
             const bool lakesReady=!mainMesh || mainMesh->lakes.empty() || live.layer;
@@ -315,6 +339,16 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
             sun->frame[4] = static_cast<float>(in.clock.seconds);
             ctx->UpdateSubresource(sun->cb.Get(),0,nullptr,sun->frame,0,0);
             live.layer = &sun->bindings;
+            if(ocean && live.ocean && live.current && basin.mouths && rtv) {
+                Microsoft::WRL::ComPtr<ID3D11Device> dev;
+                ctx->GetDevice(&dev);
+                if(basin.prepare(dev.Get(),rtv)) {
+                    live.estuaryCopy=basin.copy.Get();
+                    live.estuaryView=basin.sea.Get();
+                    const float timing[4]={static_cast<float>(in.clock.seconds),0,1,1};
+                    ctx->UpdateSubresource(current->clock.Get(),0,nullptr,timing,0,0);
+                }
+            }
         }
         auto result = r.draw(ctx, rtv, dsv, in, live, st);
         if(ocean) sunlit::state().compare_exchange_strong(mode, !result.ok() ? sunlit::Failed :
@@ -325,6 +359,7 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
 	{
         current.reset();
         streams.reset();
+        basin = sunlit::Basin{};
         mainMesh = nullptr;
 		wr.release();
 		r.release();

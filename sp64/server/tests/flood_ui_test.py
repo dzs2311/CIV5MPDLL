@@ -4,7 +4,7 @@ d.luaL_newstate.restype=c.c_void_p
 L=c.c_void_p(d.luaL_newstate())
 d.luaL_openlibs(L)
 d.lua_tolstring.restype=c.c_char_p
-root=p.Path('../GreatRiver/Build/SP Great River (v 1)/Lua')
+root=p.Path('../GreatRiver/SP Great River/Lua')
 ids=[e.get('ID') for e in et.parse(root/'SPGRFloodLab.xml').iter() if e.get('ID')]
 code="""
 Controls={}
@@ -14,12 +14,14 @@ for id in string.gmatch('%s','%%S+') do
  RegisterSliderCallback=function(self,f) self.slide=f end}
 end
 local water,riverMode=2400,2400
+local wetMode=2400
 local style=2400
 local fresh=2400
 Keys={W=87,F=70,R=82,L=76}
 UIManager={GetControl=function()return true end,GetShift=function()return true end}
 Game={IsGameMultiPlayer=function()return false end,GetActiveTeam=function()return 1 end,
  SPFloodLab=function(...) local x,y,op=...
+ if x==36036 then if op==1 then wetMode=2402 elseif op==0 then wetMode=2400 end return wetMode end
  if x==35035 then return 35035 end
  if x==32032 and y==32032 then
    if op==1 then style=2402 elseif op==0 then style=2400 end
@@ -65,15 +67,20 @@ input(5,87);togglePanel();Controls.Pick.click();assert(input(2))
 Controls.Rise.slide(.6);assert(sent[1]==10 and sent[2]==20 and sent[3]==150)
 Controls.FloodStyle.click();assert(style==2402 and sent[3]==150)
 Controls.FloodStyle.click();assert(style==2400 and sent[3]==150)
-Controls.Ocean.click();assert(water==2401 and sent[3]==150);water=2402;Controls.Preset2.click();tick(10);assert(sent[3]==200 and sent[4]==4)
-Controls.Pause.click();tick(8);assert(sent[3]==200)
+Controls.Ocean.click();assert(water==2401 and sent[3]==150);water=2402;Controls.Preset4.click();tick(10);assert(sent[3]==246 and sent[4]==4)
+Controls.Pause.click();tick(8);assert(sent[3]==246)
 cleared=false
 Controls.Pause.click();tick(12);assert(sent[3]==0 and sent[1]==10 and not cleared)
-Controls.Time.slide(.5);assert(sent[3]==200)
-Controls.Wave.click();assert(sent[5]==1000+(200*2201+1100)*101+95)
-Controls.Time.slide(.75);assert(sent[5]==1000+(200*2201+1650)*101+95)
+Controls.Time.slide(.5);assert(sent[3]==246)
+Controls.Wave.click();assert(sent[5]==1000+(246*2201+1100)*101+95)
+Controls.Time.slide(.75);assert(sent[5]==1000+(246*2201+1650)*101+95)
 Controls.Rise.slide(.5);assert(sent[5]==1000+(125*2201+1650)*101+95)
 Controls.Wave.click();assert(sent[5]==95)
+local packet=sent[5]
+Controls.AllWater.click()
+assert(wetMode==2402 and riverMode~=2400 and fresh~=2400 and water~=2400 and style==2402 and sent[5]==packet)
+Controls.AllWater.click()
+assert(wetMode==2400 and riverMode==2400 and fresh==2400 and water==2400 and style==2400 and sent[5]==packet)
 Controls.Close.click();assert(cleared and sent[3]==0 and Controls.Panel.hidden)
 """
 if d.luaL_loadstring(L,code.encode()) or d.lua_pcall(L,0,0,0):

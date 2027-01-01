@@ -369,6 +369,9 @@ struct Options {
     const RiverLayer* streams = nullptr;
     const RiverLayer* current = nullptr;
     bool wrapCopies = true;       // when the field wraps: views at -width and +width as the EXE's map-wrap views
+    // Optional pre-river scene colour, owned by the caller.
+    ID3D11Texture2D* estuaryCopy = nullptr;
+    ID3D11ShaderResourceView* estuaryView = nullptr;
 };
 
 struct FrameStats {
