@@ -136,6 +136,7 @@ struct UnitsOptions
 	                                     // its running fight named by its striker's weapon for a Sound; only with
 	                                     // triggerStrikerWeapon on; render_units_trigger_striker_melee, default 1, MC
 	                                     // #11607; sceneshot: the bundle's key, absent = false: no drawn pixel depends on it)
+	bool triggerProjectileChildScale = true;   // 5095: stock ProjectileEnd scale for NULL
 	bool triggerProjectilePose = true;   // ticket 5064 (rule A): RouteParams::projectilePose (a held projectile starts at
 	                                     // its bone's transform and its member's scale; a launcher without a heading
 	                                     // faces its target; render_units_projectile_pose, default 1; sceneshot: the

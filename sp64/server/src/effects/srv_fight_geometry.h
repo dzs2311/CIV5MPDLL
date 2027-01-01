@@ -72,6 +72,7 @@ public:
 	// 5064 (RouteParams::projectilePose): a launching figure whose motion gives no heading launches along the direction
 	// to its target, not along the tangent turned by yaw 0. False: the rule before 5064.
 	void setProjectilePose(bool on) { projectilePose_ = on; }
+	void setProjectileChildScale(bool on) { projectileChildScale_ = on; }   // 5095: NULL ProjectileChildEffectScale uses the stock 0.14
 
 	// Each frame, with the controller after its apply (its pose programs of this frame).
 	void beginFrame(const c5r::unitanim::Controller& c);
@@ -140,6 +141,7 @@ private:
 	c5r::effects::FlightRandom rng_;
 	GeometryCounters c_;
 	bool projectilePose_ = true;   // 5064
+	bool projectileChildScale_ = true;   // 5095: NULL ProjectileChildEffectScale uses the stock 0.14
 	bool lastYawKnown_ = true;     // 5064: the last frameOf's FigurePose::yaw_known
 };
 

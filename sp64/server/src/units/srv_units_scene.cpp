@@ -1288,6 +1288,7 @@ void UnitsHost::startDatabase(const std::wstring& db, uint32_t gen)
 			tc.strikerMelee = m_opt.triggerStrikerMelee;     // ticket 5055 (rule A): in effect only with strikerWeapon
 			tc.cityEra = m_opt.triggerCityEra;               // ticket 5058 (rule A)
 			tc.routes.projectilePose = m_opt.triggerProjectilePose;   // ticket 5064 (rule A)
+			tc.routes.projectileChildScale = m_opt.triggerProjectileChildScale;   // 5095: NULL ProjectileChildEffectScale uses the stock 0.14
 			tc.routes.cityVolley = m_opt.triggerCityVolley;           // ticket 0742 (rule A)
 			tc.props = m_opt.props;                                   // ticket 0795 (fallback B)
 			m_trig.reset(new srveffects::TriggerStream());

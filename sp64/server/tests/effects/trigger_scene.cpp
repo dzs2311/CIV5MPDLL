@@ -1445,7 +1445,7 @@ int main(int argc, char** argv)
 			fxnames->children(effect, tv, outSpec.children);
 			if(w)
 			{
-				outSpec.child_scale = w->child_scale;
+				outSpec.child_scale = c5r::effects::childScaleOf(*w, true);
 				std::string hn;
 				const NameResult r = w->hit_effect.empty() ? NameResult::NotDefined : fxnames->resolve(w->hit_effect, tv, hn);
 				if(r == NameResult::Exact || r == NameResult::Fallback)

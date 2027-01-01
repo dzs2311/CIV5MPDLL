@@ -313,6 +313,7 @@ int g_unitsTriggerStrikerMelee = 1;
 // size); unit-combat-server.md 18.39. Into every bundle's render_config; sceneshot replays a bundle without it with 0 (the
 // projectiles are the EXE's effects, no pixel of the server's).
 int g_unitsProjectilePose = 1;
+int g_unitsProjectileChildScale = 1;   // 5095: NULL ProjectileChildEffectScale uses the stock 0.14
 // ticket 0742 (rule A): render_units_city_volley (1 default: a city's volley flies from each shot's launch, so the
 // projectile travels its flight, at the city volley's scale, RouteParams::cityVolley | 0: the rule before 0742, the
 // flight planned at its landing with its start 0.6 s in the past, so it never travels, at scale 1);
@@ -831,6 +832,7 @@ SceneOptions SceneOpts(const HostConfig& c)
 	o.unitsOpt.triggerStrikerWeapon = g_unitsTriggerStrikerWeapon != 0;   // ticket 5052 (rule A)
 	o.unitsOpt.triggerTerrain = g_unitsTriggerTerrain != 0;               // ticket 5052 (rule A)
 	o.unitsOpt.triggerProjectilePose = g_unitsProjectilePose != 0;        // ticket 5064 (rule A)
+	o.unitsOpt.triggerProjectileChildScale = g_unitsProjectileChildScale != 0;   // 5095: NULL ProjectileChildEffectScale uses the stock 0.14
 	o.unitsOpt.triggerCityVolley = g_unitsCityVolley != 0;               // ticket 0742 (rule A)
 	o.unitsOpt.props = g_unitsProps != 0 && SrvOptions().HideTreadEffect() == 1;   // ticket 0795 (internal, default 0)
 	o.unitsOpt.triggerStrikerMelee = g_unitsTriggerStrikerMelee != 0;     // ticket 5055 (rule A)
@@ -958,6 +960,7 @@ std::map<std::string, std::string> RecorderRenderConfig(const HostConfig& c)
 	m["render_test_units_trigger_striker_weapon"] = std::to_string(g_unitsTriggerStrikerWeapon);   // ticket 5052 (rule A): default 1; absent = 0 in the player (no pixel depends on it)
 	m["render_test_units_trigger_terrain"] = std::to_string(g_unitsTriggerTerrain);   // ticket 5052 (rule A): default 1 (MC #11356); absent = 0 in the player (no pixel depends on it)
 	m["render_units_projectile_pose"] = std::to_string(g_unitsProjectilePose);   // ticket 5064 (rule A): default 1; absent = 0 in the player (the projectiles are the EXE's effects)
+	m["render_units_projectile_child_scale"] = std::to_string(g_unitsProjectileChildScale);   // 5095: NULL ProjectileChildEffectScale uses the stock 0.14
 	m["render_units_city_volley"] = std::to_string(g_unitsCityVolley);   // ticket 0742 (rule A): default 1; absent = 0 in the player (the projectiles are the EXE's effects)
 	m["render_units_props"] = std::to_string(g_unitsProps);   // ticket 0795: default 0 (internal); absent = 0 in the player (the props are the EXE's effects)
 	m["render_units_trigger_striker_melee"] = std::to_string(g_unitsTriggerStrikerMelee);   // ticket 5055 (rule A): default 1 (MC #11607); absent = 0 in the player (no pixel depends on it)
@@ -3051,6 +3054,7 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 	g_unitsTriggerStrikerWeapon = 1;  // ticket 5052 (rule A): default 1, MC #10847
 	g_unitsTriggerTerrain = 1;        // ticket 5052 (rule A): default 1, MC #11356
 	g_unitsProjectilePose = 1;        // ticket 5064 (rule A): default 1
+	g_unitsProjectileChildScale = 1;   // 5095: NULL ProjectileChildEffectScale uses the stock 0.14
 	g_unitsCityVolley = 1;            // ticket 0742 (rule A): default 1
 	g_unitsProps = 0;                 // ticket 0795: default 0 (internal)
 	g_unitsTriggerStrikerMelee = 1;   // ticket 5055 (rule A): default 1, MC #11607
@@ -3251,6 +3255,12 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		if(v != "1" && v != "0")
 			return bad("render_units_projectile_pose", v, "0 or 1");
 		g_unitsProjectilePose = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_projectile_child_scale")).empty())   // ticket 5095 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_projectile_child_scale", v, "0 or 1");
+		g_unitsProjectileChildScale = v == "1" ? 1 : 0;
 	}
 	if(!(v = get("render_units_city_volley")).empty())   // ticket 0742 (rule A)
 	{

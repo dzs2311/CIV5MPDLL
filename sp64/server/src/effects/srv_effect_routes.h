@@ -55,6 +55,7 @@ struct RouteParams
 	// identity orientation, scale 1, which drew every unit projectile about seven times stock's size).
 	// TriggerStreamConfig::routes; host key render_units_projectile_pose.
 	bool projectilePose = true;
+	bool projectileChildScale = true;   // 5095: NULL ProjectileChildEffectScale uses the stock 0.14
 	// Ticket 0742 (rule A; unit-combat-server.md 18.43): a city volley flies from each shot's LAUNCH (the core's
 	// CombatResult::launches, handed over by launches()), so the projectile travels its flight and lands with the core's
 	// landing; the landing's hit then adds no second flight. The projectile and its ProjectileEnd children fly at
