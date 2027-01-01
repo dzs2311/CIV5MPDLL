@@ -51,6 +51,7 @@
 #include "c5r/landmarks/tap.h"
 #include "srv_river_houses.h"
 #include "srv_canal_layout.h"
+#include "srv_reservoir.h"
 #include "effects/srv_landmark_triggers.h"
 #include "feed/srv_feed.h"
 #include "c5r/cities/catalogue.h"
@@ -343,6 +344,13 @@ public:
 		m_citiesEnabled = o.cities;
 		m_houses = riverhouses::Houses();
         m_dam.fill(-1);
+        spdam::improvement().store(-1);
+        if(dams) {
+            std::vector<c5m::DbRow> ids;
+            if(m_db.query("SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_DAM'",ids,&e)
+               && ids.size()==1 && ids[0].size()==1)
+                spdam::improvement().store(std::atoi(ids[0][0].text.c_str()));
+        }
         if(dams) for(size_t i=0;i<m_dam.size();++i) {
             const int f=m_lib.fileIndex(damFiles[i],1.f);
             if(f>=0 && m_lib.files()[f].ok && m_lib.files()[f].layout.parts.size()==1) {
@@ -1525,6 +1533,7 @@ private:
         if(m_dam[0]<0 || std::none_of(s.items.begin(),s.items.end(),[&](const DrawItem& d){return damAnchor(d);})) return;
         const auto pl=srvextras::GetGreatRiverFacilityPlacer();
         if(!pl) return;
+        const auto layout=std::atomic_load(&spdam::current());
         std::vector<DrawItem> out;
         out.reserve(s.items.size());
         for(const auto& item:s.items) {
@@ -1534,7 +1543,7 @@ private:
                 if(at+3>=s.rows.size()) break;
                 const Float4 o=s.rows[at+3];
                 float in[16]={1,0,0,0,0,1,0,0,0,0,1,0,o.x,o.y,o.z,o.w};
-                const auto r=pl->place(in);
+                auto r=pl->place(in);
                 if(!r.moved || !std::isfinite(r.surfaceZ)) continue;
                 int art=-1,era=-1,slot=0;
                 const int plot=pl->grid.plot(o.x,o.y);
@@ -1543,8 +1552,14 @@ private:
                     slot=(std::min)(3,(std::max)(0,m_riverEra.at(era)));
                 const bool work=int(item.file)==m_dam[8], ruin=int(item.file)==m_dam[1];
                 // Keep the spillways, scaffold and foam in the same local frame as the arch.
-                const float scale=(r.width+17.f)/32.f;
-                constexpr float depth=1.38f, height=1.55f;
+                float scale=(r.width+17.f)/32.f,depth=1.38f,height=1.55f;
+                if(layout && layout->count(plot)) {
+                    const auto& site=layout->at(plot);
+                    r.targetX=site.x; r.targetY=site.y; r.surfaceZ=site.z;
+                    r.scaleX=1; r.rows[0]=site.nx; r.rows[1]=site.ny;
+                    r.rows[4]=-site.ny; r.rows[5]=site.nx;
+                    scale=1.69f; depth=1.47f; height=2.22f;
+                }
                 auto emit=[&](int index,uint8_t motion=0) {
                     const int f=m_dam[index];
                     if(f<0 || !m_prepared[f]) return false;

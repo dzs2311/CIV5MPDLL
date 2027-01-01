@@ -302,7 +302,11 @@ inline void BuildBankDecals(const RiverPlan& plan, const SrvFeed::PlotRecord* re
 				const float grain = 0.48f*std::sin(cum[i]*0.61f + side) +
 				                    0.65f*std::sin(cum[i]*0.22f + 2.1f*side);
 				float outerR = (kBankDecalOuter + 1.7f*side*s.bend + grain) * s.scale * f;
-				outerR = (std::max)(outerR, innerR + 1.0f);
+				if(s.pool>0.f) {
+                    float half=side>0?s.leftHalf():s.rightHalf();
+                    outerR+=s.pool*(half+2.4f+grain-outerR);
+                }
+                outerR = (std::max)(outerR, innerR + 1.0f);
 				if (rp.frontWater || rp.backWater) {
 					float tm = 1.0f;
 					if (rp.frontWater) tm *= smooth01((cum[i] - mouthTaperStart) / kMouthTaperLen);

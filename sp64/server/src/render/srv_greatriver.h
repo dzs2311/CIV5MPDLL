@@ -353,6 +353,7 @@ struct BankSection {
 	// banks move independently so the channel is not a constant-width ribbon.
 	float leftFactor = 1.0f, rightFactor = 1.0f;
 	float bend = 0.0f; // positive when the left bank is inside the bend
+	float pool = 0.f; // blend after the final water mesh is mapped back to sections
 	float ribbonHalf() const { return kRibbonHalfWidth * scale; }
 	float leftHalf() const { return kRibbonHalfWidth * scale * leftFactor; }
 	float rightHalf() const { return kRibbonHalfWidth * scale * rightFactor; }
@@ -3379,8 +3380,13 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 				const int local=int(cell-cells.data());
 				if (local>=0 && local<int(terrains.size())) factor=TerrainBankFactor(terrains[local]);
 			}
-			const float baseL=(kBankReachMin+kBankReachScale*sections[i].leftHalf())*factor;
-			const float baseR=(kBankReachMin+kBankReachScale*sections[i].rightHalf())*factor;
+			// A wide reservoir should not excavate another full river width into the next tile.
+            auto reach=[&](float half){
+                float bank=kBankReachMin+kBankReachScale*half;
+                return (bank-sections[i].pool*(std::max)(0.f,bank-12.f))*factor;
+            };
+            const float baseL=reach(sections[i].leftHalf());
+			const float baseR=reach(sections[i].rightHalf());
 			return std::array<float,2>{baseL*(1.f+kBankBendSlope*bend),
 			                           baseR*(1.f-kBankBendSlope*bend)};
 		};
@@ -3403,7 +3409,8 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 				if (pi<plan.openingBanks.size() && j<plan.openingBanks[pi].size())
 					open = (std::max)(open,plan.openingBanks[pi][j][side]);
 				const float bend = (std::max)(-1.f,(std::min)(1.f,side ? -s.bend : s.bend));
-				return base*(1.f+.7f*bend)*(1.f-open);
+				const float shelf=1.f+s.pool*(.42f+.36f*std::sin(.29f*s.along+side*3.f));
+                return base*shelf*(1.f+.7f*bend)*(1.f-open);
 			};
 			for (int side=0;side<2;++side) {
 				segs.back().beachA[side]=beach(i,side);

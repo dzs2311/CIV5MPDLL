@@ -11,6 +11,7 @@
 #include "flood/pass.h"
 #include "sunlit/basins.h"
 #include "srv_canal_water.h"
+#include "srv_reservoir.h"
 #include "srv_greatriver_weld.h"         // runtime local weld: main + stock thin rivers in one mesh
 #include "srv_greatriver_decals.h"       // Great River bank decals
 #include "srv_greatriver_shore.h"        // lake-shore bank material
@@ -1120,6 +1121,7 @@ void Scene::updateGreatRiver()
 	const SrvFeed::PlotRecord* p = m_fow.plotTable(n, key);
 	if (m_fieldLoadSeq != m_greatRiverFieldSeq) {
 		spcanal::publish(nullptr);
+        spdam::publish(nullptr);
 		srvextras::PublishGreatRiverFacilitySections({});
 	}   // a new load: no placement until its river plan is solved
 	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX) return;
@@ -1127,7 +1129,8 @@ void Scene::updateGreatRiver()
 	const int canalId=spcanal::improvement().load();
 	const uint32_t canals=m_fow.tableWidth()*size_t(m_fow.tableHeight())==n
 		? greatriver::canalHash(p,int(m_fow.tableWidth()),int(m_fow.tableHeight()),m_grid.wrapX!=0,canalId) : 0;
-	const uint32_t mask = canals ^ greatriver::GreatRiverMaskHash(p, n, m_fow.tableWidth(), m_grid.wrapX);
+	const int damId=spdam::improvement().load();
+    const uint32_t mask = spdam::signature(p,n,damId) ^ canals ^ greatriver::GreatRiverMaskHash(p, n, m_fow.tableWidth(), m_grid.wrapX);
 	const uint32_t rillMask = greatriver::GreatRiverRillMaskHash(p, n);
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
 	const bool maskChanged = mask != m_greatRiverMask;
@@ -1183,7 +1186,25 @@ void Scene::updateGreatRiver()
 		std::vector<size_t> ribbonStarts;
 		greatriver::RiverPlan plan;
 		greatriver::BuildRiverPlan(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, plan, false);
-		greatriver::BuildMeshFromPlan(plan, mesh, &stockDocks, &mainStations, &connectors, &stems, &ribbonStarts);
+		auto reservoirs=std::make_shared<spdam::Layout>();
+        if(damId>=0 && size_t(m_fow.tableWidth())*m_fow.tableHeight()==n) {
+            const int w=int(m_fow.tableWidth());
+            const float period=m_grid.wrapX?c5r::arc::worldWidth(m_grid):0.f;
+            for(size_t i=0;i<n;++i) {
+                int state=spdam::state(p[i],damId);
+                if(!state || !greatriver::IsGreatRiver(p[i])) continue;
+                float xy[2];
+                c5r::arc::plotToWorldXY(m_grid,int(i)%w,int(i)/w,xy);
+                spdam::solve(plan,int(i),xy[0],xy[1],period,state,*reservoirs);
+            }
+            if(!reservoirs->empty()) {
+                for(size_t i=0;i<plan.paths.size();++i) if(plan.paths[i].waterPriority==0)
+                    plan.junctionBanks[i]=greatriver::JunctionBankWeights(plan.paths[i],plan.sections[i],plan.paths);
+                RNote("Great River: solved %u dam sites",unsigned(reservoirs->size()));
+            }
+        }
+        spdam::publish(reservoirs);
+        greatriver::BuildMeshFromPlan(plan, mesh, &stockDocks, &mainStations, &connectors, &stems, &ribbonStarts);
 		const size_t generatedVertices=mesh.vb.size()/32;
 		// Append thin strips only after the old valley has been restored.
 		greatriver::GreatRiverWorldBounds(p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, m_greatRiverBounds);
