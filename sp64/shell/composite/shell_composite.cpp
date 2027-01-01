@@ -5839,7 +5839,8 @@ static void RiverEndFrame()
         const auto& f=riverFrames[--riverCount];
         __try {
             if(!RiverFigures::transfer(RiverReadWord,RiverWriteWorld,f,true) && !(g_frameIndex%120))
-                Log("river draw: native transform replaced before Present");
+                Log("river draw: native transform replaced before Present owner=%d id=%d moving=%d",
+                    f.link.owner,f.link.id,int(f.walking));
         } __except(EXCEPTION_EXECUTE_HANDLER) {
             riverEnabled=0;
             Log("river draw: disabled after stale native frame");
@@ -5868,7 +5869,11 @@ static void RiverBeginFrame()
             sample.berthYaw=t.yaw;
             sample.scale=pct*.01f;
             auto& f=riverFrames[riverCount];
-            if(!RiverFigures::planFrame(RiverReadWord,sim,t.owner,t.id,(t.flags&1)!=0,sample,f)) continue;
+            if(!RiverFigures::planFrame(RiverReadWord,sim,t.owner,t.id,(t.flags&1)!=0,sample,f)) {
+                if(!(g_frameIndex%120))
+                    Log("river draw: plan rejected owner=%d id=%d moving=%d",t.owner,t.id,int(sample.walking));
+                continue;
+            }
             ++riverCount;
             if(!RiverFigures::transfer(RiverReadWord,RiverWriteWorld,f,false)) --riverCount;
         }

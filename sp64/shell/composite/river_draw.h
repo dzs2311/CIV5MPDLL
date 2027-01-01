@@ -7,6 +7,7 @@ namespace RiverFigures {
 struct FramePose {
     Link link;
     unsigned mask;
+    bool walking;
     float before[2][16], after[2][16];
 };
 template<class Read>
@@ -17,7 +18,11 @@ bool planFrame(Read read,uint32_t sim,int owner,int id,bool embarked,
     if(!lookup(read,sim,owner,id,l) || l.count!=(embarked?2u:1u)) return false;
     const float dx=asFloat(read(l.origin))-sample.dock.x;
     const float dy=asFloat(read(l.origin+4))-sample.dock.y;
-    if(!(dx*dx+dy*dy<=48.f*48.f)) return false;
+    // The feed can already point at the final plot while the native model
+    // is sailing through earlier tiles. Only a berth snap needs proximity.
+    if(!std::isfinite(dx) || !std::isfinite(dy)) return false;
+    if(!sample.walking && dx*dx+dy*dy>48.f*48.f) return false;
+    frame.walking=sample.walking;
     unsigned visible=0;
     for(unsigned i=0;i<l.count;++i)
         if(read(l.formation+44*i+40)) visible|=1u<<i;

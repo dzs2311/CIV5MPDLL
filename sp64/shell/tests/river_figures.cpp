@@ -55,7 +55,19 @@ int main() {
             mem[changed]=0x42c80000;
             if(RiverFigures::transfer(read,write,f,true) || read(changed)!=0x42c80000 ||
                (l.count==2 && read(l.matrix(1)+56)!=old.at(l.matrix(1)+56))) return 20;
-            mem.swap(old);
+            mem=old;
+            auto far=s;
+            far.dock.x+=256.f;
+            if(RiverFigures::planFrame(read,sim,l.owner,l.id,l.count==2,far,f)) return 22;
+            far.walking=true;
+            if(!RiverFigures::planFrame(read,sim,l.owner,l.id,l.count==2,far,f) ||
+               !RiverFigures::transfer(read,write,f,false)) return 23;
+            const auto center=l.count==2 ? l.origin : l.matrix(0)+48;
+            if(read(l.matrix(0)+48)!=old.at(center) || read(l.matrix(0)+52)!=old.at(center+4) ||
+               (l.count==2 && RiverFigures::asFloat(read(l.matrix(1)+56))!=3)) return 24;
+            for(unsigned k=0;k<3;++k)
+                if(f.after[0][k]!=.65f*f.before[0][k]) return 25;
+            if(!RiverFigures::transfer(read,write,f,true) || mem!=old) return 26;
             s.fighting=true;
             if(RiverFigures::planFrame(read,sim,l.owner,l.id,l.count==2,s,f)) return 21;
         }
