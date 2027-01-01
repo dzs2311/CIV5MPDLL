@@ -4356,8 +4356,8 @@ void CvHomelandAI::ExecuteAdmiralMoves()
 				}
 			}
 
-			// Weight is size of largest adjacent ocean
-			int iWeight = pTarget->GetSizeLargestAdjacentWater();
+			// Include oceans reached through a navigable river port.
+			int iWeight = pTarget->GetLargestNavalAccessSize();
 
 			// If this city is damaged, divide weight by the damage level
 			if (pLoopCity->getDamage() > 0)

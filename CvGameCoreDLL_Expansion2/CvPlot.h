@@ -132,7 +132,7 @@ public:
 #endif
 	bool isCoastalLand(int iMinWaterSize = -1, bool bUseCachedValue = true) const;
 	bool isCoastalArea(int iMinWaterSize = -1) const;
-	int GetSizeLargestAdjacentWater() const;
+	int GetLargestNavalAccessSize() const;
 
 	bool isVisibleWorked() const;
 	bool isWithinTeamCityRadius(TeamTypes eTeam, PlayerTypes eIgnorePlayer = NO_PLAYER) const;

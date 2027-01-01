@@ -1391,7 +1391,7 @@ bool CvPlot::isCoastalArea(int iMinWaterSize) const
 }
 
 //	--------------------------------------------------------------------------------
-int CvPlot::GetSizeLargestAdjacentWater() const
+int CvPlot::GetLargestNavalAccessSize() const
 {
 	CvPlot* pAdjacentPlot;
 	int iI;
@@ -1408,7 +1408,11 @@ int CvPlot::GetSizeLargestAdjacentWater() const
 
 		if(pAdjacentPlot != NULL)
 		{
-			if(pAdjacentPlot->isWater())
+			// Use the same landmass scale for a direct coast and a river outlet.
+			// Count the largest reachable body once, even at a branching mouth.
+			if(pAdjacentPlot->isGreatRiverSeaway())
+				iRtnValue = std::max(iRtnValue, pAdjacentPlot->m_riverSeaSize);
+			else if(pAdjacentPlot->isWater())
 			{
 				CvLandmass* pAdjacentBodyOfWater = GC.getMap().getLandmass(pAdjacentPlot->getLandmass());
 				if (pAdjacentBodyOfWater && pAdjacentBodyOfWater->getNumTiles() >= iRtnValue)
