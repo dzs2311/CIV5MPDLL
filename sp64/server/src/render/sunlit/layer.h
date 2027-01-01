@@ -1,6 +1,7 @@
 #pragma once
 #include "state.h"
 #include "basins.h"
+#include "estuaries.h"
 #include "c5r/gamefs/fpk.h"
 #include "c5r/water/water.h"
 #include <algorithm>
@@ -17,10 +18,10 @@ struct Layer {
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> cb;
-    ComPtr<ID3D11ShaderResourceView> map, rock, sand;
+    ComPtr<ID3D11ShaderResourceView> map, rock, sand, jets;
     ComPtr<ID3D11SamplerState> edge, repeat;
     c5r::water::OceanLayer bindings{};
-    float frame[12]{};
+    float frame[16]{};
     std::string error;
 
     bool material(ID3D11Device* dev, c5r::gamefs::FpkArchive& art, const char* name,
@@ -122,6 +123,14 @@ struct Layer {
         ComPtr<ID3D11Texture2D> tex;
         if(FAILED(dev->CreateTexture2D(&desc,&bytes,&tex))||
            FAILED(dev->CreateShaderResourceView(tex.Get(),nullptr,map.ReleaseAndGetAddressOf()))) return false;
+        jets.Reset();
+        if(water && (!water->thin.empty() || water->canalLast)){
+            auto jet=estuaries(g,*water,w,h);
+            bytes.pSysMem=jet.data();
+            if(SUCCEEDED(dev->CreateTexture2D(&desc,&bytes,tex.ReleaseAndGetAddressOf())))
+                dev->CreateShaderResourceView(tex.Get(),nullptr,jets.GetAddressOf());
+        }
+        frame[12]=g.waterZ;
         frame[0]=g.ox;frame[1]=g.oy;frame[2]=1.f/(dx*w);frame[3]=1.f/(dy*h);
         frame[5]=.5f/w;frame[6]=.5f/h;frame[7]=255.f*g.sz;
         bindings={vs.Get(),ps.Get(),cb.Get(),{map.Get(),rock.Get(),sand.Get()},{edge.Get(),repeat.Get()}};

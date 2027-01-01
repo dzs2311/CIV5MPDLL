@@ -9,6 +9,7 @@ cbuffer Water:register(b1){
  float4 camera;
 }
 cbuffer Basin:register(b3){float4 gridR5,axesR5[256],sizesR5[256];}
+Texture2D<float4> jets:register(t25);
 Texture2D<float4> fieldR5:register(t21);
 uint localOutlet(float2 p){
  float2 uvR5=(p-gridR5.xy)*gridR5.zw;
@@ -65,7 +66,12 @@ float4 ps(V v):SV_Target{
  float2 p=v.p.xy;float t=eye.w;
  float2 region=fieldMap.SampleLevel(clampMap,uv(p),0).ba;
  float lake=region.x*modes.y;
- float plume=region.y*modes.z;
+ float2 juv=uv(p);
+ float4 j=jets.SampleLevel(clampMap,juv,0);
+ float2 axisJ=j.gb*2-1;
+ float eddyJ=n(p*.13-axisJ*t*.18);
+ float mixJ=saturate(j.r*(.81+.48*eddyJ))*(1-lake)*modes.w;
+ float plume=max(region.y*modes.z,mixJ);
  clip(max(modes.x,lake)-.001);
  float depth=max(0,center.z-height(p));
  float dist=shore(p);
@@ -119,6 +125,8 @@ float4 ps(V v):SV_Target{
      }
    }
    float3 bed=sand.Sample(repeatMap,floorXY/112).rgb*float3(1.07,.99,.81);
+   float shoalJ=smoothstep(.08,.54,mixJ)*(1-smoothstep(.54,.94,mixJ));
+   bed=lerp(bed,bed*float3(1.19,1.08,.94),shoalJ*(.46+.48*eddyJ));
    if(options.x>5.5){
      float2 grad=float2(height(floorXY+float2(2,0))-height(floorXY-float2(2,0)),
                         height(floorXY+float2(0,2))-height(floorXY-float2(0,2)))*.25;
@@ -218,6 +226,11 @@ estuary+=float3(.041,.052,.034)*(featherM-.5);
    estuary*=1+.58*dot(slope,float2(-.54,.84));
    float3 scattered=estuary+.10*max(col-float3(.12,.25,.21),0.);
    col=lerp(col,scattered,.85*discharge);
+   float fresh=smoothstep(.005,.77,mixJ);
+   float3 suspension=lerp(float3(.075,.231,.194),float3(.122,.268,.213),eddyJ);
+   suspension*=1+.48*dot(slope,float2(-.54,.84));
+   col=lerp(col,suspension+.30*max(col-float3(.14,.29,.25),0.),.60*fresh);
+   white*=1-smoothstep(.025,.47,mixJ);
    col=lerp(col,float3(.83,.91,.98),white);
    alpha=max(alpha,white);
  }

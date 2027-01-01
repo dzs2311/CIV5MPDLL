@@ -302,6 +302,7 @@ struct RiverLayer {
     ID3D11DepthStencilState* depth;
     ID3D11Buffer *clock, *vertices;
     UINT count;
+    ID3D11Buffer* canalClock=nullptr;
 };
 struct RiverShared {
     bool stockStreams = false;

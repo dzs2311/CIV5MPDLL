@@ -1,7 +1,6 @@
 #pragma once
 #include "../sunlit/state.h"
 #include "c5r/fow/fow.h"
-#include "drawdown.h"
 #include "solver.h"
 #include "srv_greatriver.h"
 #include "wave.h"
@@ -85,7 +84,7 @@ extern "C" __declspec(dllexport) int SPFloodLabV1(int x, int y, int rise,
 }
 inline void reset() { SPFloodLabV1(-1, -1, 0, 0, 0); }
 static const char shader[] = R"shader(
-cbuffer C:register(b0){row_major float4x4 view;row_major float4x4 proj;float4 params;float4 river;float4 origin;float4 eye;row_major float4x4 reflVP;float4 moisture[63];float4 style;}
+cbuffer C:register(b0){row_major float4x4 view;row_major float4x4 proj;float4 params;float4 river;float4 origin;float4 eye;row_major float4x4 reflVP;float4 style;}
 Texture2D gentle:register(t0);
 Texture2D rough:register(t1);
 Texture2D reflected:register(t2);
@@ -135,21 +134,28 @@ float4 groundPS(V v):SV_Target{
  float retention=.61+.13*macro+.11*mottling+.15*hollow;
  float damp=smoothstep(1-retention,1,life);
  float sediment=params.z*(.24+.54*mottling+.22*grain)*smoothstep(.05,.68,margin);
- float soil=damp*(.105+.064*macro+.042*mottling+.024*grain);
- float residue=sediment*.048*smoothstep(.04,.48,life);
- float pool=hollow*smoothstep(.46,.82,.64*mottling+.36*macro)
-          *smoothstep(.42,.94,damp)*smoothstep(.17,.62,margin);
- float alpha=edge*min(.34,soil+residue+.12*pool);
+ // F6.1: use the real ground as the destination of a low-opacity film.
+ float basinDepth=hollow+.095*(grain-.5)+.14*(mottling-.5);
+ float shoreline=.16+.60*(1-damp);
+ float pool=smoothstep(shoreline-.14,shoreline+.24,basinDepth)*smoothstep(.19,.81,damp);
+ float lip=1-smoothstep(0,.16,abs(basinDepth-shoreline));
+ float settling=sediment*smoothstep(.37,.73,.5*mottling+.5*macro);
+ float soil=damp*(.104+.088*macro+.052*mottling+.042*lip);
+ float residue=settling*.078*smoothstep(.04,.48,life);
+ float alpha=edge*min(.43,soil+residue+.21*pool);
  clip(alpha-.003);
- float3 tint=lerp(float3(.018,.018,.012),float3(.119,.076,.031),sediment);
+ float3 tint=lerp(float3(.029,.042,.025),float3(.178,.119,.052),settling);
  float2 ripple=gentle.Sample(wrapWave,p/48).rg-.5;
  float4 projected=mul(float4(p,river.z,1),reflVP);
  float2 uv=projected.xy/max(projected.w,.001)*float2(.5,-.5)+.5+ripple*.005;
  float4 reflection=reflected.SampleLevel(wrapWave,saturate(uv),0);
  float valid=eye.w*step(.001,projected.w)*step(max(abs(uv.x-.5),abs(uv.y-.5)),.498);
  float3 sky=lerp(float3(.34,.36,.33),reflection.rgb,.52*valid*saturate(reflection.a));
- tint=lerp(tint,sky,pool*.78);
+ tint=lerp(tint,sky*float3(.63,.78,.83),pool*.71);
  return float4(tint,alpha);
+}
+float strandF(float2 pos,float2 axis){
+ return .50*noise(pos)+.25*(noise(pos+axis)+noise(pos-axis));
 }
 float4 ps(V v):SV_Target{
  float2 p=v.data.xy;
@@ -211,21 +217,41 @@ float4 ps(V v):SV_Target{
  alpha*=lerp(.55,1,smoothstep(.0,.77,v.mask.w));
  alpha*=lerp(v.mask.z,1,smoothstep(.43,.95,v.mask.w));
  if(style.x>.5){
-   // Two sediment scales follow the stream, with clearer water at the moving rim.
-   float ribbon=noise(stream*float2(.056,.22)+drift*2.8+silt*1.2);
-   float load=saturate(mud*(1.015+.16*silt+.09*(ribbon-.5)))*lerp(.71,1,thick);
-   float3 jade=lerp(float3(.122,.269,.202),float3(.028,.156,.151),thick);
-   float3 ochre=lerp(float3(.56,.365,.142),float3(.393,.213,.054),thick);
-   float3 pigment=lerp(jade,ochre,load);
-   pigment*=.94+.12*silt+.38*(dot(N,light)-.76);
-   float sparkle=(.026*pow(sun,19)+.23*pow(sun,190)*(.25+.75*chop));
-   water=lerp(pigment,sky,saturate(fresnel+.058+.024*load))+sparkle*float3(1,.91,.72);
-   water=lerp(water,scene.rgb,.102*valid*saturate(scene.a));
-   water+=float3(.036,.030,.017)*smoothstep(.64,.91,ribbon)*(.28+.72*chop)*load;
-   float broken=smoothstep(.36,.73,.55*chop+.45*ribbon);
-   foam*=.31+.49*broken;
-   foam+=.27*broken*(1-sea)*boundary*(1-smoothstep(.025,.145,abs(rim-.21+.09*eddy)));
-   alpha*=lerp(.79,1,smoothstep(.0,.37,rim));
+   // F6.1: stream coordinates already follow the live reach direction.
+   float core=1-smoothstep(-.25,.65,v.data.z);
+   float driftBand=noise(stream*float2(.093,.26)+drift);
+   float banklet=strandF(stream*.18+drift,float2(1,0)*.8);
+   float vein=strandF(stream*.51+drift,float2(1,0)*.9);
+   float band=smoothstep(.45,.77,.50*banklet+.33*vein+.17*silt);
+   float loadF=saturate(mud*(.69+.39*silt+.22*(banklet-.5)+.09*core));
+   float deepF=smoothstep(.05,1.55,depth+.24*(eddy-.5));
+   float3 clearF=lerp(float3(.155,.304,.244),float3(.039,.156,.166),deepF);
+   float3 ochre=lerp(float3(.51,.351,.166),float3(.285,.161,.063),deepF);
+   float3 suspension=lerp(clearF,ochre,loadF);
+   suspension*=.89+.17*silt+.10*driftBand+.45*(dot(N,light)-.76);
+   float tilt=dot(ripple,float2(-.67,.74))+.34*(chop-.5);
+   float turbulence=.29+.54*core+.13*driftBand;
+   tilt*=turbulence;
+   suspension*=1-.15*core+.14*(eddy-.5)+.21*(banklet-.5);
+   suspension=lerp(suspension,float3(.55,.363,.148),.34*loadF*band);
+   float2 dpdx=ddx(p),dpdy=ddy(p);
+   float det=dpdx.x*dpdy.y-dpdx.y*dpdy.x;
+   float2 dh=float2(ddx(v.data.z),ddy(v.data.z));
+   float2 bankSlope=float2(dh.x*dpdy.y-dh.y*dpdx.y,dh.y*dpdx.x-dh.x*dpdy.x)*sign(det)/max(.00001,abs(det));
+   float collision=saturate(dot(bankSlope,river.xy)*3.6);
+   float fast=smoothstep(.14,.75,core);
+   float crest=1-smoothstep(.06,.37,abs(front-.28+.14*(banklet-.5)));
+   float reflection=saturate(.053+fresnel*.78+.092*smoothstep(.0,.45,tilt));
+   water=lerp(suspension,sky,reflection)+float3(1,.92,.76)*turbulence*(.39*glint+.13*pow(sun,165));
+   water+=float3(.16,.165,.15)*tilt*(.42+.58*core);
+   float broken=smoothstep(.46,.76,.6*chop+.4*driftBand);
+   foam=.48*broken*(1-smoothstep(.025,.22,rim))+.14*core*broken*smoothstep(.6,.85,silt);
+   float flecks=smoothstep(.54,.80,vein*.63+chop*.37);
+   foam+=flecks*(.32*fast*band+.49*collision+.32*crest)*stage;
+   water+=float3(.083,.094,.091)*(vein-.5)*(.45+.55*fast);
+   alpha*=lerp(.60,1.,smoothstep(.015,.68,rim));
+   foam*=boundary*(1-sea);
+   water=lerp(water,scene.rgb,.08*valid*saturate(scene.a));
  }
  alpha*=smoothstep(.015,.21,v.mask.w);
  clip(alpha-.006);
@@ -234,7 +260,7 @@ float4 ps(V v):SV_Target{
 )shader";
 struct Frame {
   float view[16], proj[16], params[4], river[4], origin[4], eye[4], reflVP[16];
-  float moisture[252], style[4];
+  float style[4];
 };
 struct SurfaceInputs {
   ID3D11ShaderResourceView *smooth, *rough, *reflection;
@@ -253,10 +279,6 @@ struct Pass {
   ComPtr<ID3D11VertexShader> groundVS;
   ComPtr<ID3D11PixelShader> groundPS;
   ComPtr<ID3D11DepthStencilState> groundDepth;
-  struct Reach {
-    Drawdown history;
-  };
-  std::vector<Reach> reaches;
   std::vector<Sample> surface, bank, mesh;
   std::vector<float> shore;
   std::vector<UINT> vertices;
@@ -484,8 +506,6 @@ struct Pass {
     std::vector<UINT> triangles;
 
     counted.resize(states.size());
-    reaches.clear();
-    reaches.resize(r.tick < 0 ? 1 : WaveRoute::bands);
     for (int k = 0; k < side * side; ++k) {
       auto &a = cells[k];
       if (a.plot < 0 || a.threshold > 2.5f)
@@ -561,8 +581,6 @@ struct Pass {
     Frame f = {};
     f.style[0] = f2.load() ? 1.f : 0.f;
     if (serial != epoch) {
-      for (auto &part : reaches)
-        part.history = Drawdown();
       for (auto &c : bank)
         c.stage = c.join = 0;
       lastTick = -1;
@@ -649,11 +667,6 @@ struct Pass {
       lastPeak = stageKey;
     }
     const int total = coverage;
-    bool drawn = false;
-    for (size_t n = 0; n < reaches.size(); ++n) {
-      int height = r.tick < 0 ? r.rise : WaveRoute::height(r.tick, r.peak, n);
-      drawn |= reaches[n].history.sample(height, now, f.moisture) || height > 0;
-    }
     rec->UpdateSubresource(constants.Get(), 0, nullptr, &f, 0, 0);
     if (r.rise > 0)
       rec->DrawIndexed(indices, 0, 0);
@@ -681,7 +694,6 @@ struct Pass {
         visibleBank = true;
       }
     }
-    drawn |= visibleBank;
     if (visibleBank && wetEnabled.load()) {
       rec->UpdateSubresource(bankVB.Get(), 0, nullptr, bank.data(), 0, 0);
       rec->IASetVertexBuffers(0, 1, bankVB.GetAddressOf(), &stride, &off);
@@ -697,7 +709,7 @@ struct Pass {
     }
     ctx->ExecuteCommandList(cmd.Get(), TRUE);
     result = total;
-    if (!drawn && !r.rise) {
+    if (!visibleBank && !r.rise) {
       std::lock_guard<std::mutex> lock(gate);
       if (resetId == epoch && !current.rise)
         active = false;
@@ -742,7 +754,6 @@ inline void render(std::shared_ptr<Pass> &pass, ID3D11Device *dev,
       pass->key.radius != r.radius || (pass->key.tick < 0) != (r.tick < 0) ||
       pass->fog != generation) {
     pass->indices = 0;
-    pass->reaches.clear();
     pass->key = r;
     pass->fog = generation;
     if (!pass->build(dev, r, grid, *plan, w, h, states))

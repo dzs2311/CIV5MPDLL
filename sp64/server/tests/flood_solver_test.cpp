@@ -1,4 +1,3 @@
-#include "../src/render/flood/drawdown.h"
 #include "../src/render/flood/solver.h"
 #include "../src/render/flood/wave.h"
 #include <cassert>
@@ -91,14 +90,5 @@ int main() {
          coast[row + 36].threshold == 1000);
   assert(coast[8 * 41 + 5].threshold == 1000 && coast[9 * 41 + 5].edge == 1);
   assert(coast[row + 10].edge > coast[row + 5].edge);
-  Drawdown soil;
-  float bands[252] = {};
-  assert(!soil.sample(160, 100, bands));
-  assert(soil.sample(90, 200, bands) && bands[91] == 1 && bands[90] == 0 &&
-         bands[161] == 0);
-  assert(soil.sample(0, 6200, bands) && bands[91] == .5f && bands[90] == 1);
-  assert(soil.sample(80, 6500, bands) && bands[80] == 0);
-  assert(soil.sample(0, 12200, bands) && bands[91] == 0 && bands[80] == 1);
-  assert(!soil.sample(0, 24200, bands));
-  puts("flood solver + drawdown OK");
+  puts("flood solver OK");
 }

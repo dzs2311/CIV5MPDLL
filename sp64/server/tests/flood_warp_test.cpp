@@ -114,10 +114,16 @@ int main() {
          int(active.load()));
   CHECK(wet == 0 && field == 0 && fringe == 0 && blue == 0 &&
         active); // permanent river stays clear
+  CHECK(SPFloodLabV1(32032, 32032, 2, 0, 0) == 2400);
   CHECK(SPFloodLabV1(36036, 36036, 1, 0, 0) == 2402);
   int bankPixels = draw(0, 1);
   printf("wet material pixels=%d\n", bankPixels);
   CHECK(bankPixels > 0 && blue == 0);
+  CHECK(SPFloodLabV1(32032, 32032, 1, 0, 0) == 2402);
+  CHECK(draw(0, 1) == bankPixels);
+  CHECK(SPFloodLabV1(32032, 32032, 0, 0, 0) == 2400);
+  CHECK(SPFloodLabV1(36036, 36036, 2, 0, 0) == 2402);
+  CHECK(draw(0, 1) == bankPixels);
   CHECK(SPFloodLabV1(36036, 36036, 0, 0, 0) == 2400);
   CHECK(draw(0, 1) == 0);
   clock += 20000;

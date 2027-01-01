@@ -246,7 +246,7 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
                 if(!current->init(dev.Get()) || !current->upload(dev.Get(), *mainMesh)) {
                     RNote("W3.1 river: stock fallback: %s",current->error.c_str());
                     current.reset();
-                } else RNote("W3.1 river: %u vertices", current->layer.count);
+                } else RNote("R6.7 river: %u vertices", current->layer.count);
             }
             if(current) {
                 const int sea=sunlit::state().load();
@@ -270,6 +270,9 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
             if(streams) {
                 const float timing[4]={static_cast<float>(in.clock.seconds),1,0,0};
                 ctx->UpdateSubresource(streams->clock.Get(),0,nullptr,timing,0,0);
+                const float canalTime[4]={timing[0],2,0,0};
+                ctx->UpdateSubresource(streams->canalClock.Get(),0,nullptr,canalTime,0,0);
+                streams->layer.canalClock=streams->canalClock.Get();
                 live.streams=&streams->layer;
             }
         }
@@ -290,9 +293,10 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
         }
         auto result = drawWater(ctx,rtv,dsv,in,live,st);
         if(r5Bound) {
-            ID3D11ShaderResourceView* none[2]={};
+            ID3D11ShaderResourceView* none[5]={};
             ID3D11Buffer* noBuffer=nullptr;
-            ctx->PSSetShaderResources(21,2,none);
+            ctx->PSSetShaderResources(21,5,none);
+            ctx->PSSetConstantBuffers(4,1,&noBuffer);
             ctx->PSSetConstantBuffers(3,1,&noBuffer);
         }
         if(inland) {
@@ -336,17 +340,27 @@ c5r::Status setMesh(cw::System s, const cw::Mesh& m) override { return r.setMesh
             sun->frame[8]=ocean?1.f:0.f;
             sun->frame[9]=lakes?1.f:0.f;
             sun->frame[10]=live.current?1.f:0.f;
+            sun->frame[11]=live.streams?1.f:0.f;
+            ctx->PSSetConstantBuffers(4,1,sun->cb.GetAddressOf());
+            ctx->PSSetShaderResources(23,1,sun->map.GetAddressOf());
+            ctx->PSSetShaderResources(25,1,sun->jets.GetAddressOf());
             sun->frame[4] = static_cast<float>(in.clock.seconds);
             ctx->UpdateSubresource(sun->cb.Get(),0,nullptr,sun->frame,0,0);
             live.layer = &sun->bindings;
-            if(ocean && live.ocean && live.current && basin.mouths && rtv) {
+            if(ocean && live.ocean && (live.current || live.streams) && rtv) {
                 Microsoft::WRL::ComPtr<ID3D11Device> dev;
                 ctx->GetDevice(&dev);
                 if(basin.prepare(dev.Get(),rtv)) {
                     live.estuaryCopy=basin.copy.Get();
                     live.estuaryView=basin.sea.Get();
                     const float timing[4]={static_cast<float>(in.clock.seconds),0,1,1};
-                    ctx->UpdateSubresource(current->clock.Get(),0,nullptr,timing,0,0);
+                    if(live.current)ctx->UpdateSubresource(current->clock.Get(),0,nullptr,timing,0,0);
+                    if(live.streams){
+                        float stime[4]={timing[0],1,0,1};
+                        ctx->UpdateSubresource(streams->clock.Get(),0,nullptr,stime,0,0);
+                        stime[1]=2;
+                        ctx->UpdateSubresource(streams->canalClock.Get(),0,nullptr,stime,0,0);
+                    }
                 }
             }
         }

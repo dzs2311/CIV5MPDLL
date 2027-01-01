@@ -559,6 +559,7 @@ Status RiverRenderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv
         if (canal) {
             const auto& strip=p.draws.back();
             ctx->IASetVertexBuffers(0,1,&p.vb,&stride,&off);
+            if(flow->canalClock) ctx->PSSetConstantBuffers(2,1,&flow->canalClock);
             ctx->PSSetShaderResources(5,1,&p.canalMask);
             ctx->DrawIndexed(strip.indexCount,strip.startIndex,strip.baseVertex);
             ctx->PSSetShaderResources(5,1,srv+5);

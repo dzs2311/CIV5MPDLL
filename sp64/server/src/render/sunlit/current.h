@@ -10,7 +10,7 @@ struct Current {
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depth;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> clock, vertices;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> clock, vertices, canalClock;
     c5r::water::RiverLayer layer{};
     std::string error;
 
@@ -36,7 +36,7 @@ struct Current {
         bool ready=SUCCEEDED(dev->CreateVertexShader(v->GetBufferPointer(),v->GetBufferSize(),nullptr,&vs)) &&
                SUCCEEDED(dev->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),nullptr,&ps)) &&
                SUCCEEDED(dev->CreateDepthStencilState(&ds,&depth)) &&
-               SUCCEEDED(dev->CreateBuffer(&d,nullptr,&clock));
+               SUCCEEDED(dev->CreateBuffer(&d,nullptr,&clock)) && SUCCEEDED(dev->CreateBuffer(&d,nullptr,&canalClock));
         if(ready) layer={vs.Get(),ps.Get(),depth.Get(),clock.Get(),nullptr,0};
         return ready;
     }

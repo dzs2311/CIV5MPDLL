@@ -5,7 +5,7 @@ cbuffer Water:register(b1){
  row_major float4x4 overlay;
  float4 padding[13]; float4 camera; row_major float4x4 reflectionVP;
 }
-cbuffer Timing:register(b2){float time;float thin;float blendMouth;float pad;}
+cbuffer Timing:register(b2){float time;float kind;float blendMouth;float pad;}
 Texture2D smoothWave:register(t0),roughWave:register(t2);
 Texture2D sceneReflection:register(t4);
 Texture2D opacity:register(t5),bed:register(t6),markings:register(t9),visibility:register(t10);
@@ -41,8 +41,12 @@ float2 filteredDir(float2 p){
  float2 e=float2(2.8,0);
  return (riverAt(p).yz*2+riverAt(p+e).yz+riverAt(p-e).yz+riverAt(p+e.yx).yz+riverAt(p-e.yx).yz)/6;
 }
+Texture2D<float4> jets:register(t25);
 Texture2D<float4> oceanScene:register(t22);
+Texture2D<float4> coastMap:register(t23);
+cbuffer Coast:register(b4){float4 coastScale,coastParams,coastModes,coastHeight;}
 float4 ps(V v):SV_Target{
+ float thin=kind==1?1:0;
  float2 mapUV=mul(float4(v.world,1),overlay).xy*float2(.5,-.5)+.5;
  float4 fog=visibility.SampleLevel(linearEdge,mapUV,0);
  // Feather material inside the visibility boundary. Never extend into hidden water.
@@ -66,7 +70,7 @@ float4 ps(V v):SV_Target{
  float pool=noise2(p*.051);
  uint idR5=localOutlet(p);
  float4 outlet=axesR5[idR5],shape=sizesR5[idR5];
- float useMouth=idR5>0 ? blendMouth : 0;
+ float useMouth=idR5>0 && kind==0 ? blendMouth : 0;
  float d=max(0,f.x);
  // Thin stock reaches may be narrower than an atlas pixel.
  if(thin>.5) d=max(d,across*3.25*mask);
@@ -165,16 +169,79 @@ estuary+=float3(.041,.052,.034)*(featherM-.5);
  float trail=lerp(noise2(a*.54+crossWave*.55),noise2(b*.54+crossWave*.55),mixPhase);
  float strands=smoothstep(.61,.91,trail)*smoothstep(.46,.78,pulse)*detail;
  color+=float3(.071,.094,.083)*strands*(.23+churn+.38*channel);
- float weight=smoothstep(.01,1.54,d)*lerp(1,smoothstep(.01,.55,mask),thin*(1-smoothstep(.1,1.65,f.x)));
- // Keep the material continuous while retaining the explored-area dimming.
- float luminance=dot(color,float3(.2126,.7152,.0722));
- color=lerp(lerp(color,luminance.xxx,.27)*.63,color,sight);
- // Use the actual ocean under this pixel to end the river upstream of the mesh cap.
- float blendZone=useMouth*pad*smoothstep(-max(3.,shape.y*.88),-1.2,alongM+1.7*(curlM-.5)+.84*(featherM-.5))
-                *(1-smoothstep(.86,1.34,abs(acrossM)/widthM));
- float3 ocean=oceanScene.Load(int3(v.pos.xy,0)).rgb;
- color=lerp(color,ocean,blendZone);
- weight=lerp(weight*.986,1,blendZone);
+
+ // Keep original river shading visible, especially along banks.
+ float margin=d+(.87*(shelf-.5)+.42*(grain-.5))*smoothstep(.1,1.9,d);
+ float shore=smoothstep(.15,lerp(5.6,2.4,thin),margin);
+ float coverage=smoothstep(.03,.94,mask);
+ float taper=1-useMouth*smoothstep(-max(16.,shape.y*1.4),-1.,alongM);
+
+ float weight=coverage*shore*taper*lerp(.81,.50,thin);
+ // Bed stays in world space. The low frequency gravel shelf follows inside bends.
+ float clear=saturate(.68-.52*smoothstep(.4,6.7,effective)+.21*bar+.19*(sand-.5));
+ float3 bottom=lerp(float3(.10,.196,.134),float3(.40,.383,.244),saturate(.55*sand+.30*shelf+.25*bar));
+ bottom*=.88+.23*grain+.24*detail*(stones-.5);
+ bottom+=float3(.105,.144,.079)*caustic*detail*smoothstep(.28,.77,sand);
+ float3 body=lerp(float3(.018,.133,.139),float3(.053,.284,.222),saturate(.64*pool+.36*shelf));
+ float basinShade=smoothstep(2.,9.,effective)*smoothstep(.14,.82,pocket);
+ body=lerp(body,float3(.012,.098,.119),.56*basinShade);
+ float3 clearWater=lerp(body,bottom,clear);
+ clearWater+=float3(.044,.069,.033)*bar*grain;
+ clearWater*=.93+.18*grain+.20*(pocket-.5);
+ clearWater+=float3(.052,.108,.084)*caustic*detail*smoothstep(.31,.74,sand);
+ // Crossfade two independently advected normals at the phase reset.
+ float2 na=roughWave.Sample(linearWrap,(p-shift)*float2(.058,.14)+broad*.06).rg-.5;
+ float2 nb=roughWave.Sample(linearWrap,(p-other)*float2(.058,.14)+broad*.06).rg-.5;
+ float2 drift=lerp(na,nb,mixPhase);
+ float ripple=lerp(noise2(a*float2(.44,1.51)+broad*.52),noise2(b*float2(.44,1.51)+broad*.52),mixPhase);
+ float tilt=dot(drift,float2(-.46,.83))+.72*(ripple-.5);
+ float skyMix=.036+.15*smoothstep(.06,.40,tilt)+.35*fres;
+ color=lerp(lerp(clearWater,color,.23),sky,skyMix);
+ color+=float3(.32,.37,.36)*detail*smoothstep(.31,.51,tilt)*(.33+.67*pulse);
+ color+=float3(.12,.154,.15)*tilt*detail+glint*.7;
+ color*=lerp(.62,1.,sight);
+ // Remove the stock ribbon over the submerged cap using the pre-river sea.
+ float submerged=useMouth*pad*smoothstep(-.85*shape.y,-1.5,alongM+1.2*(curlM-.5));
+
+ float2 st=(p+coastScale.xy)*coastScale.zw+coastParams.yz;
+ float off=coastMap.SampleLevel(linearEdge,st,0).g*160;
+ float depthSea=max(0,coastHeight.x-coastMap.SampleLevel(linearEdge,st,0).r*coastParams.w);
+ float fadeSea=smoothstep(1.,18.,off+min(4.,depthSea*.9));
+ float canal=step(1.5,kind);
+ // Blend the projected fan to the underlying ocean before its outer edges.
+ float fan=canal*(1-smoothstep(.32,.50,v.bank.x))*smoothstep(.01,1.5,off);
+ float lateral=abs(2*v.bank.y-1);
+ float broken=(noise2(p*.23+normal*.33)-.5)*.042;
+ float reach=smoothstep(.0,.32,v.bank.x);
+ float flank=smoothstep(.20+.22*reach,.94,lateral);
+ float feather=smoothstep(.006,.295,v.bank.x+broken*reach-.095*flank);
+ float core=feather*(1-flank);
+ float tip=1-core;
+ submerged=max(submerged,lerp(thin*pad*fadeSea*smoothstep(.01,.65,depthSea),tip*pad,fan));
+ weight=lerp(weight,.88*smoothstep(.0,2.,d),fan);
+ // In a walled channel bank UV spans [.16,.84]. Retain water up to the masonry.
+ float wall=canal*smoothstep(.35,.49,v.bank.x);
+ float contact=smoothstep(.62,.685,lateral);
+ float3 trench=lerp(float3(.041,.145,.147),float3(.037,.128,.133),contact);
+ float3 lining=trench+(color-clearWater)*.55+float3(.014,.033,.026)*shelf;
+ color=lerp(color,lining*lerp(.62,1.,sight),wall*smoothstep(.20,.68,lateral));
+ weight=lerp(weight,.88-.06*contact,wall);
+ float join=canal*(1-smoothstep(.34,.49,v.bank.x))*(1-smoothstep(.1,1.5,off));
+ weight=lerp(weight,.80*shore,join);
+ float riffle=dot(fine+.46*crossWave,float2(-.45,.89));
+ color+=float3(.085,.115,.13)*riffle*detail+float3(.19,.23,.24)*smoothstep(.27,.52,riffle)*detail;
+ float4 junction=jets.SampleLevel(linearEdge,st,0);
+ float meet=smoothstep(.05,.87,junction.a)*smoothstep(.25,2.8,d);
+ float3 joined=.72*color+float3(.057,.084,.087)*lerp(.62,1.,sight);
+ color=lerp(color,joined,meet);
+ weight=lerp(weight,1.,meet);
+ float3 sea=oceanScene.Load(int3(v.pos.xy,0)).rgb;
+ // Hold a shallow blue-green tint before handing over to sea.
+ float brackish=thin*pad*smoothstep(.0,4.,off)*(1-smoothstep(4.,19.,off));
+ sea=lerp(sea,float3(.085,.245,.226)+.21*sea,.12*brackish*(1-junction.r));
+ float opacityOut=lerp(weight,1.,submerged);
+ color=lerp(color,sea,submerged/max(.0001,opacityOut));
+ weight=opacityOut;
  return float4(color,weight*visibleMix*(1-saturate(mark*2)));
 }
 )current"
