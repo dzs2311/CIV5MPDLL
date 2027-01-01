@@ -1223,7 +1223,7 @@ void UnitsHost::startDatabase(const std::wstring& db, uint32_t gen)
 	m_unitTypes = l.units;   // ticket 0704
 	// issue 4456: the controller on this database (a new generation, a load: it starts again at the next drawn frame)
 	m_anim.reset();
-	m_animFeed = AnimFeed();
+	m_animFeed.resetForDatabase();
 	m_animFeed.setPositionsExe(m_opt.positionsExe);   // issue 4755: the new feed takes the position source again
 	m_animFeed.setOrdersAfterWalk(m_opt.ordersAfterWalk);   // ticket 5065 (rule A)
 	m_animFeed.setFightAfterWalk(m_opt.fightAfterWalk);     // ticket 5066 (rule A; (a) holds combats only with a fight player)

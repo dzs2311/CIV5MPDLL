@@ -313,6 +313,7 @@ public:
 	bool fightAfterWalk() const { return m_fightAfterWalk; }
 	void arrive(int32_t owner, int32_t id);
 	// The controller starts: the next close() creates every unit of the table first; active work follows the creates.
+	void resetForDatabase();
 	void start();
 	bool started() const { return m_started; }
 	// One drawn frame at the frame clock tMs (after UnitsCore::build). out = the frame's timeline events and step; players
@@ -420,7 +421,7 @@ private:
 	void endWalk(int64_t key);                                                        // issue 4772
 	void walkHeadings(const UnitsCore& core, c5r::unitanim::TimelineFrame& out);     // issue 4772
 	std::vector<Op> m_ops;
-	std::map<int64_t, Op> m_initialWork;
+	std::map<int64_t, Op> m_activeWork;
 	std::map<int64_t, int8_t> m_face;   // issue 4772: the facing the timeline gave each held unit (create, arrive, place, turn)
 	std::map<int64_t, Walk> m_walks;    // issue 4772: the open walks (mode exe)
 	// ticket 5065: the table of kinds held behind a walk (default: 17 and 18); per walking unit the ops behind its walk

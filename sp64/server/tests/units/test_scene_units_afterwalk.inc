@@ -208,13 +208,18 @@ bool RunWorkerWalk(bool on, WorkerWalk& w, bool loaded = false)
 	o.positionsExe = true;
 	o.ordersAfterWalk = on;
 	Host h(WorkerEnv(), o);
-	h.u->poll();
-	h.probe->waitPrecheck();
-	EXPECT(h.probe->precheckPassed());
+	if(!loaded)
+		h.u->poll();
 	h.port.units = {Rec(0, 1001, 10, 2 * 10 + 2, 1, cu::kFlagVisible, 0, 100, 1)};
 	h.u->feed(BatchOf({Ev(1, SrvFeed::kUnitCreated, 0, 1001, 10, 0, 22)}));
 	if(loaded)
-		h.u->feed(BatchOf({Ev(2, SrvFeed::kUnitWork, 0, 1001, 1), Ev(3, SrvFeed::kUnitWork, 0, 1001, 1)}));
+	{
+		// setupGraphical may arrive before the art database is opened.
+		h.u->feed(BatchOf({Ev(2, SrvFeed::kUnitWork, 0, 1001, 1)}));
+		h.u->poll();
+	}
+	h.probe->waitPrecheck();
+	EXPECT(h.probe->precheckPassed());
 	h.u->setDevice(g_dev);
 	Target t;
 	const c5r::heightfield::HeightGrid g = Grid();

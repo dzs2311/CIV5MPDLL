@@ -60,19 +60,17 @@ void AnimFeed::take(const SrvFeed::Event& e, const SrvFeed::Batch& b)
 	o.seq = e.seq;   // issue 4774
 	// setupGraphical can precede the first drawn frame. Preserve the latest
 	// active job only, never a history of hammer events or a stale unit ID.
+	if(e.kind == SrvFeed::kLoadBegin)
+		m_activeWork.clear();
+	else if(e.kind == SrvFeed::kUnitWork && o.a2 >= 0)
+		m_activeWork[UnitKeyOf(o.owner, o.id)] = o;
+	else if(e.kind == SrvFeed::kUnitWork || e.kind == SrvFeed::kUnitCreated ||
+	        e.kind == SrvFeed::kUnitDestroyed || e.kind == SrvFeed::kUnitDestroyedInCombat ||
+	        e.kind == SrvFeed::kUnitEmbark || e.kind == SrvFeed::kUnitMoved ||
+	        e.kind == SrvFeed::kUnitTeleported || e.kind == SrvFeed::kUnitResetAnimationState)
+		m_activeWork.erase(UnitKeyOf(o.owner, o.id));
 	if(!m_started)
-	{
-		if(e.kind == SrvFeed::kLoadBegin)
-			m_initialWork.clear();
-		else if(e.kind == SrvFeed::kUnitWork && o.a2 >= 0)
-			m_initialWork[UnitKeyOf(o.owner, o.id)] = o;
-		else if(e.kind == SrvFeed::kUnitWork || e.kind == SrvFeed::kUnitCreated ||
-		        e.kind == SrvFeed::kUnitDestroyed || e.kind == SrvFeed::kUnitDestroyedInCombat ||
-		        e.kind == SrvFeed::kUnitEmbark || e.kind == SrvFeed::kUnitMoved ||
-		        e.kind == SrvFeed::kUnitTeleported || e.kind == SrvFeed::kUnitResetAnimationState)
-			m_initialWork.erase(UnitKeyOf(o.owner, o.id));
 		return;
-	}
 	m_lastTakenSeq = e.seq;
 	if(e.kind == SrvFeed::kUnitMoved && e.a[2] >= 0 && (size_t)e.a[2] < b.paths.size())
 	{
@@ -115,14 +113,22 @@ void AnimFeed::arrive(int32_t owner, int32_t id)
 	m_ops.push_back(o);
 }
 
+void AnimFeed::resetForDatabase()
+{
+	// The setup batch can precede poll(), even with the previous controller running.
+	// kLoadBegin owns the game boundary. Opening art only replaces the controller.
+	auto jobs = std::move(m_activeWork);
+	*this = AnimFeed();
+	m_activeWork = std::move(jobs);
+}
+
 void AnimFeed::start()
 {
 	m_started = true;
 	m_startPending = true;
 	m_ops.clear();
-	for(const auto& entry : m_initialWork)
+	for(const auto& entry : m_activeWork)
 		m_ops.push_back(entry.second);
-	m_initialWork.clear();
 	m_combats.clear();   // issue 4774
 	m_late.clear();      // issue 4783
 	m_unformed.clear();  // issue 4739: the start's creates try every unit again

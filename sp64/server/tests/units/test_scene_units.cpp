@@ -2588,6 +2588,13 @@ bool CaseInitialWork()
 		if(!mode) EXPECT(frame.events[1].action == ca::ActionKind::Work && frame.events[1].argument == "BUILD_SP_FERRY");
 		af.close(core, 1100, 42, frame, players);
 		EXPECT(frame.events.empty());
+		af.resetForDatabase();
+		af.setBuilds({{1, "BUILD_SP_FERRY"}});
+		af.start();
+		af.close(core, 1200, 43, frame, players);
+		EXPECT(Kinds(frame) == (mode ? "create:1001" : "create:1001,action:1001"));
+		af.close(core, 1300, 44, frame, players);
+		EXPECT(frame.events.empty());
 	}
 	return true;
 }
