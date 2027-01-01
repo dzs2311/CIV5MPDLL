@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <unordered_map>
 #include <vector>
 
@@ -223,7 +224,8 @@ public:
     // the art catalogue not loaded [NotFound]; ArtDefine_Landmarks missing [NotFound]. A model file that is missing or
     // refused is not an error: its ModelFile has ok = false and a problem, and its parts hold no keys.
     Status load(const gamefs::GameFiles& files, c5m::TableSource& db, const cities::ArtCatalogue& art,
-                const std::vector<std::string>& extraPieces = {});
+                const std::vector<std::string>& extraPieces = {},
+                const std::unordered_set<std::string>* selectedFiles = nullptr);
     Status landmarkInfo(const ModelFile& model,c5m::FileInfo& info) const {
         return readFile(model.gr2,info,nullptr);
     }

@@ -225,6 +225,7 @@ public:
 	// the EXE's tapped thin-river mesh of the current load (vertex pairs = stations)
 	uint32_t stockRiverRevision() const { return m_stockRiverRevision; }
 	const c5r::water::Mesh& stockRiverRaw() const { return m_stockRiverRaw; }
+	bool hasWaterForLoad(uint32_t seq) const { return m_haveImage && m_imageLoad == seq; }
 
 private:
 	void useImage();

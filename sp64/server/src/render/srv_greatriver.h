@@ -3374,6 +3374,27 @@ inline bool WriteFinalRiverMesh(uint32_t tag, const c5r::water::Mesh& finalMesh)
 	return true;
 }
 
+// Shared row-major, every-other-sample format. Close both outputs on write errors.
+inline bool WriteRiverRows(const c5r::heightfield::HeightGrid& g, FILE* hf, FILE* mf)
+{
+    const size_t width = (size_t(g.samplesX)+1)/2;
+    std::vector<uint16_t> heights(width);
+    std::vector<uint8_t> materials(mf ? width : 0);
+    bool ok=true;
+    for (uint32_t r=0; ok && r<g.samplesY; r+=2) {
+        for (uint32_t c=0; c<g.samplesX; c+=2) {
+            const size_t idx=g.index(c,r);
+            heights[c/2]=g.h[idx];
+            if (mf) materials[c/2]=g.mat[idx];
+        }
+        ok=fwrite(heights.data(),sizeof(uint16_t),width,hf)==width;
+        if (mf && fwrite(materials.data(),1,width,mf)!=width) ok=false;
+    }
+    if (mf && fclose(mf)) ok=false;
+    if (fclose(hf)) ok=false;
+    return ok;
+}
+
 // Development surface snapshots next to the exe: post-carve heights and
 // materials at the same every-2nd-sample layout as river-snapshot-latest.bin.
 // Used to attribute green residue / bank material differences without guessing.
@@ -3392,15 +3413,7 @@ inline bool WriteFinalRiverSurface(const c5r::heightfield::HeightGrid& g)
 	FILE* mf = nullptr;
 	if (_wfopen_s(&hf, (dir + L"\\river-snapshot-latest.post.bin").c_str(), L"wb") != 0 || !hf) return false;
 	if (haveMat && (_wfopen_s(&mf, (dir + L"\\river-snapshot-latest.post.mat").c_str(), L"wb") != 0 || !mf)) { fclose(hf); return false; }
-	for (uint32_t r = 0; r < g.samplesY; r += 2)
-		for (uint32_t c = 0; c < g.samplesX; c += 2) {
-			const size_t idx = g.index(c, r);
-			fwrite(&g.h[idx], 2, 1, hf);
-			if (mf) fwrite(&g.mat[idx], 1, 1, mf);
-		}
-	if (mf) fclose(mf);
-	fclose(hf);
-	return true;
+	return WriteRiverRows(g,hf,mf);
 }
 
 // Cache one ship origin per Great River plot from the FINAL triangles.
@@ -3518,27 +3531,13 @@ inline bool WriteRiverSnapshot(const RiverPlan& plan, const SrvFeed::PlotRecord*
 	if (!meshTag) meshTag=tag;
 	if (finalMesh && !WriteFinalRiverMesh(meshTag,*finalMesh)) return false;
 	const uint32_t st = 2;
-	{
-		FILE* f = nullptr;
-		if (_wfopen_s(&f, bpath.c_str(), L"wb") != 0 || !f) return false;
-		for (uint32_t r = 0; r < g.samplesY; r += st)
-			for (uint32_t c = 0; c < g.samplesX; c += st) {
-				const uint16_t v = g.h[g.index(c, r)];
-				fwrite(&v, 2, 1, f);
-			}
-		fclose(f);
+	FILE *hf=nullptr, *mf=nullptr;
+	if (_wfopen_s(&hf,bpath.c_str(),L"wb") || !hf) return false;
+	if (g.mat.size()==g.h.size() && (_wfopen_s(&mf,(dir+L"\\river-snapshot-latest.mat").c_str(),L"wb") || !mf)) {
+		fclose(hf);
+		return false;
 	}
-	if (g.mat.size() == g.h.size()) {
-		FILE* mf = nullptr;
-		if (_wfopen_s(&mf, (dir + L"\\river-snapshot-latest.mat").c_str(), L"wb") == 0 && mf) {
-			for (uint32_t r = 0; r < g.samplesY; r += 2)
-				for (uint32_t c = 0; c < g.samplesX; c += 2) {
-					const uint8_t v = g.mat[g.index(c, r)];
-					fwrite(&v, 1, 1, mf);
-				}
-			fclose(mf);
-		}
-	}
+	if (!WriteRiverRows(g,hf,mf)) return false;
 	const auto& paths = plan.paths;
 	FILE* f = nullptr;
 	if (_wfopen_s(&f, jpath.c_str(), L"wb") != 0 || !f) return false;

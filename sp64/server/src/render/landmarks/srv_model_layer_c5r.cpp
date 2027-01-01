@@ -267,6 +267,18 @@ public:
 		if(!m_db.open(c5r::gamefs::toUtf8(dbPath), &e))
 			return c5r::Status::fail(c5r::Err::Io, "the database copy '" + c5r::gamefs::toUtf8(dbPath) + "': " + e.what);
 		ReadFacilityMarker();
+		// Terrain needs these IDs before the worker opens the model library.
+		auto improvementId = [&](bool enabled, const char* sql) {
+			std::vector<c5m::DbRow> ids;
+			if(enabled && m_db.query(sql,ids,&e) && ids.size()==1 && ids[0].size()==1 && !ids[0][0].null)
+				return std::atoi(ids[0][0].text.c_str());
+			return -1;
+		};
+		spdam::improvement().store(improvementId(o.greatriverFacilities && m_facilityFiles.count("spgr_dam0.gr2"),
+		    "SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_DAM'"));
+		spcanal::improvement().store(improvementId(o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2"),
+		    "SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_CANAL'"));
+		RNote("models: early river IDs canal=%d dam=%d", spcanal::improvement().load(), spdam::improvement().load());
 		c5r::gamefs::GameFiles::Options fo;
 		fo.extraLooseRoots = o.looseRoots;
 		C5R_TRY(m_files.open(o.install, fo));
@@ -312,7 +324,15 @@ public:
 			"spgr_canalscafistraight.gr2",
 			"spgr_canalscafibent.gr2"};
 		if(canal) for(size_t i=1;i<m_canal.size();++i) ports.push_back(pieces[i]);
-		C5R_TRY(m_lib.load(m_files, m_db, m_art, ports));
+		const bool scoped = o.greatriverFacilities && !o.cities && !o.landmarks && m_facilityMarker && !m_facilityFiles.empty();
+		std::unordered_set<std::string> selected;
+		if(scoped) {
+			selected = m_facilityFiles;
+			selected.insert(ports.begin(),ports.end());
+			for(const auto& cs : m_art.citySets())
+				if(cs.culture<6 && cs.eraSlot<4) selected.insert(c5m::basename_lower(cs.granny));
+		}
+		C5R_TRY(m_lib.load(m_files, m_db, m_art, ports, scoped ? &selected : nullptr));
 		m_index.reset(new WireIndex(m_lib, m_files));
 		C5R_TRY(m_index->build());
 		addCpuTextureNames(*m_index);   // ticket 4879: the bridge's maps (no library file names them)
@@ -344,13 +364,6 @@ public:
 		m_citiesEnabled = o.cities;
 		m_houses = riverhouses::Houses();
         m_dam.fill(-1);
-        spdam::improvement().store(-1);
-        if(dams) {
-            std::vector<c5m::DbRow> ids;
-            if(m_db.query("SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_DAM'",ids,&e)
-               && ids.size()==1 && ids[0].size()==1)
-                spdam::improvement().store(std::atoi(ids[0][0].text.c_str()));
-        }
         if(dams) for(size_t i=0;i<m_dam.size();++i) {
             const int f=m_lib.fileIndex(damFiles[i],1.f);
             if(f>=0 && m_lib.files()[f].ok && m_lib.files()[f].layout.parts.size()==1) {
@@ -359,7 +372,7 @@ public:
             } else RNote("SPGR dam: missing or invalid %s",damFiles[i]);
         }
         m_canal.fill(-1);
-		spcanal::improvement().store(-1);
+
 		if(canal)
 		{
 			bool ok=true;
@@ -370,10 +383,7 @@ public:
 				m_canal[i]=fi;
 				m_facilityFiles.insert(pieces[i]);
 			}
-			std::vector<c5m::DbRow> rows;
-			if(ok && m_db.query("SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_CANAL'",rows,&e)
-			   && rows.size()==1 && rows[0].size()==1)
-				spcanal::improvement().store(std::atoi(rows[0][0].text.c_str()));
+			if(!ok) spcanal::improvement().store(-1);
 			RNote("models: SPGR canal improvement %d",spcanal::improvement().load());
 		}
 		if(o.greatriverFacilities)

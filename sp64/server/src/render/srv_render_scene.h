@@ -962,7 +962,7 @@ private:
 	int m_gpuNSec = 0;
 	c5r::terrain::FrameStats m_lastStats;
 	WaterScene m_water;   // issue 3607: the tap reader and the water module
-	void updateGreatRiver();   // procedural Great River ribbon from the plot table
+	void updateGreatRiver(uint32_t initialTilePlots = 0);   // procedural Great River ribbon from the plot table
 	uint32_t m_greatRiverKey = 0xFFFFFFFFu, m_greatRiverFieldSeq = 0xFFFFFFFFu;
 	uint32_t m_greatRiverStockRevision = 0;
 	uint32_t m_greatRiverMask = 0xFFFFFFFFu;

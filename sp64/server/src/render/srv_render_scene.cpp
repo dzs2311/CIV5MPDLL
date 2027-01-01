@@ -930,7 +930,14 @@ void Scene::tapPoll()
 	m_grid = std::move(g);
 	m_haveGrid = true;
 	m_fieldLoadSeq = tb.loadSeq;
-	applyField(wantTilePlots());
+	const uint32_t tilePlots = wantTilePlots();
+	// The matching water tap often arrives before the terrain. Build directly
+	// from the untouched grid and publish only the carved field in that case.
+	if(m_rInit && tilePlots && m_fieldLoadSeq != m_greatRiverFieldSeq && m_water.hasWaterForLoad(m_fieldLoadSeq)) {
+		updateGreatRiver(tilePlots);
+		if(m_fieldLoadSeq == m_greatRiverFieldSeq) return;
+	}
+	applyField(tilePlots);
 }
 
 void Scene::poll()
@@ -1125,7 +1132,7 @@ static srvunits::UnitsCamera UnitsCameraOf(const SceneFrame& f)
 	return uc;
 }
 
-void Scene::updateGreatRiver()
+void Scene::updateGreatRiver(uint32_t initialTilePlots)
 {
 	size_t n = 0;
 	uint32_t key = 0;
@@ -1308,10 +1315,11 @@ void Scene::updateGreatRiver()
 		const bool canalCut=greatriver::buildCanals(p,int(m_fow.tableWidth()),int(m_fow.tableHeight()),
 			canals ? canalId : -1,m_grid,plan,canalMesh,m_riverOriginal);
 		greatriver::clearCanalBanks(*bank,m_grid,m_greatRiverMouths);
-		if (carved || restored || edgeCleared || canalCut)
+		if (initialTilePlots || carved || restored || edgeCleared || canalCut)
 		{
-			RNote("Great River: channel carved under the ribbon; re-applying terrain field");
-			if (m_fieldTilePlots) applyField(m_fieldTilePlots);
+			RNote("Great River: %s terrain field", initialTilePlots ? "single initial" : "re-applying");
+			const uint32_t tiles = initialTilePlots ? initialTilePlots : m_fieldTilePlots;
+			if (tiles) applyField(tiles);
 			// absorb our own field update: its field seq / dirty flag must not make
 			// the next draw rebuild the mesh from the carved heights
 			m_greatRiverFieldSeq = m_fieldLoadSeq;

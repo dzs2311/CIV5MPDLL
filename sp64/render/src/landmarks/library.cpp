@@ -107,7 +107,7 @@ const Model* ModelLibrary::model(const std::string& name) const {
 }
 
 Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, const cities::ArtCatalogue& art,
-                          const std::vector<std::string>& extraPieces) {
+                          const std::vector<std::string>& extraPieces, const std::unordered_set<std::string>* selectedFiles) {
     const auto t0 = std::chrono::steady_clock::now();
     evictAll();
     loaded_ = false;
@@ -178,12 +178,17 @@ Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, 
         if (!modelIndex_.count(name)) modelIndex_[name] = idx;   // model(name): the first scale
         return idx;
     };
+    // Keep row indices and scales intact. Out-of-scope models have no layout or wire keys.
+    auto includeFile = [&](const std::string& name, float scale, ModelClass cls) -> int32_t {
+        if (selectedFiles && !selectedFiles->count(c5m::basename_lower(name))) return -1;
+        return addFile(name, scale, cls);
+    };
     auto bindFxs = [&](uint32_t mi) {
         Model& m = models_[mi];
         if (m.file >= 0) return;
         const std::pair<std::string, bool>& r = resolveFxs(m.name);
         m.animated = r.second;
-        if (!r.first.empty()) m.file = addFile(r.first, m.scale, m.cls);
+        if (!r.first.empty()) m.file = includeFile(r.first, m.scale, m.cls);
     };
 
     // 1. Landmark rows.
@@ -236,11 +241,11 @@ Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, 
     // 3. Walls and the Great Wall: the files by name at scale 1 [I: the wall scale is not read, landmark-renderer.md].
     for (uint32_t i = 0; i < cities::kWallFiles; ++i) {
         const uint32_t mi = addModel(cities::wallFile(i), 1.0f, Source::Wall, ModelClass::CityPiece);
-        models_[mi].file = addFile(cities::wallFile(i), 1.0f, ModelClass::CityPiece);
+        models_[mi].file = includeFile(cities::wallFile(i), 1.0f, ModelClass::CityPiece);
     }
     for (uint32_t i = 0; i < cities::kGreatWallFiles; ++i) {
         const uint32_t mi = addModel(cities::greatWallFile(i), 1.0f, Source::GreatWall, ModelClass::CityPiece);
-        models_[mi].file = addFile(cities::greatWallFile(i), 1.0f, ModelClass::CityPiece);
+        models_[mi].file = includeFile(cities::greatWallFile(i), 1.0f, ModelClass::CityPiece);
     }
     counts_.wallFiles = cities::kWallFiles;
     counts_.greatWallFiles = cities::kGreatWallFiles;
@@ -252,7 +257,7 @@ Status ModelLibrary::load(const gamefs::GameFiles& files, c5m::TableSource& db, 
         setFiles.insert(cs.granny);
         const uint32_t mi = addModel(cs.granny, 1.0f, Source::CitySet, ModelClass::CityBlock);
         models_[mi].citySets.push_back(si);
-        if (models_[mi].file < 0) models_[mi].file = addFile(cs.granny, 1.0f, ModelClass::CityBlock);
+        if (models_[mi].file < 0) models_[mi].file = includeFile(cs.granny, 1.0f, ModelClass::CityBlock);
     }
     counts_.citySetEntries = static_cast<uint32_t>(art.citySets().size());
     counts_.citySetFiles = static_cast<uint32_t>(setFiles.size());
