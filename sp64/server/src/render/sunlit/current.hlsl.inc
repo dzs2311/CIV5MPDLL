@@ -396,7 +396,10 @@ estuary+=float3(.041,.052,.034)*(featherM-.5);
  float lateral=abs(2*v.bank.y-1);
  float broken=(noise2(p*.23+normal*.33)-.5)*.042;
  float reach=smoothstep(.0,.32,v.bank.x);
- float flank=smoothstep(.20+.22*reach,.94,lateral);
+ // The wet lip is at U=.264. Its edge moves from |V|=1 to .68 at
+ // the throat. Fade to the copied sea along that sloping boundary.
+ float flareEdge=lerp(1.,.68,saturate((v.bank.x-.264)/.236));
+ float flank=smoothstep(.20+.22*reach,.97,lateral/flareEdge);
  float feather=smoothstep(.006,.295,v.bank.x+broken*reach-.095*flank);
  float core=feather*(1-flank);
  float tip=1-core;

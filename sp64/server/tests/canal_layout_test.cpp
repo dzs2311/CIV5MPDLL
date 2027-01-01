@@ -201,6 +201,11 @@ int main(){
         CHECK(buildCanals(p.data(),5,5,id,g,plan,coast,original));
         const auto* v=reinterpret_cast<const float*>(coast.vb.data());
         CHECK(v[12*8+5]>.20f && v[12*8+5]<.35f && v[36*8+5]<.35f);
+        // Both wet lips must reach the transparent sides of the canal mask.
+        for(int i : {12,36}) {
+            CHECK(std::fabs(v[i*8+5]-.264f)<.0001f);
+            CHECK(v[i*8+6]==1.f && v[(i+1)*8+6]==0.f);
+        }
         CHECK(v[12*8]>=205 && v[12*8]<218);
         CHECK(v[36*8]<=112 && v[36*8]>100);
         for(auto& kv:original) g.h[kv.first]=uint16_t(kv.second);

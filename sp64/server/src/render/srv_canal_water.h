@@ -302,7 +302,12 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
             } else {
                 // The lip is already two wet rows beyond shore. Start blending
                 // inside the flared walls, not beyond the last stone.
-                if(arm.wetLip) path.uvAlong[tip+2*step]=.736f;
+                if(arm.wetLip) {
+                    path.uvAlong[tip+2*step]=.736f;
+                    // Water already covers both corners. Sample the transparent
+                    // mask border here too, rather than the opaque masonry inset.
+                    weights[tip+2*step]={{0.f,0.f}};
+                }
                 path.uvAlong[tip+step]=.84f;
                 weights[tip+step]={{0.f,0.f}};
             }
