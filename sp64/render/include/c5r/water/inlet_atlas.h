@@ -91,7 +91,8 @@ struct Atlas {
                     const float x=verts[id][0]-centre.x,y=verts[id][1]-centre.y,d=x*x+y*y;
                     far2=(std::max)(far2,d); near2=(std::min)(near2,d);
                 }
-                if (near2<best && near2<26*26 && far2<47*47) { best=near2; chart=i; }
+                const float reach=centre.pool?92.f:47.f;
+                if (near2<best && near2<26*26 && far2<reach*reach) { best=near2; chart=i; }
             }
             if (chart==charts.size()) ordinary.push_back(tri);
             else charts[chart].push_back(tri);
@@ -104,6 +105,8 @@ struct Atlas {
         }
         for (size_t i=0;i<charts.size();++i) {
             const auto centre=src.inlets[i];
+            // Reservoir faces can extend beyond the ordinary half-tile.
+            const float scale=centre.pool?1.f:2.f;
             const int ox=int(i%cols)*tile+tile/2,oy=int(i/cols)*tile+tile/2;
             std::vector<Segment> banks;
             for (const auto& edge:edges) if (edge.second==1) {
@@ -119,7 +122,7 @@ struct Atlas {
                 for (int j=0;j<3;++j) {
                     auto& id=tri[j];
                     p[j]=verts[id];
-                    p[j][0]=(p[j][0]-centre.x)*2; p[j][1]=(p[j][1]-centre.y)*2;
+                    p[j][0]=(p[j][0]-centre.x)*scale; p[j][1]=(p[j][1]-centre.y)*scale;
                     auto& copy=copies[id];
                     if (!copy) {
                         auto v=verts[id];
@@ -140,8 +143,9 @@ struct Atlas {
                     const float b=(dx*cy-dy*cx)/det,c=(dy*bx-dx*by)/det,a=1-b-c;
                     if ((std::min)({a,b,c})<-.0001f) continue;
                     const float u=a*p[0][5]+b*p[1][5]+c*p[2][5],v=a*p[0][6]+b*p[1][6]+c*p[2][6];
-                    const float px=(x+.5f)*.5f,py=(y+.5f)*.5f;
-                    const float mix=smooth((21.f-std::sqrt(px*px+py*py))/8.f);
+                    const float px=(x+.5f)/scale,py=(y+.5f)/scale;
+                    const float radius=std::sqrt(px*px+py*py);
+                    const float mix=centre.pool?smooth((13.f-radius)/7.f):smooth((21.f-radius)/8.f);
                     float dist2=36.f;
                     if (mix>0) for (const auto& s:banks) dist2=(std::min)(dist2,s.distance2(px,py));
                     // Narrow tributaries need a shorter feather so their two
@@ -155,7 +159,7 @@ struct Atlas {
                     const float original=sample<128,32,1>(art.alpha,u,v);
                     const size_t idx=((oy+y)*width+(ox+x))*4;
                     opacity[idx]=opacity[idx+1]=opacity[idx+2]=255;
-                    opacity[idx+3]=uint8_t(.5f+original*(1-mix)+205.f*mask*mix);
+                    opacity[idx+3]=uint8_t(.5f+original*(1-mix)+(centre.pool?229.f:205.f)*mask*mix);
                     // Use one continuous diffuse profile across the weld. The
                     // two ribbons can run in opposite UV directions, so average
                     // the two shores at equal depth, retaining local variation

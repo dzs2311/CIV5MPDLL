@@ -31,6 +31,8 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
     };
     struct Arm {
         P2 u; float half,throat,end,z; bool mouth;
+        bool wetLip=false;
+        float crossing=0.f;
         int next=-1;
         float reach=5.f, receiverWidth=0, drift=0, riverStation=0;
         float level(float centre) const { return centre+(z-centre)*throat/end; }
@@ -101,7 +103,8 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
                     if(wetRows==2) break;
                 }
                 arm.end=(std::min)(L,arm.end+.044f*L);
-                arm.reach=2.f;
+                arm.wetLip=wetRows==2;
+                arm.reach=arm.wetLip?.17f*L:2.f;
             } else {
                 float nearest=2.f*L;
                 for(size_t r=0;r<plan.sections.size() && r<plan.paths.size();++r) {
@@ -137,6 +140,7 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
                         if(score>=nearest) continue;
                         nearest=score;
                         arm.riverStation=along;
+                        arm.crossing=std::fabs(dot);
                         arm.end=along-.25f*side*std::fabs(dot);
                         arm.z=z+.03f;
                         arm.receiverWidth=(std::min)(bank.leftHalf(),bank.rightHalf());
@@ -241,7 +245,7 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
             float half=across*(outer && arm.mouth?1.68f:1.f);
             if(outer && arm.next>=0) half=(std::max)(half,channelHalf(tiles.at(arm.next)));
             add({c.x+arm.u.x*len,c.y+arm.u.y*len},{-sign*arm.u.y,sign*arm.u.x},
-                outer?arm.z:arm.level(t.z),half);
+                outer ? arm.z+(arm.receiverWidth>0?.32f:0.f) : arm.level(t.z),half);
         };
         for(auto& arm:arms) if(arm.mouth) {
             const float sx=(arm.end-arm.throat)/14.1f;
@@ -253,13 +257,12 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
             poses.push_back({2,c.x+arm.u.x*arm.throat,c.y+arm.u.y*arm.throat,arm.level(t.z),
                 -arm.u.x*sx,-arm.u.y*sx,across/4.5f,scale,(arm.level(t.z)-arm.z)/14.1f});
         }
-        // Keep the entire stone opening opaque. Only the projecting apron
-        // fades, inside the receiving water, never over the exposed bank.
+        // The apron overlaps the receiving water. Its opacity is assigned
+        // separately below, without shrinking the excavated channel.
         auto apron=[&](const Arm& arm,float sign,float f) {
             const float w0=across*1.68f;
-            float width=arm.receiverWidth>0?(std::min)(w0,.73f*arm.receiverWidth):w0;
-            // Keep the stone lip in place. Run a solid span to the river
-            // axis, then taper only the remaining underwater extension.
+            float width=arm.receiverWidth>0?(std::min)(w0,.73f*arm.receiverWidth):w0*1.12f;
+            // Keep the stone lip in place and taper towards the river axis.
             const bool river=arm.receiverWidth>0;
             const float join=(std::max)(arm.end+.25f,arm.riverStation);
             const float len=river?join+(f==1.f?arm.reach:0.f):arm.end+arm.reach*f;
@@ -285,8 +288,22 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
             // Clamp-sampled opacity is zero at the outside edge of the fan.
             path.uvAlong[tip]=1.f;
             weights[tip]={{0.f,0.f}};
-            if(!arm.receiverWidth) {
-                path.uvAlong[tip+step]=.8f;
+            if(arm.receiverWidth>0) {
+                // A skew crossing can leave one corner over dry ground.
+                // Fade only when the flared span fits inside the river.
+                const float skew=std::sqrt((std::max)(0.f,1.f-arm.crossing*arm.crossing));
+                const float margin=arm.receiverWidth-1.68f*across*skew-std::fabs(arm.drift);
+                const float lip=BankSmooth((margin-std::fabs(arm.riverStation-arm.end)*arm.crossing-1.f)/3.f);
+                const float axis=BankSmooth((margin-1.f)/3.f);
+                path.uvAlong[tip+2*step]=.5f+.23f*lip;
+                path.uvAlong[tip+step]=.5f+.37f*axis;
+                weights[tip+2*step]={{.32f*(1-lip),.32f*(1-lip)}};
+                weights[tip+step]={{.32f*(1-axis),.32f*(1-axis)}};
+            } else {
+                // The lip is already two wet rows beyond shore. Start blending
+                // inside the flared walls, not beyond the last stone.
+                if(arm.wetLip) path.uvAlong[tip+2*step]=.736f;
+                path.uvAlong[tip+step]=.84f;
                 weights[tip+step]={{0.f,0.f}};
             }
         };
@@ -295,6 +312,9 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
         AppendRibbon(water,coverage,path,banks,&weights,nullptr,false);
         // Lower only the bed. Keep the original samples for demolition/load restoration.
         for(size_t k=1;k<banks.size();++k) {
+            // Stop at the first offshore row. The outer fan is visual only.
+            if((l.wetLip && k==1) || (r.wetLip && k+1==banks.size())) continue;
+            const bool seaward=(l.wetLip && k==2) || (r.wetLip && k+2==banks.size());
             const auto& A=banks[k-1]; const auto& B=banks[k];
             const float dx=B.centre.x-A.centre.x,dy=B.centre.y-A.centre.y,len2=dx*dx+dy*dy;
             if(len2<.0001f) continue;
@@ -319,6 +339,20 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
                 float rx=px-u*dx,ry=py-u*dy;
                 float edge=std::sqrt(rx*rx+ry*ry)-(A.leftHalf()+(B.leftHalf()-A.leftHalf())*u);
                 if(edge>=landing+shoulder) continue;
+                // No rounded cap or grading beyond the surveyed sea opening.
+                if(seaward && (edge>=0 || u<=0 || u>=1)) continue;
+                // Cap every segment, including the body's rounded shoulder:
+                // an inland segment must not grade the far bank either.
+                auto beyond=[&](const Arm& arm,bool apronSegment) {
+                    if(!arm.mouth || (!arm.receiverWidth && !arm.wetLip)) return false;
+                    float along=(px+A.centre.x-c.x)*arm.u.x+(py+A.centre.y-c.y)*arm.u.y;
+                    if(along<=arm.end) return false;
+                    const float limit=arm.receiverWidth>0 ?
+                        (std::max)(arm.end+.25f,arm.riverStation)+arm.reach :
+                        arm.end+.35f*arm.reach;
+                    return along>limit || !apronSegment || edge>0;
+                };
+                if(beyond(l,k<=2) || beyond(r,k+2>=banks.size())) continue;
                 size_t idx=size_t(y)*g.samplesX+size_t(col);
                 // The river pass paints a sand strip before the canal is cut.
                 // Restore it even if the river has already lowered this sample.
@@ -333,7 +367,25 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
                 // A level, dry verge under the steps. Never raise the receiving bed.
                 const float ramp=(std::min)(1.f,(std::max)(0.f,(edge-pad)/(1.6f*scale)));
                 const float depth=outlet?(std::max)(.85f,3.f*g.sz):.32f;
-                float packed=(z-depth+(depth+.22f*scale)*ramp)*255.f/g.sz;
+                float bed=z-depth+(depth+.22f*scale)*ramp;
+                if(outlet) {
+                    const bool left=l.mouth && k<=3;
+                    const Arm& arm=left?l:r;
+                    // Deepen inside the channel only. Use the receiver level
+                    // rather than the raised lip as the reference at the join.
+                    float t=left?float(k)-u:float(banks.size()-1-k)+u;
+                    float blend=BankSmooth((3.f-t)*1.5f)*BankSmooth(-edge/(2.f*scale));
+                    if(seaward) blend*=BankSmooth(t-1.f);
+                    const float floor=arm.receiverWidth>0 ? g.waterZ+kCarveFloorLift : 0.f;
+                    const float bottom=(std::max)(floor,(std::min)(z,arm.z)-depth-.72f*scale);
+                    bed+=blend*((std::min)(bottom,bed)-bed);
+                    if(seaward) {
+                        if(blend<=0) continue;
+                        const float ground=g.h[idx]*g.sz/255.f;
+                        bed=ground+blend*(bed-ground);
+                    }
+                }
+                float packed=bed*255.f/g.sz;
                 if(packed>=g.h[idx]) continue;
                 if(edge>landing) {
                     float grade=(edge-landing)/shoulder;

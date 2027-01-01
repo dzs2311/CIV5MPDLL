@@ -1195,11 +1195,12 @@ void Scene::updateGreatRiver()
                 if(!state || !greatriver::IsGreatRiver(p[i])) continue;
                 float xy[2];
                 c5r::arc::plotToWorldXY(m_grid,int(i)%w,int(i)/w,xy);
-                spdam::solve(plan,int(i),xy[0],xy[1],period,state,*reservoirs);
+                spdam::solve(plan,int(i),xy[0],xy[1],period,state,*reservoirs,&plan.junctionBanks);
             }
             if(!reservoirs->empty()) {
                 for(size_t i=0;i<plan.paths.size();++i) if(plan.paths[i].waterPriority==0)
                     plan.junctionBanks[i]=greatriver::JunctionBankWeights(plan.paths[i],plan.sections[i],plan.paths);
+                greatriver::OpenPoolInlets(plan,period);
                 RNote("Great River: solved %u dam sites",unsigned(reservoirs->size()));
             }
         }
@@ -1281,7 +1282,14 @@ void Scene::updateGreatRiver()
 		// 2) restore the old thin-river valley + carve the Great River channel, then
 		//    re-apply the terrain field; the weld below reads this FINAL terrain.
 		const bool carved = greatriver::CarveChannel(plan, p, n, m_fow.tableWidth(), m_fow.tableHeight(), m_grid, welded ? &weldStarts : nullptr, &m_riverOriginal, nullptr, beach, m_res ? m_res->greatRiverBankRows() : nullptr);
-		const size_t edgeCleared = greatriver::LowerWaterEdgePokes(mesh, unifiedRivers ? generatedVertices : mesh.vb.size() / 32, m_grid, &m_riverOriginal);
+		const size_t extraWaterStart=mesh.vb.size()/32;
+        if(unifiedRivers) {
+            const size_t feeders=greatriver::ClipPoolFeeders(mesh,plan);
+            if(feeders) RNote("Great River: trimmed reservoir feeders (%zu input faces)",feeders);
+        }
+        size_t exposedSamples=0;
+        const size_t edgeCleared = greatriver::LowerWaterEdgePokes(mesh, unifiedRivers ? generatedVertices : mesh.vb.size() / 32, m_grid, &m_riverOriginal, stockDocks.empty()?nullptr:&stockDocks,extraWaterStart,&exposedSamples);
+        RNote("Great River: full resolution bed check: %zu exposed water samples after clearance",exposedSamples);
 		if (edgeCleared) RNote("Great River: water-edge clearance lowered %zu ground samples", edgeCleared);
 		c5r::water::Mesh canalMesh;
 		const bool canalCut=greatriver::buildCanals(p,int(m_fow.tableWidth()),int(m_fow.tableHeight()),

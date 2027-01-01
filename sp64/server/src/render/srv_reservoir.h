@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -35,7 +36,8 @@ inline float local(float x,float period) {
 // Keep the native station order, elevations and UVs. Only move the two banks;
 // the terrain cutter and decals subsequently consume the same welded ribbon.
 template<class Plan>
-bool solve(Plan& plan,int plot,float x,float y,float period,int status,Layout& layout) {
+bool solve(Plan& plan,int plot,float x,float y,float period,int status,Layout& layout,
+           const std::vector<std::vector<std::array<float,2>>>* joins=nullptr) {
     size_t path=0,mid=0;
     float best=32.f*32.f;
     bool found=false;
@@ -89,6 +91,10 @@ bool solve(Plan& plan,int plot,float x,float y,float period,int status,Layout& l
             const float upstream=smooth((t+34)/12);
             const float downstream=1.f-smooth((b.along-g.along-1.f)/7.f);
             float extra=(std::max)(0.f,edge-base)*upstream*downstream*fill*end;
+            // Keep the surveyed opening on the tributary side. The fitted
+            // feeder mesh does not move when the reservoir expands.
+            if(joins && path<joins->size() && j<(*joins)[path].size())
+                extra*=1.f-(*joins)[path][j][side>0?0:1];
             b.pool=(std::max)(b.pool,smooth(extra/8.f));
             (side>0?b.leftFactor:b.rightFactor)*=1.f+extra/base;
         }

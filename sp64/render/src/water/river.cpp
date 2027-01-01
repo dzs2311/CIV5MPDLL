@@ -376,7 +376,7 @@ Status RiverRenderer::setMesh(const Mesh& m) {
         if (ix >= vertices) return Status::fail(Err::BadLayout, "river setMesh: index " + std::to_string(i) + " past the vertex buffer");
     }
     if (m.canalLast && !p_->canalMask) {
-        // U=.5 inside the masonry, .35 at the lip, zero in the receiver.
+        // U=.5 inside the masonry, .264 at the sea lip, zero in the receiver.
         // Roll off the corners first and keep the throat completely covered.
         uint32_t pixels[128*64];
         auto smooth=[](float t) {
@@ -386,7 +386,7 @@ Status RiverRenderer::setMesh(const Mesh& m) {
         for(int y=0;y<64;++y) for(int x=0;x<128;++x) {
             float u=float(x)/127.f, v=std::abs(float(y)/63.f*2-1);
             float a=smooth((u-.02f-.16f*v*v)/.35f)*smooth((1-v)/.29f);
-            pixels[y*128+x]=0xffffffu|(uint32_t(a*255+.5f)<<24);
+            pixels[y*128+x]=0x01010101u*uint32_t(a*255+.5f);
         }
         C5R_TRY(tex2d(p_->dev,DXGI_FORMAT_R8G8B8A8_UNORM,128,64,pixels,512,&p_->canalMask));
     }
@@ -528,7 +528,11 @@ Status RiverRenderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv
     ctx->PSSetShaderResources(0, 14, srv);
     uint32_t n = 0;
     int used = -1;
-    for (const Mesh::Draw& d : p.draws) {
+    // Even transparent stock pixels write depth. Finish the enhanced trunk
+    // before drawing the canal so its translucent apron has a river underneath.
+    const bool deferCanal=p.canalLast && p.canalMask && p.draws.size()>1 &&
+                          shared.current && shared.current->vertices && !shared.stockStreams;
+    auto drawBase=[&](const Mesh::Draw& d) {
         if (n==1 && p.inletViews[0]) ctx->PSSetShaderResources(5,2,p.inletViews);
         if(p.canalLast && n+1==p.draws.size() && p.canalMask) {
             ID3D11ShaderResourceView* inputs[]={p.canalMask,srv[6]};
@@ -539,6 +543,10 @@ Status RiverRenderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv
         ctx->DrawIndexed(d.indexCount, d.startIndex, d.baseVertex);
         used = dp;
         ++n;
+    };
+    for (const Mesh::Draw& d : p.draws) {
+        if(deferCanal && &d==&p.draws.back()) break;
+        drawBase(d);
     }
     for (const RiverLayer* flow : {shared.current,shared.streams}) {
         const bool canal = flow && flow==shared.streams && p.canalLast && p.canalMask && !p.draws.empty();
@@ -570,6 +578,7 @@ Status RiverRenderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv
         ctx->OMSetDepthStencilState(p.dss, 0);
         ctx->VSSetShader(p.vs, nullptr, 0);
         ctx->PSSetShader(p.ps[used], nullptr, 0);
+        if(deferCanal && flow==shared.current) drawBase(p.draws.back());
     }
     ID3D11ShaderResourceView* none[14] = {};
     ctx->PSSetShaderResources(0, 14, none);

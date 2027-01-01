@@ -87,16 +87,24 @@ float4 ps(V v):SV_Target{
  float2 fine=roughWave.Sample(linearWrap,p/float2(24,14)+float2(.021,.034)*time+broad*.21).rg-.5;
  float2 crossWave=roughWave.Sample(linearWrap,float2(p.x+p.y,p.y-p.x)/float2(52,32)+float2(.02,-.027)*time).rg-.5;
  float2 normal=(broad*.77+fine*.33+crossWave*.24)*(.49+.51*channel)*(1+.24*churn);
- float2 slope=normal;
+ // Filter short waves at strategic zoom before they move the riverbed.
+ float footprint=length(fwidth(p));
+ float resolution=1-smoothstep(.28,1.12,footprint);
+ float2 slope=(.72*broad+.19*crossWave+.16*fine*resolution)*(.55+.45*channel);
  float3 N=normalize(float3(normal,1));
  float3 look=normalize(camera.xyz-v.world);
  float3 refl=reflect(-look,N);
  float fres=.021+.52*pow(1-saturate(dot(look,N)),4);
  float light=saturate(dot(refl,normalize(float3(.31,.67,.78))));
  // Keep the gravel fixed. Refract toward the bed, limiting displacement at banks.
- float3 ray=refract(-look,normalize(float3(normal*1.85,1)),.752);
- float2 offset=ray.xy/max(.38,-ray.z)*min(1.4,.21*d);
- float2 hit=p+offset*smoothstep(.0,1.4,riverAt(p+offset).x);
+ // Displace relative to a flat interface, keeping the bed anchored
+ // as the camera moves. Fade the displacement on both sides of the ray.
+ float3 ray=refract(-look,normalize(float3(slope,1)),.752);
+ float3 flatRay=refract(-look,float3(0,0,1),.752);
+ float2 bend=ray.xy/max(.5,-ray.z)-flatRay.xy/max(.5,-flatRay.z);
+ float2 offset=bend*min(2.6,.42*d)*resolution;
+ offset*=min(1.,.65/max(.001,length(offset)));
+ float2 hit=p+offset*smoothstep(.25,1.8,min(d,riverAt(p+offset).x));
  float grain=noise2(hit*.44);
  float basin=noise2(hit*.025+.38*pool);
  float shelf=noise2(hit*.112+grain*.24);
@@ -152,17 +160,19 @@ estuary+=float3(.041,.052,.034)*(featherM-.5);
  float shadow=1-smoothstep(.0,3.2,riverAt(p+float2(-1.6,3.3)+normal*.85).x);
  water*=1-.29*shadow;
  float eddy=noise2(v.world.xy*.09+normal);
- float glint=(.034*pow(light,21)+.25*pow(light,186)*(.16+.84*eddy));
+ float3 micro=normalize(float3(normal+.31*fine*resolution,1));
+ float sunDot=saturate(dot(reflect(-look,micro),normalize(float3(.31,.67,.78))));
+ float glint=.068*pow(light,14)+.19*pow(light,88)
+             +.58*pow(sunDot,310)*(.22+.78*eddy)*resolution;
  float3 sky=lerp(float3(.21,.38,.42),float3(.52,.69,.74),saturate(1-refl.z));
  // WaterFrame 0x160 and t4 are shared with the stock reflection pass.
  float4 rp=mul(float4(v.world,1),reflectionVP);
- float2 reflectedUV=rp.xy/max(.001,rp.w)*float2(.5,-.5)+.5+normal*.013;
+ float2 reflectedUV=rp.xy/max(.001,rp.w)*float2(.5,-.5)+.5+slope*.009;
  float4 scene=sceneReflection.SampleLevel(linearEdge,saturate(reflectedUV),0);
  float valid=step(.001,rp.w)*step(max(abs(reflectedUV.x-.5),abs(reflectedUV.y-.5)),.498);
- float reflected=smoothstep(.96,1,fog.z)*valid*saturate(scene.a)*(.09+.14*deep);
- water=lerp(water,scene.rgb,reflected);
+ float reflected=smoothstep(.96,1,fog.z)*valid*saturate(scene.a);
  float glimmer=pow(saturate(1-abs(fine.y+.41*broad.x)*8),5);
- float3 color=lerp(water,sky,fres)+glint*float3(1,.91,.72);
+ float3 color=water;
  color+=float3(.012,.019,.016)*glimmer*(.42+.58*channel);
  // Discontinuous threads follow the local current with bounded UV travel.
  float2 a=p-shift,b=p-other;
@@ -195,10 +205,21 @@ estuary+=float3(.041,.052,.034)*(featherM-.5);
  float2 drift=lerp(na,nb,mixPhase);
  float ripple=lerp(noise2(a*float2(.44,1.51)+broad*.52),noise2(b*float2(.44,1.51)+broad*.52),mixPhase);
  float tilt=dot(drift,float2(-.46,.83))+.72*(ripple-.5);
- float skyMix=.036+.15*smoothstep(.06,.40,tilt)+.35*fres;
- color=lerp(lerp(clearWater,color,.23),sky,skyMix);
+ // Use the pre-river frame only for local bed detail. Reject banks,
+ // submerged mouths and the visibility boundary; never sample across land.
+ if(pad>.5 && d>1.8 && sight>.99 && useMouth<.5){
+   float4 hp=mul(float4(hit,v.world.z,1),vp);
+   float2 uv=hp.xy/max(.001,hp.w)*float2(.5,-.5)+.5;
+   float2 groundUV=mul(float4(hit,v.world.z,1),overlay).xy*float2(.5,-.5)+.5;
+   float inside=step(max(abs(uv.x-.5),abs(uv.y-.5)),.498)*step(.001,hp.w);
+   float visibleBed=smoothstep(.98,1,visibility.SampleLevel(linearEdge,groundUV,0).z);
+   float3 bedSample=oceanScene.SampleLevel(linearEdge,saturate(uv),0).rgb;
+   float3 bedDetail=clamp(bedSample-oceanScene.Load(int3(v.pos.xy,0)).rgb,-.12,.12);
+   clearWater+=bedDetail*clear*smoothstep(1.8,4,d)*inside*visibleBed*resolution*.55;
+ }
+ color=lerp(clearWater,color,.23);
  color+=float3(.32,.37,.36)*detail*smoothstep(.31,.51,tilt)*(.33+.67*pulse);
- color+=float3(.12,.154,.15)*tilt*detail+glint*.7;
+ color+=float3(.12,.154,.15)*tilt*detail;
  color*=lerp(.62,1.,sight);
  // Remove the stock ribbon over the submerged cap using the pre-river sea.
  float submerged=useMouth*pad*smoothstep(-.85*shape.y,-1.5,alongM+1.2*(curlM-.5));
@@ -235,13 +256,21 @@ estuary+=float3(.041,.052,.034)*(featherM-.5);
  float3 joined=.72*color+float3(.057,.084,.087)*lerp(.62,1.,sight);
  color=lerp(color,joined,meet);
  weight=lerp(weight,1.,meet);
+ // Composite surface light last, before the estuary handoff. The
+ // reflection target is transparent wherever no model was rendered.
+ float specVisibility=smoothstep(.96,1,fog.z)*smoothstep(.1,1.9,d);
+ float skyMix=.048+.11*smoothstep(.06,.40,tilt)+.66*fres;
+ color=lerp(color,sky,saturate(skyMix)*specVisibility);
+ color=lerp(color,scene.rgb,reflected*specVisibility*(.45+.18*deep+.14*fres));
+ color+=glint*float3(1,.91,.70)*specVisibility;
  float3 sea=oceanScene.Load(int3(v.pos.xy,0)).rgb;
  // Hold a shallow blue-green tint before handing over to sea.
  float brackish=thin*pad*smoothstep(.0,4.,off)*(1-smoothstep(4.,19.,off));
  sea=lerp(sea,float3(.085,.245,.226)+.21*sea,.12*brackish*(1-junction.r));
  float opacityOut=lerp(weight,1.,submerged);
  color=lerp(color,sea,submerged/max(.0001,opacityOut));
- weight=opacityOut;
+ // Do not let junction highlights repaint the transparent canal rim.
+ weight=opacityOut*lerp(1.,coverage,join);
  return float4(color,weight*visibleMix*(1-saturate(mark*2)));
 }
 )current"

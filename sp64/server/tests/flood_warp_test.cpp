@@ -69,7 +69,7 @@ int main() {
   cam.camWorld[14] = 250;
   cam.camWorld[15] = 1;
   unsigned clock = 100;
-  int blue = 0, field = 0;
+  int blue = 0, field = 0, pools = 0;
   bool covered[128][128] = {};
   int outside = 0;
   int mud = 70;
@@ -87,12 +87,14 @@ int main() {
     if (FAILED(ctx->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m)))
       return -1;
     int n = 0;
-    upper = lower = 0;
+    upper = lower = pools = 0;
     field = static_cast<unsigned char *>(m.pData)[64 * m.RowPitch + 89 * 4];
     blue = static_cast<unsigned char *>(m.pData)[64 * m.RowPitch + 64 * 4 + 2];
     for (int y = 0; y < 128; y++)
       for (int x = 0; x < 128; x++) {
         bool visible = ((unsigned char *)m.pData)[m.RowPitch * y + x * 4] != 0;
+        const auto* pixel=static_cast<unsigned char*>(m.pData)+m.RowPitch*y+x*4;
+        if (visible && pixel[2]>30 && pixel[2]>pixel[0]) ++pools;
         n += visible;
         (y < 64 ? upper : lower) += visible;
         if (value)
@@ -119,6 +121,9 @@ int main() {
   int bankPixels = draw(0, 1);
   printf("wet material pixels=%d\n", bankPixels);
   CHECK(bankPixels > 0 && blue == 0);
+  printf("flat puddle pixels=%d\n",pools);
+  CHECK(pools>0 && pools<bankPixels/2);
+  CHECK(draw(0, 2) == bankPixels); // fog refresh, same visible ground
   CHECK(SPFloodLabV1(32032, 32032, 1, 0, 0) == 2402);
   CHECK(draw(0, 1) == bankPixels);
   CHECK(SPFloodLabV1(32032, 32032, 0, 0, 0) == 2400);
@@ -202,4 +207,20 @@ int main() {
   int hidden = draw(200, 2);
   printf("pixels low=%d high=%d off=%d hidden=%d\n", low, high, off, hidden);
   CHECK(low > 0 && high > low && off == 0 && hidden == 0);
+  // A shallow depression in the exposed floodplain should reflect the sky
+  // before the residual film dries. Keep the channel itself untouched.
+  reset();
+  states[36]=c5r::fow::PlotState::Visible;
+  art={};
+  for(int y=240;y<=272;++y) for(int x=276;x<=308;++x) {
+    int d=(x-292)*(x-292)+(y-256)*(y-256);
+    if(d<144) g.h[y*512+x]=uint16_t(55*256-(144-d)*4);
+  }
+  SPFloodLabV1(36036,36036,1,0,0);
+  CHECK(draw(200,3)>0);
+  CHECK(draw(0,3)>0 && blue==0);
+  printf("reflective puddles=%d pixels\n",pools);
+  CHECK(pools>0);
+  clock+=20000;
+  CHECK(draw(0,3)==0 && !active);
 }

@@ -111,7 +111,7 @@ float noise(float2 p){
 }
 V groundVS(float4 p:POSITION,float4 mask:TEXCOORD0){
  V o;
- o.pos=mul(mul(float4(p.xy,params.x+p.z+.115,1),view),proj);
+ o.pos=mul(mul(float4(p.xy,params.x+p.z+.19,1),view),proj);
  o.data=p;o.mask=mask;
  return o;
 }
@@ -127,35 +127,41 @@ float4 groundPS(V v):SV_Target{
  float grain=noise(p*.51+warp*.66);
  float mottling=noise(p*.183+warp*.82);
  float life=saturate(v.mask.z);
- float edge=smoothstep(.015,.32,v.data.z)*smoothstep(.75,8.6,v.mask.x+1.65*(macro-.5));
+ float edge=smoothstep(.015,.32,v.data.z)*smoothstep(.35,4.8,v.mask.x+1.65*(macro-.5));
  float margin=v.mask.w-arrival;
  edge*=smoothstep(.008,.29,margin+.082*(mottling-.5));
- float hollow=saturate(-v.mask.y);
+ // Flat terraces can hold small puddles below the height grid resolution.
+ // Steep slopes retain a film only; surveyed hollows drain last.
+ float retentionMask=saturate(-v.mask.y);
+ float terrace=smoothstep(.04,.29,retentionMask);
+ float hollow=saturate((retentionMask-.30)/.70);
  float retention=.61+.13*macro+.11*mottling+.15*hollow;
  float damp=smoothstep(1-retention,1,life);
  float sediment=params.z*(.24+.54*mottling+.22*grain)*smoothstep(.05,.68,margin);
- // F6.1: use the real ground as the destination of a low-opacity film.
- float basinDepth=hollow+.095*(grain-.5)+.14*(mottling-.5);
- float shoreline=.16+.60*(1-damp);
- float pool=smoothstep(shoreline-.14,shoreline+.24,basinDepth)*smoothstep(.19,.81,damp);
- float lip=1-smoothstep(0,.16,abs(basinDepth-shoreline));
+ // Anchor the waterline to terrain, not the animated ripple coordinates.
+ float basin=.66*macro+.28*mottling+.06*grain+.29*hollow;
+ float shoreline=.667+.40*(1-life)*(1-life);
+ float head=basin-shoreline;
+ float aa=clamp(.55*fwidth(head),.016,.067);
+ float hold=terrace*smoothstep(.12,.47,life)*smoothstep(.05,.32,margin);
+ float pool=hold*smoothstep(-aa,aa,head);
+ float lip=hold*(1-smoothstep(0,aa+.032,abs(head+.024)));
  float settling=sediment*smoothstep(.37,.73,.5*mottling+.5*macro);
- float soil=damp*(.104+.088*macro+.052*mottling+.042*lip);
+ float soil=damp*(.19+.10*macro+.064*mottling+.055*lip);
  float residue=settling*.078*smoothstep(.04,.48,life);
- float alpha=edge*min(.43,soil+residue+.21*pool);
+ float alpha=edge*lerp(soil+residue,.82,pool);
  clip(alpha-.003);
  float3 tint=lerp(float3(.029,.042,.025),float3(.178,.119,.052),settling);
- float2 ripple=gentle.Sample(wrapWave,p/48).rg-.5;
+ float2 ripple=(gentle.Sample(wrapWave,p/48+float2(.007,-.004)*params.w).rg-.5)*origin.w;
  float4 projected=mul(float4(p,river.z,1),reflVP);
  float2 uv=projected.xy/max(projected.w,.001)*float2(.5,-.5)+.5+ripple*.005;
  float4 reflection=reflected.SampleLevel(wrapWave,saturate(uv),0);
  float valid=eye.w*step(.001,projected.w)*step(max(abs(uv.x-.5),abs(uv.y-.5)),.498);
- float3 sky=lerp(float3(.34,.36,.33),reflection.rgb,.52*valid*saturate(reflection.a));
- tint=lerp(tint,sky*float3(.63,.78,.83),pool*.71);
+ float3 sky=lerp(float3(.46,.60,.68),reflection.rgb,.43*valid*saturate(reflection.a));
+ float3 puddle=lerp(float3(.20,.27,.25),sky,.66+.15*ripple.x+.09*(macro-.5));
+ puddle+=float3(.16,.16,.14)*smoothstep(.23,.46,ripple.y-.35*ripple.x);
+ tint=lerp(tint*(1-.28*lip),puddle,pool);
  return float4(tint,alpha);
-}
-float strandF(float2 pos,float2 axis){
- return .50*noise(pos)+.25*(noise(pos+axis)+noise(pos-axis));
 }
 float4 ps(V v):SV_Target{
  float2 p=v.data.xy;
@@ -169,9 +175,10 @@ float4 ps(V v):SV_Target{
  float offshore=v.mask.y;
  float sea=smoothstep(0,7,offshore);
  float rim=min(depth,front);
- float softness=clamp(fwidth(rim)*1.3,.055,.24);
+ float softness=clamp(fwidth(rim)*1.65,.075,.32);
  float wet=smoothstep(0,softness+.085,rim-.065*(eddy-.35));
- float fade=smoothstep(1.35,lerp(6.5,3.5,smoothstep(.35,1.05,depth)),v.mask.x+.42*(eddy-.5));
+ float aaEdge=min(.6,fwidth(v.mask.x));
+ float fade=smoothstep(1.35-aaEdge,lerp(6.5,3.5,smoothstep(.35,1.05,depth))+aaEdge,v.mask.x+.24*(eddy-.5));
  fade*=1-smoothstep(2,23,offshore+3*(silt-.5));
  // Overlapping currents. Use the game's filtered slope maps, not brightness noise.
  float2 drift=float2(eddy-.5,silt-.5);
@@ -217,41 +224,21 @@ float4 ps(V v):SV_Target{
  alpha*=lerp(.55,1,smoothstep(.0,.77,v.mask.w));
  alpha*=lerp(v.mask.z,1,smoothstep(.43,.95,v.mask.w));
  if(style.x>.5){
-   // F6.1: stream coordinates already follow the live reach direction.
-   float core=1-smoothstep(-.25,.65,v.data.z);
-   float driftBand=noise(stream*float2(.093,.26)+drift);
-   float banklet=strandF(stream*.18+drift,float2(1,0)*.8);
-   float vein=strandF(stream*.51+drift,float2(1,0)*.9);
-   float band=smoothstep(.45,.77,.50*banklet+.33*vein+.17*silt);
-   float loadF=saturate(mud*(.69+.39*silt+.22*(banklet-.5)+.09*core));
-   float deepF=smoothstep(.05,1.55,depth+.24*(eddy-.5));
-   float3 clearF=lerp(float3(.155,.304,.244),float3(.039,.156,.166),deepF);
-   float3 ochre=lerp(float3(.51,.351,.166),float3(.285,.161,.063),deepF);
-   float3 suspension=lerp(clearF,ochre,loadF);
-   suspension*=.89+.17*silt+.10*driftBand+.45*(dot(N,light)-.76);
-   float tilt=dot(ripple,float2(-.67,.74))+.34*(chop-.5);
-   float turbulence=.29+.54*core+.13*driftBand;
-   tilt*=turbulence;
-   suspension*=1-.15*core+.14*(eddy-.5)+.21*(banklet-.5);
-   suspension=lerp(suspension,float3(.55,.363,.148),.34*loadF*band);
-   float2 dpdx=ddx(p),dpdy=ddy(p);
-   float det=dpdx.x*dpdy.y-dpdx.y*dpdy.x;
-   float2 dh=float2(ddx(v.data.z),ddy(v.data.z));
-   float2 bankSlope=float2(dh.x*dpdy.y-dh.y*dpdx.y,dh.y*dpdx.x-dh.x*dpdy.x)*sign(det)/max(.00001,abs(det));
-   float collision=saturate(dot(bankSlope,river.xy)*3.6);
-   float fast=smoothstep(.14,.75,core);
-   float crest=1-smoothstep(.06,.37,abs(front-.28+.14*(banklet-.5)));
-   float reflection=saturate(.053+fresnel*.78+.092*smoothstep(.0,.45,tilt));
-   water=lerp(suspension,sky,reflection)+float3(1,.92,.76)*turbulence*(.39*glint+.13*pow(sun,165));
-   water+=float3(.16,.165,.15)*tilt*(.42+.58*core);
-   float broken=smoothstep(.46,.76,.6*chop+.4*driftBand);
-   foam=.48*broken*(1-smoothstep(.025,.22,rim))+.14*core*broken*smoothstep(.6,.85,silt);
-   float flecks=smoothstep(.54,.80,vein*.63+chop*.37);
-   foam+=flecks*(.32*fast*band+.49*collision+.32*crest)*stage;
-   water+=float3(.083,.094,.091)*(vein-.5)*(.45+.55*fast);
-   alpha*=lerp(.60,1.,smoothstep(.015,.68,rim));
-   foam*=boundary*(1-sea);
-   water=lerp(water,scene.rgb,.08*valid*saturate(scene.a));
+   // Two sediment scales follow the stream, with clearer water at the moving rim.
+   float ribbon=noise(stream*float2(.056,.22)+drift*2.8+silt*1.2);
+   float load=saturate(mud*(1.015+.16*silt+.09*(ribbon-.5)))*lerp(.71,1,thick);
+   float3 jade=lerp(float3(.122,.269,.202),float3(.028,.156,.151),thick);
+   float3 ochre=lerp(float3(.56,.365,.142),float3(.393,.213,.054),thick);
+   float3 pigment=lerp(jade,ochre,load);
+   pigment*=.94+.12*silt+.38*(dot(N,light)-.76);
+   float sparkle=(.026*pow(sun,19)+.23*pow(sun,190)*(.25+.75*chop));
+   water=lerp(pigment,sky,saturate(fresnel+.058+.024*load))+sparkle*float3(1,.91,.72);
+   water=lerp(water,scene.rgb,.102*valid*saturate(scene.a));
+   water+=float3(.036,.030,.017)*smoothstep(.64,.91,ribbon)*(.28+.72*chop)*load;
+   float broken=smoothstep(.36,.73,.55*chop+.45*ribbon);
+   foam*=.31+.49*broken;
+   foam+=.27*broken*(1-sea)*boundary*(1-smoothstep(.025,.145,abs(rim-.21+.09*eddy)));
+   alpha*=lerp(.79,1,smoothstep(.0,.37,rim));
  }
  alpha*=smoothstep(.015,.21,v.mask.w);
  clip(alpha-.006);
@@ -556,13 +543,20 @@ struct Pass {
       int k=int(vertices[i]);
       if (b.offshore>0 || b.ground<=0 || k%side<4 || k%side>=side-4 ||
           k/side<4 || k/side>=side-4) continue;
-      float bowl=0;
+      float bowl=0, slope=0;
+      int pairs=0;
       for(int offset : {4,4*side,3*side+3,3*side-3}){
         const auto &a=surface[k-offset], &z=surface[k+offset];
         if(a.plot<0 || z.plot<0 || a.offshore>0 || z.offshore>0) continue;
+        ++pairs;
+        slope=(std::max)(slope,std::abs(a.ground-z.ground));
         bowl+=(std::max)(0.f,(std::min)(a.ground,z.ground)-b.ground);
       }
-      b.offshore=-(std::min)(1.f,bowl*2.f);
+      if(pairs>=2) {
+        const float terrace=(std::max)(0.f,1.f-slope/1.25f);
+        const float depression=(std::min)(1.f,bowl*5.f/pairs);
+        b.offshore=-(.30f*terrace+.70f*depression);
+      }
     }
     submerged.assign(bank.size(), 0);
     for (auto &c : bank)
@@ -653,7 +647,16 @@ struct Pass {
         // Preserve the thin permanent channel. Widen the transition over
         // exposed floodplain without changing reachability or the wet bank.
         const float bed = (std::min)(1.f, (std::max)(0.f, -c.ground * 3.f));
-        const float d = shore[vertices[i]];
+        const int k=int(vertices[i]);
+        float d=shore[k];
+        // Smooth the distance field, never the crest or the visibility mask.
+        // Only wet interior samples participate; dry cells must stay dry.
+        if(d>0 && d<6 && bed<1 && k>=gridSide && k+gridSide<int(shore.size()) &&
+           k%gridSide>0 && k%gridSide<gridSide-1) {
+          float filtered=(4*d+2*(shore[k-1]+shore[k+1]+shore[k-gridSide]+shore[k+gridSide])
+              +shore[k-gridSide-1]+shore[k-gridSide+1]+shore[k+gridSide-1]+shore[k+gridSide+1])/16.f;
+          d+=(filtered-d)*(1-bed);
+        }
         c.edge = (std::min)(surface[vertices[i]].edge,
                             1.25f + d * (.62f + 2.15f * bed));
         if (c.plot >= 0 && c.stage > .025f && c.stage > c.threshold + .025f &&
@@ -753,11 +756,31 @@ inline void render(std::shared_ptr<Pass> &pass, ID3D11Device *dev,
   if (pass->key.x != r.x || pass->key.y != r.y ||
       pass->key.radius != r.radius || (pass->key.tick < 0) != (r.tick < 0) ||
       pass->fog != generation) {
+    // Fog changes rebuild the visible mesh. Keep retreat history only
+    // for samples still visible in the same flood.
+    const bool carry = pass->indices && pass->serial == epoch;
+    auto oldBank = std::move(pass->bank);
+    auto oldTimes = std::move(pass->submerged);
+    auto oldIds = std::move(pass->vertices);
     pass->indices = 0;
     pass->key = r;
     pass->fog = generation;
     if (!pass->build(dev, r, grid, *plan, w, h, states))
       pass->indices = 0;
+    else if (carry) {
+      std::vector<size_t> lookup(pass->surface.size(), oldIds.size());
+      for (size_t i=0;i<oldIds.size();++i)
+        if (oldIds[i]<lookup.size()) lookup[oldIds[i]]=i;
+      for (size_t i=0;i<pass->vertices.size();++i) {
+        size_t j=lookup[pass->vertices[i]];
+        auto &b=pass->bank[i];
+        if (j==oldIds.size() || b.plot<0 || oldBank[j].plot!=b.plot ||
+            oldBank[j].x!=b.x || oldBank[j].y!=b.y || oldBank[j].stage<=0) continue;
+        b.stage=oldBank[j].stage;
+        b.edge=oldBank[j].edge;
+        pass->submerged[i]=oldTimes[j];
+      }
+    }
   }
   if (!pass->indices) {
     result = -2;

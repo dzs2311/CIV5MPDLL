@@ -446,6 +446,15 @@ inline float LowerBed(float old,float target,float weight,float centre,float saf
 	return (std::min)(old,(std::max)(floor,ProfileHeight(old,target-bump,weight)));
 }
 
+// World heights. Let the estuary bed cross the sea plane only inside
+// the mouth. Preserve the outer banks and any deeper seabed.
+inline float EstuaryBed(float bed,float surface,float sea,float across)
+{
+    const float channel=BankSmooth((.88f-std::fabs(across))/.56f);
+    const float tide=BankSmooth((kWaterLift-(surface-sea))/(kWaterLift-kMouthEndLift));
+    return bed+channel*tide*((std::min)(bed,surface-.95f)-bed);
+}
+
 inline float CoastCarveWeight(uint16_t height, const c5r::heightfield::HeightGrid& g)
 {
 	// TerrainShader draws the high byte at g.sz per step. The original visible
@@ -2249,6 +2258,309 @@ struct RiverPlan {
 	std::vector<size_t> ribbonStartByPath;
 };
 
+// Expansion can move the bank far upstream of the original branch root.
+// Open only the side actually crossed by a tributary, before generating UVs
+// and painting the beach. Work in the bank's local copy of the wrapped map.
+inline void OpenPoolInlets(RiverPlan& plan,float period)
+{
+    auto local=[&](float x){ return period>0 ? x-period*std::round(x/period) : x; };
+    for(size_t i=0;i<plan.sections.size();++i) {
+        if(plan.paths[i].waterPriority!=0) continue;
+        const auto& row=plan.sections[i];
+        for(size_t j=0;j<row.size();++j) {
+            const auto& b=row[j];
+            if(b.pool<=0.f) continue;
+            for(int side=0;side<2;++side) {
+                float offset=side ? -b.rightHalf() : b.leftHalf();
+                P2 edge{b.centre.x+offset*b.normal.x,b.centre.y+offset*b.normal.y};
+                auto& open=plan.junctionBanks[i][j][side];
+                for(size_t k=0;k<plan.sections.size();++k) {
+                    if(plan.paths[k].waterPriority!=2) continue;
+                    const auto& feed=plan.sections[k];
+                    if(feed.size()<2 || std::fabs(local(feed.front().centre.x-edge.x))>96.f ||
+                       std::fabs(feed.front().centre.y-edge.y)>96.f) continue;
+                    for(size_t n=1;n<feed.size();++n) {
+                        const auto& a=feed[n-1];
+                        const auto& c=feed[n];
+                        float dx=local(c.centre.x-a.centre.x),dy=c.centre.y-a.centre.y;
+                        float x=local(edge.x-a.centre.x),y=edge.y-a.centre.y;
+                        float len2=dx*dx+dy*dy;
+                        if(len2<1e-6f) continue;
+                        float t=(x*dx+y*dy)/len2;
+                        if(t<0 || t>1) continue;
+                        float z=a.surfaceZ+t*(c.surfaceZ-a.surfaceZ);
+                        if(std::fabs(z-b.surfaceZ)>1.f) continue;
+                        float dist=std::hypot(x-t*dx,y-t*dy);
+                        float half=(std::min)(a.leftHalf(),a.rightHalf());
+                        open=(std::max)(open,BankSmooth((half+1.4f-dist)/2.f));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// After planar stock welding, trim tributaries against the
+// expanded pool. Never subdivide the receiving faces: the inlet atlas uses
+// coincident whole edges to distinguish banks from interior diagonals.
+inline size_t ClipPoolFeeders(c5r::water::Mesh& mesh,const RiverPlan& plan)
+{
+    using namespace junction;
+    if(mesh.draws.size()!=1 || mesh.canalLast || mesh.stride!=32 ||
+       mesh.indexFormat!=DXGI_FORMAT_R32_UINT || mesh.ib.size()%12 ||
+       plan.ribbonStartByPath.size()!=plan.paths.size()) return 0;
+    const size_t count=mesh.vb.size()/32;
+    std::vector<unsigned char> role(count);
+    bool pool=false,feeder=false;
+    for(size_t i=0;i<plan.paths.size();++i) {
+        const size_t start=plan.ribbonStartByPath[i];
+        if(start>=count || i>=plan.sections.size()) continue;
+        const auto& row=plan.sections[i];
+        const int priority=plan.paths[i].waterPriority;
+        if(priority!=0 && priority!=2) continue;
+        for(size_t j=1;j<row.size();++j) {
+            const size_t begin=start+6*(j-1);
+            if(begin+6>count) break;
+            if(priority==0 && row[j-1].pool<=0 && row[j].pool<=0) continue;
+            std::fill_n(role.begin()+begin,6,priority==0?1:2);
+            pool|=priority==0;
+            feeder|=priority==2;
+        }
+    }
+    if(!pool || !feeder) return 0;
+    // End a submerged connector at the first complete crossing. Clipping
+    // the rest through each pool diagonal creates disconnected slivers.
+    auto vertex=[&](size_t k) {
+        Vertex v;
+        std::memcpy(v.data(),mesh.vb.data()+32*k,32);
+        return v;
+    };
+    std::vector<Triangle> joins;
+    std::vector<c5r::water::Mesh::Inlet> poolInlets;
+    std::vector<bool> tail(count);
+    std::map<size_t,float> bankMask;
+    for(size_t i=0;i<plan.paths.size();++i) {
+        if(plan.paths[i].waterPriority!=2 || i>=plan.sections.size()) continue;
+        const size_t start=plan.ribbonStartByPath[i], n=plan.sections[i].size();
+        if(start>=count || n<5 || (n-1)>(count-start)/6) continue;
+        const size_t end=start+6*(n-1);
+        bool joined=false;
+        for(size_t j=0;j<plan.paths.size() && !joined;++j) {
+            const size_t trunk=plan.ribbonStartByPath[j];
+            if(plan.paths[j].waterPriority!=0 || trunk>=count || j>=plan.sections.size()) continue;
+            const size_t rows=plan.sections[j].size();
+            if(rows<3 || rows-1>(count-trunk)/6) continue;
+            for(size_t bank=0;bank<2 && !joined;++bank) {
+                size_t hit[2]={end,end},lip[2]={};
+                auto rim=[&](size_t k){return vertex(trunk+6*k+bank);};
+                for(size_t k=0;k+2<rows;++k) {
+                    if(role[trunk+6*k]!=1) continue;
+                    auto a=rim(k),b=rim(k+1);
+                    for(size_t s=0;s<2;++s) for(size_t q=start;q<hit[s] && q+6<end;q+=6) {
+                        auto u=vertex(q+s),w=vertex(q+6+s);
+                        if(side(a,b,u)*side(a,b,w)>0 || side(u,w,a)*side(u,w,b)>0) continue;
+                        float du=side(a,b,u),dw=side(a,b,w);
+                        if(std::fabs(du-dw)<1e-5f || std::fabs(u[2]-a[2])>1.f) continue;
+                        // Choose the outer station, never a new point inside
+                        // the bank edge. Both meshes then share exact XYZ.
+                        hit[s]=q;
+                        lip[s]=k+(side(u,w,b)*(s?-1.f:1.f)>0 ? 1:0);
+                    }
+                }
+                size_t cut=(std::min)(hit[0],hit[1]);
+                if(hit[0]==end || hit[1]==end || cut<start+6 ||
+                   (std::max)(hit[0],hit[1])+12>=end || lip[0]==lip[1]) continue;
+                // Do not truncate a through-channel crossing a different
+                // reservoir. The original tip must terminate at this stem.
+                auto tip=vertex(end-4),other=vertex(end-1);
+                bool terminates=false;
+                for(size_t k=0;k+1<rows && !terminates;++k) {
+                    auto a=rim(k),b=vertex(trunk+6*k+1-bank);
+                    const float dx=b[0]-a[0],dy=b[1]-a[1];
+                    const float x=.5f*(tip[0]+other[0])-a[0],y=.5f*(tip[1]+other[1])-a[1];
+                    float u=(std::max)(0.f,(std::min)(1.f,(x*dx+y*dy)/(dx*dx+dy*dy+1e-8f)));
+                    terminates=std::hypot(x-u*dx,y-u*dy)<4.f;
+                }
+                if(!terminates) continue;
+                const size_t len=(std::max)(lip[0],lip[1])-(std::min)(lip[0],lip[1]);
+                if(len>16) continue;
+                cut-=6;
+                auto left=vertex(cut),right=vertex(cut+1);
+                std::vector<Vertex> edge;
+                for(size_t k=0;k<=len;++k) {
+                    auto v=rim(lip[1]<lip[0]?lip[1]+k:lip[1]-k);
+                    // Follow the actual winding of the welded feeder. A
+                    // hard-coded 0 -> 1 creates two opaque diagonal ridges.
+                    const float t=float(k)/float(len);
+                    v[6]=right[6]+t*(left[6]-right[6]);
+                    edge.push_back(v);
+                }
+                std::vector<Triangle> patch;
+                for(size_t k=0;k<len;++k)
+                    patch.push_back({k<len/2?right:left,edge[k],edge[k+1]});
+                patch.push_back({left,right,edge[len/2]});
+                if(std::any_of(patch.begin(),patch.end(),[](const Triangle& f){
+                    return side(f[0],f[1],f[2])<=1e-5f;
+                })) continue;
+                // The provisional mouth follows the pre-dam feeder. Remove
+                // that downstream ghost and keep only the actual welded lip.
+                for(size_t k=0;k+1<rows;++k) {
+                    const size_t id=trunk+6*k+bank;
+                    const auto v=rim(k);
+                    const float outer=v[4]>.5f ? 1.f:0.f;
+                    const size_t lo=(std::min)(lip[0],lip[1]),hi=lo+len;
+                    if(k>lo && k<hi) {
+                        // Match distance from the nearest bank on both sides
+                        // of the lip, instead of stamping a full-opacity bar.
+                        const float t=float(k-lo)/float(len);
+                        const float depth=(std::min)(t,1.f-t);
+                        bankMask[id]=outer>.5f ? 1.f-depth:depth;
+                        continue;
+                    }
+                    if(bankMask.count(id) || v[6]==outer) continue;
+                    for(size_t q=cut;q<end;q+=6) {
+                        auto l=vertex(q),r=vertex(q+1);
+                        if(std::hypot(.5f*(l[0]+r[0])-v[0],.5f*(l[1]+r[1])-v[1])<16.f) {
+                            bankMask[id]=outer;
+                            break;
+                        }
+                    }
+                }
+                std::fill(tail.begin()+cut+2,tail.begin()+end,true);
+                // Bake the stock pass from the two real shoreline segments.
+                // The enhanced pass still uses the continuous ribbon UVs.
+                const float cx=.5f*(edge.front()[0]+edge.back()[0]);
+                const float cy=.5f*(edge.front()[1]+edge.back()[1]);
+                const float dx=.5f*(left[0]+right[0])-cx,dy=.5f*(left[1]+right[1])-cy;
+                const float mag=std::hypot(dx,dy);
+                if(mag>.01f) poolInlets.push_back({cx,cy,dx/mag,dy/mag,
+                    .5f*std::hypot(left[0]-right[0],left[1]-right[1]),edge[len/2][5],true});
+                joins.insert(joins.end(),patch.begin(),patch.end());
+                joined=true;
+            }
+        }
+    }
+    std::vector<Triangle> surface,arms;
+    std::vector<uint8_t> keep;
+    keep.reserve(mesh.ib.size());
+    auto range=mesh.clippedStemIndices;
+    size_t skipped=0;
+    for(size_t off=0;off<mesh.ib.size();off+=12) {
+        uint32_t id[3];
+        std::memcpy(id,mesh.ib.data()+off,12);
+        if(id[0]>=count || id[1]>=count || id[2]>=count) return 0;
+        const bool clipped=off/4>=range.begin && off/4<range.end;
+        const bool branch=!clipped && role[id[0]]==2 && role[id[1]]==2 && role[id[2]]==2;
+        if(branch || (role[id[0]]==1 && role[id[1]]==1 && role[id[2]]==1)) {
+            Triangle tri;
+            for(int k=0;k<3;++k) std::memcpy(tri[k].data(),mesh.vb.data()+32*id[k],32);
+            if(!branch) surface.push_back(tri);
+            else if(!tail[id[0]] && !tail[id[1]] && !tail[id[2]]) arms.push_back(tri);
+        }
+        if(!branch) keep.insert(keep.end(),mesh.ib.data()+off,mesh.ib.data()+off+12);
+        else if(off/4<range.begin) skipped+=3;
+    }
+    if(surface.empty() || arms.empty()) return 0;
+    Coverage coverage;
+    coverage.append(surface,[](const Triangle&){});
+    std::vector<Triangle> visible;
+    coverage.append(arms,[&](const Triangle& t){visible.push_back(t);});
+    if(visible==arms && joins.empty()) return 0;
+    visible.insert(visible.end(),joins.begin(),joins.end());
+    mesh.inlets.insert(mesh.inlets.end(),poolInlets.begin(),poolInlets.end());
+    for(const auto& m:bankMask) std::memcpy(mesh.vb.data()+32*m.first+24,&m.second,4);
+    // Break the long interpolation across widened water. Both faces of
+    // each cross edge use the exact same two vertices. Never split a bank.
+    std::map<std::pair<uint32_t,uint32_t>,std::array<uint32_t,2>> cuts;
+    std::vector<uint8_t> refined,plain;
+    if(!bankMask.empty() && range.begin==range.end) {
+        range.begin=range.end=uint32_t(keep.size()/4);
+        skipped=0;
+    }
+    const size_t before=range.begin-skipped;
+    size_t removed=0;
+    auto emit=[&](uint32_t a,uint32_t b,uint32_t c) {
+        uint32_t tri[]={a,b,c};
+        auto p=reinterpret_cast<const uint8_t*>(tri);
+        refined.insert(refined.end(),p,p+12);
+    };
+    for(size_t off=0;off<keep.size();off+=12) {
+        uint32_t ix[3];std::memcpy(ix,keep.data()+off,12);
+        int lone=-1;
+        if(off/4<before && !bankMask.empty()) for(int k=0;k<3;++k) {
+            const auto a=ix[k],b=ix[(k+1)%3],c=ix[(k+2)%3];
+            if(role[a]==2 || role[b]==2 || role[c]==2) continue;
+            const bool l=vertex(a)[4]>.5f;
+            if(l!=(vertex(b)[4]>.5f) && l!=(vertex(c)[4]>.5f)) lone=k;
+        }
+        if(lone<0) {plain.insert(plain.end(),keep.data()+off,keep.data()+off+12);continue;}
+        auto a=ix[lone],b=ix[(lone+1)%3],c=ix[(lone+2)%3];
+        auto split=[&](uint32_t b) {
+            std::array<uint32_t,2> none={a,a};
+            if(role[a]!=1 && role[b]!=1) return none;
+            const auto key=std::minmax(a,b);
+            auto l=vertex(key.first),r=vertex(key.second);
+            float width=std::hypot(l[0]-r[0],l[1]-r[1]);
+            if(width<18.f) return none;
+            auto& pair=cuts[key];
+            if(!pair[0]) for(int k=0;k<2;++k) {
+                // At an inlet, shorten the fade at the centre and graduate
+                // it across the shoulders. Both incident faces share this cut.
+                const auto& nearBank=k?r:l;
+                const float open=1.f-std::fabs(2.f*nearBank[6]-1.f);
+                const float f=(6.f-3.8f*BankSmooth(open))/width, u=k?1.f-f:f;
+                Vertex v;
+                for(int j=0;j<8;++j) v[j]=l[j]+u*(r[j]-l[j]);
+                const float depth=(std::min)(.36f,6.f/width+.016f*(width-18.f));
+                v[6]=nearBank[4]>.5f ? 1.f-depth:depth;
+                pair[k]=uint32_t(mesh.vb.size()/32);
+                auto p=reinterpret_cast<const uint8_t*>(v.data());
+                mesh.vb.insert(mesh.vb.end(),p,p+32);
+            }
+            auto order=pair;
+            if(a>b) std::swap(order[0],order[1]);
+            return order;
+        };
+        const auto x=split(b),y=split(c);
+        if(x[0]==a && y[0]==a){plain.insert(plain.end(),keep.data()+off,keep.data()+off+12);continue;}
+        if(x[0]==a){emit(a,b,y[0]);emit(y[0],b,y[1]);emit(y[1],b,c);}
+        else if(y[0]==a){emit(a,x[0],c);emit(x[0],x[1],c);emit(x[1],b,c);}
+        else {
+            emit(a,x[0],y[0]);emit(x[0],x[1],y[1]);emit(x[0],y[1],y[0]);
+            emit(x[1],b,c);emit(x[1],c,y[1]);
+        }
+        removed+=3;
+    }
+    if(!refined.empty()) {
+        range.begin-=uint32_t(removed);
+        range.end+=uint32_t(refined.size()/4)-uint32_t(removed);
+        plain.insert(plain.end(),refined.begin(),refined.end());
+        keep.swap(plain);
+    }
+    // Reuse original vertices, including the upstream stock weld. Preserve
+    // the separate index interval used to classify clipped main stems.
+    std::map<Vertex,uint32_t> ids;
+    for(uint32_t i=0;i<count;++i) if(role[i]==2) {
+        Vertex v;
+        std::memcpy(v.data(),mesh.vb.data()+32*i,32);
+        ids.emplace(v,i);
+    }
+    for(const auto& tri:visible) for(const auto& v:tri) {
+        const auto entry=ids.emplace(v,uint32_t(mesh.vb.size()/32));
+        if(entry.second) {
+            auto data=reinterpret_cast<const uint8_t*>(v.data());
+            mesh.vb.insert(mesh.vb.end(),data,data+32);
+        }
+        auto ptr=reinterpret_cast<const uint8_t*>(&entry.first->second);
+        keep.insert(keep.end(),ptr,ptr+4);
+    }
+    mesh.ib.swap(keep);
+    mesh.clippedStemIndices={range.begin-uint32_t(skipped),range.end-uint32_t(skipped)};
+    mesh.draws[0].indexCount=uint32_t(mesh.ib.size()/4);
+    mesh.draws[0].vertexCount=uint32_t(mesh.vb.size()/32);
+    return arms.size();
+}
+
 inline void BuildRiverPlan(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, uint32_t h,
                            const c5r::heightfield::HeightGrid& g, RiverPlan& plan,
                            bool includeThinRivers = false)
@@ -3774,7 +4086,8 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					const bool in=owner!=nullptr;
 					const bool receiver=mouth && InGreatTile(wetCells,px,py);
 					uint16_t& h=g.h[idx];
-					if ((!in || mouth) && (h>>8)*g.sz<=g.waterZ) continue;
+					const bool mouthCore=mouth && interior && dilate && (receiver || in);
+                    if ((!in || mouth) && (h>>8)*g.sz<=g.waterZ && !(pass && mouthCore)) continue;
 					const float z=t*a.z+u*b.z+v*c.z;
 					float w=(std::min)(1.f,(std::max)(0.f,t*a.weight+u*b.weight+v*c.weight));
 					if (!in && !receiver) {
@@ -3827,7 +4140,10 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 					// Never expose the global ocean plane under an inland bed.
 					const float safe=(std::min)(std::ceil((g.waterZ+kCarveFloorLift)/g.sz)*256.f,
 					                            z-(kCarveUnderSurface+0.04f)*units);
-					sample.target=(std::min)(sample.target,packed(LowerBed(h,z,w,1-std::fabs(across),safe,bend,across)));
+					float bed=LowerBed(h,z,w,1-std::fabs(across),safe,bend,across);
+                    if(mouthCore)
+                        bed=EstuaryBed(bed/units,z/units,g.waterZ,across)*units;
+                    sample.target=(std::min)(sample.target,packed(bed));
 				}
 			};
 		for (const Seg& seg:segs) {
@@ -3878,7 +4194,10 @@ inline bool CarveChannel(const RiverPlan& plan, const SrvFeed::PlotRecord* recs,
 // never changed here.
 inline size_t LowerWaterEdgePokes(const c5r::water::Mesh& mesh, size_t generatedVertices,
                                   c5r::heightfield::HeightGrid& g,
-                                  std::unordered_map<size_t,uint32_t>* original = nullptr)
+                                  std::unordered_map<size_t,uint32_t>* original = nullptr,
+                                  const std::vector<P2>* riverDocks = nullptr,
+                                  size_t extraWaterStart = size_t(-1),
+                                  size_t* exposedSamples = nullptr)
 {
 	if (mesh.stride != 32 || mesh.ib.size() % 12 || g.h.empty() || g.samplesX == 0 || g.samplesY == 0)
 		return 0;
@@ -3887,20 +4206,35 @@ inline size_t LowerWaterEdgePokes(const c5r::water::Mesh& mesh, size_t generated
 	const float safeZ = std::ceil((g.waterZ + kCarveFloorLift) / g.sz) * g.sz;
 	const float* vb = reinterpret_cast<const float*>(mesh.vb.data());
 	size_t changed = 0;
+    std::vector<P2> sorted, nearby;
+    if(riverDocks) {
+        sorted=*riverDocks;
+        std::sort(sorted.begin(),sorted.end(),[](P2 a,P2 b){return a.y<b.y;});
+    }
 	for (size_t off = 0; off + 12 <= mesh.ib.size(); off += 12) {
 		uint32_t id[3];
 		std::memcpy(id, mesh.ib.data() + off, 12);
 		bool generated = false;
 		for (int k = 0; k < 3; ++k)
-			if (id[k] < generatedVertices) generated = true;
-		if (!generated || id[0] >= mesh.vb.size() / 32 || id[1] >= mesh.vb.size() / 32 || id[2] >= mesh.vb.size() / 32)
+			if (id[k] < generatedVertices || id[k] >= extraWaterStart) generated = true;
+		if ((!generated && !riverDocks) || id[0] >= mesh.vb.size() / 32 || id[1] >= mesh.vb.size() / 32 || id[2] >= mesh.vb.size() / 32)
 			continue;
 		const float* v[3] = {vb + 8 * id[0], vb + 8 * id[1], vb + 8 * id[2]};
 		const float minx = (std::min)({v[0][0], v[1][0], v[2][0]});
 		const float maxx = (std::max)({v[0][0], v[1][0], v[2][0]});
 		const float miny = (std::min)({v[0][1], v[1][1], v[2][1]});
 		const float maxy = (std::max)({v[0][1], v[1][1], v[2][1]});
-		const int x0 = int(std::ceil((minx + g.ox) / g.sx));
+		nearby.clear();
+        auto first=std::lower_bound(sorted.begin(),sorted.end(),miny-18.f,
+            [](P2 p,float y){return p.y<y;});
+        for(auto it=first;it!=sorted.end() && it->y<=maxy+18.f;++it) {
+            P2 dock=*it;
+            const float period=g.samplesX*g.sx;
+            if(g.wrapX) dock.x-=std::round((dock.x-minx)/period)*period;
+            if(dock.x>=minx-18 && dock.x<=maxx+18) nearby.push_back(dock);
+        }
+        if(!generated && nearby.empty()) continue;
+        const int x0 = int(std::ceil((minx + g.ox) / g.sx));
 		const int x1 = int(std::floor((maxx + g.ox) / g.sx));
 		const int y0 = (std::max)(0, int(std::ceil((miny + g.oy) / g.sy)));
 		const int y1 = (std::min)(int(g.samplesY) - 1, int(std::floor((maxy + g.oy) / g.sy)));
@@ -3913,7 +4247,7 @@ inline size_t LowerWaterEdgePokes(const c5r::water::Mesh& mesh, size_t generated
 				int col = x;
 				if (g.wrapX) { int period = int(g.samplesX); col = (x % period + period) % period; }
 				if (col < 0 || col >= int(g.samplesX)) continue;
-				const float px = col * g.sx - g.ox, py = y * g.sy - g.oy;
+				const float px = x * g.sx - g.ox, py = y * g.sy - g.oy;
 				const float u = ((px - v[0][0]) * cy - (py - v[0][1]) * cx) / det;
 				const float w = (bx * (py - v[0][1]) - by * (px - v[0][0])) / det;
 				const float t = 1.0f - u - w;
@@ -3922,8 +4256,18 @@ inline size_t LowerWaterEdgePokes(const c5r::water::Mesh& mesh, size_t generated
 				const size_t idx = size_t(y) * g.samplesX + size_t(col);
 				const uint16_t old = g.h[idx];
 				const float oldZ = old / units;
-				const float targetZ = (std::max)(safeZ, z - (kCarveUnderSurface + 0.04f));
-				if (oldZ <= targetZ + 1e-4f) continue;
+				// Only cut the actual water triangles around a tributary inlet.
+                // The stock feeder outside this opening retains its original bed.
+                float inlet=0.f;
+                for(const P2& dock:nearby) {
+                    float dx=px-dock.x,dy=py-dock.y;
+                    inlet=(std::max)(inlet,BankSmooth((324.f-dx*dx-dy*dy)/260.f));
+                }
+                if(!generated && inlet<=0.f) continue;
+                const float targetZ = (std::max)(safeZ, z - (kCarveUnderSurface + 0.04f + .85f*inlet));
+				if (exposedSamples && float((std::min)(old,packed(targetZ*units)) >> 8)*g.sz >= z)
+                    ++*exposedSamples;
+                if (oldZ <= targetZ + 1e-4f) continue;
 				if (original) original->emplace(idx, old);
 				g.h[idx] = packed(targetZ * units);
 				++changed;

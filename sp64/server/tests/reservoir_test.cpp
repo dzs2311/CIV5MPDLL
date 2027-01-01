@@ -29,6 +29,12 @@ int main(){
         float w=s[24].leftHalf();
         assert(state==1?w==10:state==2?w>27:w>12 && w<22);
     }
+    auto joined=p;
+    std::vector<std::vector<std::array<float,2>>> joins(1);
+    joins[0].resize(p.sections[0].size());
+    joins[0][24]={1.f,0.f};
+    assert(spdam::solve(joined,7,0,0,8192,2,sites,&joins));
+    assert(joined.sections[0][24].leftHalf()==10 && joined.sections[0][24].rightHalf()>27);
     // Optional offline playback: centre, section count and surveyed cross sections.
     float x,y;int count;
     while(std::cin>>x>>y>>count){
