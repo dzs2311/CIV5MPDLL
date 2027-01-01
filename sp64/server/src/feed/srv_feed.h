@@ -114,9 +114,9 @@ enum Kind : uint16_t
 	                         // (server/src/remote/srv_remote.h).
 	                         // Pushed by the ui service thread's post handler; no DLL code reads it (rule R1)
 	// ---- extras (ticket 4932, epic 0454 X2; docs/extras/flags-and-messages-design.md 2.2): render messages the DLL sends
-	// when it is built with SP64_RENDER_EVENTS, through server.exe's export VP64RenderEvent (feed/srv_render_events.cpp),
+	// when it is built with SP64_RENDER_EVENTS, through server.exe's export SP64RenderEvent (feed/srv_render_events.cpp),
 	// on the DLL's own thread after the state change they report. flags 0; turn = the game turn at the send (-1 unknown);
-	// plot and a[0..3] as the DLL sent them. The numbers mirror the fork's CvGameCoreDLL_Expansion2/VP64RenderEvents.h;
+	// plot and a[0..3] as the DLL sent them. The numbers mirror the fork's CvGameCoreDLL_Expansion2/SP64RenderEvents.h;
 	// srv_render_events.cpp checks them against it when the server is built. Add at the end; never reuse a number. The
 	// unit scene ignores these kinds (srv_units_core.cpp IsUnitKind); a consumer that makes them unit kinds adds them to
 	// LoadSetupGoesOn's setup calls (CvUnit::setupGraphical sends them inside a load's setup run).
@@ -170,6 +170,7 @@ enum EventFlagBits : uint16_t
 	// record for such a unit either and ignores the call (unit-server-scene.md 12.1 [L]: a Visibility before the
 	// creation); a reader takes nothing from it (the scene sets no fade from it).
 	kEventNoRecord = 1u << 0,
+	kEventHeadRoute = 1u << 1,   // Route To move or teleport (5222)
 };
 
 struct Event              // 32 bytes

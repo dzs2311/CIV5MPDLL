@@ -23,9 +23,28 @@
 //       [--no-victory-word]   (5059: CombatParams::victory_needs_word off, the rule before 5059: victory by the
 //       machine's 1800 alone)
 //       [--no-walk-home-nearest]   (5069: CombatParams::walk_home_nearest off, rank i of the survivors -> place i, 4742)
+//       [--no-type2-foot-end-after-dying]   (0849: CombatParams::type2_foot_end_after_dying off, the type 2 foot
+//       attacker finished at the last landing, the rule before 0849)
+//       [--no-rush-defender-makes-way]   (5073: CombatParams::rush_defender_makes_way off, a mounted attack's defender
+//       waits for the first landing, the rule before 5073)
+//       [--no-rider-stand-by-shuffle]   (5077: CombatParams::rider_stand_by_shuffle off, a type 2 rider stands straight
+//       from its run, the rule before 5077)
 //       [--no-attacker-step] [--attacker-step-rank U] [--attacker-step-close-wait S]   (5068: CombatParams::
 //       attacker_step off, only the type 2 attacker's figures holding a strike move, the rule before 5068;
 //       attacker_step_rank in world units; attacker_step_close_wait in seconds)
+//       [--no-attacker-step-hold] [--attacker-step-hold-ahead U] [--attacker-step-hold-cone DEG]   (0883:
+//       CombatParams::attacker_step_hold off, every
+//       figure without a strike closes in to the reach after the first landing, the rule before 0883; the distance in
+//       world units within which an own figure in front holds it a rank back)
+//       [--no-answerer-holds]   (0886: CombatParams::answerer_holds off, an attacker that can answer runs up under
+//       melee_reach and a type 4 defender strikes where it stands, the rule before 0886)
+//       [--no-dead-entry-repair]   (5102: ControllerOptions::repair_dead_entry off, the rule before 5102)
+//       [--live-dt S]   (5102: with --live, the frame length of the fight's frames; default 1/30 s. At 1/30 s the
+//       core's first two steps (0 and 1/30 s) fall in one frame, so a figure's 1600 and its strike reach the machine
+//       together and the strike's request wins; B7H ran at about 0.01 s, where the 1600 arrives alone first)
+//       [--fidget-prelude FIGS]   (5102: before the fight the defender runs, takes bombard defend from the run and goes
+//       idle, then idles until one of the defender's figures FIGS (a comma list) is in its fidget; the fight starts then.
+//       With --live: 4779's B7H seq 48651. Prints the repairs' lines and a "combat_scene dead_entry_repairs N" line)
 //   4777 (the special fights, unit-combat-server.md "Special cases (4777)"):
 //       --attacker PLAYER:city:CITY_ID:X:Y:-:0:MAX_HP     a city's ranged strike (with --ranged --no-retaliate)
 //       --defender PLAYER:plot:0:X:Y:-:0:100             the nuke's plot target (with --nuclear N)
@@ -33,6 +52,7 @@
 //       [--interceptor SIDE] [--interceptor-damage N] [--member SIDE]... (damage members: units with figures, or
 //       PLAYER:city:ID:X:Y:-:FINAL:MAX) [--no-anti-air MEMBER]... (the member's machine takes no 1130: the submarines)
 //       [--effect-wait S] [--no-unnamed-hold] [--ships-in-place] [--city-reach UNITS]
+//       [--no-ship-stock-melee] (0987: CombatParams::ship_stock_melee off, the rule before 0987; no end home is given here)
 //       The special fights write hits.csv's 4777 columns and summary.txt's "other" lines; motion.csv (4726: every
 //       participant with figures, and a column z, an aircraft's height) for every fight, a refused motion is exit 4.
 //
@@ -136,7 +156,12 @@ int main(int argc, char** argv) {
     std::set<std::string> noAntiAir;
     bool haveA = false, haveD = false, haveI = false, ranged = false, retaliate = true, live = false, positions = false;
     bool bombing = false, sweep = false, unnamedHold = true, shipsApproach = true, spare = true;
+    bool shipStockMelee = CombatParams().ship_stock_melee;   // 0987: --no-ship-stock-melee
     bool allHeld = false;   // 4744: --all-held (CombatParams::fight_drawn_figures off, the rule before 4744)
+    bool deadEntryRepair = ControllerOptions().repair_dead_entry;   // 5102: --no-dead-entry-repair
+    bool fidgetPrelude = false;   // 5102: --fidget-prelude FIGS
+    std::set<int> fidgetFigs;
+    double liveDt = 1.0 / 30.0;   // 5102: --live-dt S (the live loop's frames)
     bool noReform = false;  // 4745: --no-reform-first (CombatParams::reform_first off, the rule before 4745)
     bool noWalk = false;    // 4742: --no-walk-home (CombatParams::walk_home off, the rule before 4742)
     bool noRide = false;    // 5057 (A): --no-rush-ride-through (CombatParams::rush_ride_through off, the rule before 5057)
@@ -146,9 +171,16 @@ int main(int argc, char** argv) {
     bool noStep = false;    // 5061: --no-defender-step (CombatParams::defender_step off, the rule before 5061)
     bool noVictoryWord = false;   // 5059: --no-victory-word (CombatParams::victory_needs_word off, the rule before 5059)
     bool noNearest = false;   // 5069: --no-walk-home-nearest (CombatParams::walk_home_nearest off, the rule before 5069)
+    bool noFoot = false;      // 0849: --no-type2-foot-end-after-dying (type2_foot_end_after_dying off, the rule before 0849)
+    bool noMakeWay = false;   // 5073: --no-rush-defender-makes-way (rush_defender_makes_way off, the rule before 5073)
     bool noAttStep = false;       // 5068: --no-attacker-step (CombatParams::attacker_step off, the rule before 5068)
+    bool noHolds = false;   // 0886: --no-answerer-holds (CombatParams::answerer_holds off, the rule before 0886)
     float attStepRank = CombatParams().attacker_step_rank;   // 5068: --attacker-step-rank
     float attStepWait = CombatParams().attacker_step_close_wait;   // 5068: --attacker-step-close-wait
+    bool noAttHold = false;   // 0883: --no-attacker-step-hold (CombatParams::attacker_step_hold off, the rule before 0883)
+    bool noStandShuffle = false;   // 5077: --no-rider-stand-by-shuffle (rider_stand_by_shuffle off, the rule before 5077)
+    float attHoldAhead = CombatParams().attacker_step_hold_ahead;   // 0883: --attacker-step-hold-ahead
+    float attHoldCone = CombatParams().attacker_step_hold_cone;     // 0883: --attacker-step-hold-cone
     float cityReach = CombatParams().city_reach;
     int nuclear = 0, attackerDamage = -1, interceptorDamage = -1;
     double effectWait = CombatParams().effect_wait;
@@ -190,12 +222,25 @@ int main(int argc, char** argv) {
         }
         if (a == "--ranged") { ranged = true; continue; }
         if (a == "--live") { live = true; continue; }   // 4782: CombatRun with the controller's feedback
+        if (a == "--no-dead-entry-repair") { deadEntryRepair = false; continue; }   // 5102: the rule before 5102
+        if (a == "--live-dt" && next(v)) {   // 5102: the live loop's frame length (B7H ran at about 0.01 s)
+            liveDt = std::atof(v.c_str());
+            if (!(liveDt >= 0.001 && liveDt <= 0.2)) return fail(2, "--live-dt: 0.001 to 0.2 seconds");
+            continue;
+        }
+        if (a == "--fidget-prelude" && next(v)) {   // 5102: the defender's history, then wait for a fidget
+            fidgetPrelude = true;
+            for (const std::string& x : split(v, ','))
+                if (!x.empty()) fidgetFigs.insert(std::atoi(x.c_str()));
+            continue;
+        }
         if (a == "--positions") { positions = true; continue; }   // 4776: the figures placed, approaches by distance
         if (a == "--no-retaliate") { retaliate = false; continue; }
         if (a == "--bombing") { bombing = true; continue; }   // 4777
         if (a == "--air-sweep") { sweep = true; continue; }
         if (a == "--no-unnamed-hold") { unnamedHold = false; continue; }
         if (a == "--ships-in-place") { shipsApproach = false; continue; }
+        if (a == "--no-ship-stock-melee") { shipStockMelee = false; continue; }   // 0987: the rule before 0987
         if (a == "--city-reach" && next(v)) { cityReach = static_cast<float>(std::atof(v.c_str())); continue; }
         if (a == "--nuclear" && next(v)) { nuclear = std::atoi(v.c_str()); continue; }
         if (a == "--attacker-damage" && next(v)) { attackerDamage = std::atoi(v.c_str()); continue; }
@@ -222,9 +267,16 @@ int main(int argc, char** argv) {
         if (a == "--no-defender-step") { noStep = true; continue; }   // 5061: the type 2 defender stands
         if (a == "--no-victory-word") { noVictoryWord = true; continue; }   // 5059: victory by the machine's 1800 alone
         if (a == "--no-walk-home-nearest") { noNearest = true; continue; }   // 5069: rank i -> place i (4742)
+        if (a == "--no-type2-foot-end-after-dying") { noFoot = true; continue; }   // 0849: foot released at the last landing
+        if (a == "--no-rush-defender-makes-way") { noMakeWay = true; continue; }   // 5073: the defender waits
         if (a == "--no-attacker-step") { noAttStep = true; continue; }   // 5068: only the strikers move
+        if (a == "--no-answerer-holds") { noHolds = true; continue; }   // 0886: an answering attacker runs up again
+        if (a == "--no-rider-stand-by-shuffle") { noStandShuffle = true; continue; }   // 5077: stands straight from the run
         if (a == "--attacker-step-rank" && next(v)) { attStepRank = static_cast<float>(std::atof(v.c_str())); continue; }   // 5068
         if (a == "--attacker-step-close-wait" && next(v)) { attStepWait = static_cast<float>(std::atof(v.c_str())); continue; }
+        if (a == "--no-attacker-step-hold") { noAttHold = true; continue; }   // 0883: every figure closes in to the reach
+        if (a == "--attacker-step-hold-ahead" && next(v)) { attHoldAhead = static_cast<float>(std::atof(v.c_str())); continue; }
+        if (a == "--attacker-step-hold-cone" && next(v)) { attHoldCone = static_cast<float>(std::atof(v.c_str())); continue; }
         // 4733: a side drawn with another art row (an embarked unit's ART_DEF_UNIT_TRANSPORT, as the server picks it)
         if (a == "--attacker-art" && next(v)) { A.art = v; continue; }
         if (a == "--defender-art" && next(v)) { D.art = v; continue; }
@@ -363,6 +415,7 @@ int main(int argc, char** argv) {
     co.bridge = &bridge;
     co.strings = &strings;
     co.seed = seed;
+    co.repair_dead_entry = deadEntryRepair;   // 5102
     Controller c;
     c.open(provider, artSource, graphs, co);
     c.start(scene);
@@ -375,6 +428,43 @@ int main(int argc, char** argv) {
         if (!st.status.ok())
             return fail(4, std::to_string(st.player) + "/" + std::to_string(st.id) + " " + name(st.status.code) + ": " +
                                st.status.text);
+    // 5102 (--fidget-prelude FIGS): the defender's history before its fight as 4779's B7H Machine Gun had it: a run, a
+    // bombard defend from the run (the omni machine's 17 -> 15 writes path 3 = 2), idle again; then idle frames until one
+    // of FIGS is in its fidget (state 3), at most 300 s; the fight starts on the next frame, so the defender's 1600 meets
+    // that figure in its fidget. Frames of 1/30 s, kept for the timeline.
+    std::vector<TimelineFrame> prelude;
+    uint64_t pseq = 1;
+    if (fidgetPrelude) {
+        if (D.city >= 0 || D.plot) return fail(2, "--fidget-prelude needs a unit defender");
+        auto action = [&](ActionKind k) {
+            TimelineEvent e;
+            e.kind = EventKind::Action;
+            e.player = D.player;
+            e.id = D.id;
+            e.action = k;
+            return e;
+        };
+        bool found = false;
+        for (int k = 0; k < 30 * 300 && !found; ++k) {
+            TimelineFrame f;
+            f.seq = ++pseq;
+            f.dt = 1.0 / 30.0;
+            if (k == 0) f.events.push_back(action(ActionKind::Run));
+            if (k == 9) f.events.push_back(action(ActionKind::BombardDefend));
+            if (k == 120) f.events.push_back(action(ActionKind::Idle));
+            as = c.apply(f);
+            if (!as.ok()) return fail(4, "prelude frame: " + as.text);
+            prelude.push_back(f);
+            if (k < 150) continue;
+            for (const FigureProgram& p : c.programs())
+                if (p.player == D.player && p.id == D.id && p.state == 3 && fidgetFigs.count(static_cast<int>(p.figure))) {
+                    std::printf("combat_scene: prelude: defender figure %u in its fidget after %.2f s\n", p.figure,
+                                (k + 1) / 30.0);
+                    found = true;
+                }
+        }
+        if (!found) return fail(4, "--fidget-prelude: no figure of the defender's set fidgeted within 300 s");
+    }
 
     CombatInput in;
     in.seq = 1;
@@ -422,6 +512,7 @@ int main(int argc, char** argv) {
     params.effect_wait = effectWait;
     params.unnamed_effect_holds = unnamedHold;
     params.ships_approach = shipsApproach;
+    params.ship_stock_melee = shipStockMelee;   // 0987
     params.city_reach = cityReach;
     params.spare_last_figure = spare;   // 4733
     params.fight_drawn_figures = !allHeld;   // 4744
@@ -434,9 +525,16 @@ int main(int argc, char** argv) {
     params.defender_step = !noStep;                     // 5061: --no-defender-step
     params.victory_needs_word = !noVictoryWord;          // 5059
     params.walk_home_nearest = !noNearest;               // 5069: --no-walk-home-nearest
+    params.type2_foot_end_after_dying = !noFoot;         // 0849: --no-type2-foot-end-after-dying
+    params.rush_defender_makes_way = !noMakeWay;         // 5073: --no-rush-defender-makes-way
+    params.rider_stand_by_shuffle = !noStandShuffle;     // 5077: --no-rider-stand-by-shuffle
     params.attacker_step = !noAttStep;                   // 5068: --no-attacker-step
     params.attacker_step_rank = attStepRank;             // 5068: --attacker-step-rank
     params.attacker_step_close_wait = attStepWait;       // 5068: --attacker-step-close-wait
+    params.attacker_step_hold = !noAttHold;              // 0883: --no-attacker-step-hold
+    params.attacker_step_hold_ahead = attHoldAhead;      // 0883: --attacker-step-hold-ahead
+    params.attacker_step_hold_cone = attHoldCone;        // 0883: --attacker-step-hold-cone
+    params.answerer_holds = !noHolds;                    // 0886: --no-answerer-holds
     CombatResult r;
     std::vector<TimelineFrame> liveFrames;
     // 4776 (--positions): the figures' start positions from the unit placement over the stand-in field; 4777: every unit
@@ -502,14 +600,15 @@ int main(int argc, char** argv) {
         ControllerFeedback fb(c);
         CombatRun run;
         run.start(in, fa, fd, others, *clipTimes, params, &fb);
-        uint64_t sq = 1;
+        uint64_t sq = pseq;   // 5102: after the prelude's frames (1 without one, as before)
         bool end = run.done();
-        for (int k = 0; k < 30 * 30 && !end; ++k) {
+        const int liveFramesMax = static_cast<int>(30.0 / liveDt + 0.5);   // 30 s of frames (900 at 1/30 s)
+        for (int k = 0; k < liveFramesMax && !end; ++k) {
             std::vector<TimedEvent> evs;
-            end = run.advance(1.0 / 30.0, evs);
+            end = run.advance(liveDt, evs);
             TimelineFrame f;
             f.seq = ++sq;
-            f.dt = 1.0 / 30.0;
+            f.dt = liveDt;
             for (auto& te : evs) f.events.push_back(te.ev);
             as = c.apply(f);
             if (!as.ok()) return fail(4, "live frame: " + as.text);
@@ -603,7 +702,8 @@ int main(int argc, char** argv) {
     tl.scene_path = "start.c5units";
     tl.seed = seed;
     tl.frames.push_back(first);
-    std::vector<TimelineFrame> fr = live ? liveFrames : combatFrames(r, 1.0 / 30.0, 2);
+    for (auto& f : prelude) tl.frames.push_back(f);   // 5102 (--fidget-prelude)
+    std::vector<TimelineFrame> fr = live ? liveFrames : combatFrames(r, 1.0 / 30.0, pseq + 1);
     for (auto& f : fr) tl.frames.push_back(f);
     uint64_t seq = tl.frames.back().seq;
     for (int k = 0; k < tail; ++k) {
@@ -614,7 +714,10 @@ int main(int argc, char** argv) {
     }
     TimelineStatus ts = writeTimelineFile(gamefs::fromUtf8(out + "/combat.c5anim"), tl, &scene);
     if (!ts.ok()) return fail(5, "combat.c5anim: " + ts.str());
+    for (const std::string& l : c.takeDeadEntryLines()) std::printf("combat_scene: %s\n", l.c_str());   // 5102
     std::printf("combat_scene Ok end %.3f at_limit %d steps %zu hits %zu events %zu frames %zu\n", r.end,
                 r.at_limit ? 1 : 0, r.steps.size(), r.hits.size(), r.events.size(), tl.frames.size());
+    if (fidgetPrelude || !deadEntryRepair)   // 5102: only then, so the line above stays byte for byte for other runs
+        std::printf("combat_scene dead_entry_repairs %zu\n", c.deadEntryRepairs());
     return 0;
 }

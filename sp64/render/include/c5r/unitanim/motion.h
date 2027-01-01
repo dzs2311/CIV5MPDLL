@@ -75,12 +75,16 @@ public:
     // True when (player, id) is a unit participant of the fight with figures (4726: the interceptor and the damage
     // members too).
     bool hasUnit(int32_t player, int32_t id) const;
+    // 5508 (CombatParams::walk_home_turned): the heading (player, id) walked home to (CombatResult::turns: its start
+    // heading plus its turn to face its opponent, a whole facing) and that turn. False: no turn (the knob off, a turn of 0).
+    bool homeTurn(int32_t player, int32_t id, float& yaw, float& turn) const;
 
     // The offsets of the unit's placed figures at t (placement.h's FigureOffset, in the unit's own frame of `p`): up to
     // the end each fighting figure at its pose; after the end the survivors walk back, each at its member's MoveRate x
     // 64, from where it ended into the slot its rank takes in `p` (rank i of the surviving figures in figure order ->
     // the i-th figure `p` places; 5069: a survivor with a place r in CombatResult::homes -> the r-th figure `p` places,
-    // the others by rank into the slots left). Returns true while any figure of the unit is off its slot (the caller keeps the
+    // the others by rank into the slots left; 5130: a survivor listed in CombatResult::stays stands in its slot at once,
+    // stock's snap at the removal). Returns true while any figure of the unit is off its slot (the caller keeps the
     // fight's clock running for the return); false when every figure stands in its slot (`out` empty).
     bool offsets(double t, int32_t player, int32_t id, const units::UnitPlacement& p,
                  std::vector<units::FigureOffset>& out) const;
@@ -91,13 +95,13 @@ public:
 
 private:
     struct Fig {
-        float broadside_yaw = 0;
         int32_t player = -1, id = -1;
         uint16_t figure = 0;
         float x0 = 0, y0 = 0;        // start
         float rate = 0.78125f;       // MoveRate (the return walk)
         bool died = false;           // it died in the fight (a Dying step)
         int32_t home = -1;           // 5069: its place in CombatResult::homes (walk_home_nearest), -1: none (the rank)
+        bool snap = false;           // 5130: listed in CombatResult::stays: in its slot at once after the end
         std::vector<size_t> legs;    // indices into moves_, in time order
         std::vector<std::pair<double, std::tuple<int32_t, int32_t, int32_t>>> targets;   // step time -> target
     };
@@ -115,6 +119,7 @@ private:
     std::vector<std::pair<int32_t, int32_t>> sides_;
     std::vector<bool> figured_, centred_;
     std::vector<std::pair<float, float>> centre_;
+    std::vector<HomeTurn> turns_;   // 5508: CombatResult::turns
 };
 
 // The placement wrapper (see the head of this file).

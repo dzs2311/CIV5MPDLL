@@ -1655,7 +1655,7 @@ bool UnitsHost::beginHead(const UnitsCamera& cam, const c5r::heightfield::Height
 	m_frameBegun = false;
 	m_frameOk = true;
 	m_bodyT = cam.nowMs >= 0 ? cam.nowMs : now();   // R1: the one clock value of the begin, read here
-	m_core.noteFrame(cam.frameId);   // issue 4755: every frame stamps (F9's clock), also one not built (unitfeed builds each)
+	m_core.noteFrame(cam.frameId, m_bodyT);   // issue 4755: every frame stamps (F9's clock), also one not built (unitfeed builds each)
 	if(m_failed || !m_passed || !m_core.haveDatabase())
 	{
 		m_notReadyFrames++;

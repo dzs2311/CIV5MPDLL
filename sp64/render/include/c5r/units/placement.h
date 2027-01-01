@@ -8,7 +8,8 @@
 //
 // Failure behaviour (unit-renderer.md 7): every function returns a c5r::Status; the module's prepare step (4352)
 // turns any failed placement Status into the unit status PlacementFailed with the Status text, and does not draw the
-// unit. Codes: NotFound = a formation name not in the table, or no UnitFormations.xml in the install; BadLayout = an
+// unit. Codes: NotFound = no formation table (no UnitFormations.xml in the install; a formation name the table lacks
+// is placed with Default since ticket 5107, as the EXE places it); BadLayout = an
 // input out of range (plot outside the height field, figure count, alive count, sizes, non-finite numbers); Io for a
 // file that cannot be read.
 #pragma once
@@ -61,9 +62,13 @@ public:
     Status load(const gamefs::GameFiles& files, const std::wstring& installRoot);
     const std::string& origin() const { return origin_; }   // where the XML came from
     // "" -> the built-in Default (the EXE's rule for an empty or NULL ArtDefine_UnitInfos.Formation); a non-empty
-    // name not in the table -> nullptr (the caller reports PlacementFailed; the EXE itself would fall back to Default,
-    // unit-formations.md 2, but no stock or VP art row names an unknown formation).
+    // name not in the table -> the built-in Default too, as the EXE (its lookup returns the first record for a name it
+    // does not know, unit-formations.md 2 [C]). Ticket 5107 (fork #30): a mod's art rows name formations the install's
+    // file lacks (`LooseCivilianRUG`, `Flotilla`); this returned nullptr before, the caller failed the placement and
+    // the unit was not drawn at all. nullptr only while the table is empty (not loaded, or a failed parse).
     const FormationRecord* find(const std::string& name) const;
+    // Whether a non-empty name is one of the file's records (exact name); find() gives Default for the others.
+    bool known(const std::string& name) const;
     size_t size() const { return records_.empty() ? 0 : records_.size() - 1; }   // records from the file
     float unitScale() const { return unitScale_; }
     void setUnitScale(float s) { unitScale_ = s; }
@@ -136,6 +141,8 @@ struct PlacementInput {
     bool hasRoot = false;             // true: rootX/Y (position source exe); false: the plot centre (source own)
     float rootX = 0, rootY = 0;
     int facing = 2;                   // DirectionTypes
+    bool hasYaw = false;              // 5591 (UnitInput::has_yaw): true: `yaw` (radians) in place of the facing's; not
+    float yaw = 0;                    // finite [BadLayout]
     uint32_t seed = 0;                // UnitInput::formation_seed (the EXE's art record index, unit-formations.md 12.1)
     int16_t damage = 0, maxHp = 100, alive = -1;
     float waterLevel = 0;             // UnitScene::water_level: the floor of every figure's height

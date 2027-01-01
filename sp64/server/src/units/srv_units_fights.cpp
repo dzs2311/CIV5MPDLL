@@ -105,7 +105,25 @@ bool FightClock::add(const SrvFeed::CombatRecord& r, const SrvFeed::CombatMember
 			f.interceptor.owner = m.player;
 			f.interceptor.unit = m.id;
 		}
-	fights_.push_back(f);
+	if(below)
+	{
+		// ticket 5557 (fork #85, root cause 5556: route-s-outer-bound.md): a resumed record takes its place in the DLL's
+		// order among the fights not yet started (before the first later-seq one after the last started fight), not behind
+		// every fight added while it waited:
+		// the EXE holds its own queue at this fight's RunCombatSim, and the shell's hold bounds it by its queue position
+		// at the take. A fight that already started is never passed (it may name one of its units).
+		size_t at = 0;
+		for(size_t i = 0; i < fights_.size(); ++i)
+			if(fights_[i].started)
+				at = i + 1;
+		while(at < fights_.size() && fights_[at].seq < f.seq)
+			++at;
+		if(at < fights_.size())
+			++c_.resumedAhead;
+		fights_.insert(fights_.begin() + static_cast<std::ptrdiff_t>(at), f);
+	}
+	else
+		fights_.push_back(f);
 	++c_.fights;
 	c_.maxQueued = std::max<uint32_t>(c_.maxQueued, static_cast<uint32_t>(queued()));
 	return true;
@@ -180,6 +198,8 @@ bool FightClock::frame(uint64_t fr, double dt, const std::vector<FigureInstance>
 	}
 	haveFrame_ = true;
 	lastFrame_ = fr;
+	const double step = cappedStep(dt);                              // ticket 5798
+	const double real = dt < kAirCapStepMax ? dt : kAirCapStepMax;   // ... the air cap's
 
 	// (1) starts, in the DLL's order: a fight waits for every earlier fight that names one of its units or city, a barrier
 	// for every earlier fight, and every fight behind a barrier waits for it
@@ -209,6 +229,7 @@ bool FightClock::frame(uint64_t fr, double dt, const std::vector<FigureInstance>
 			++c_.barriers;
 		const FightPlan plan = player_.start(f);
 		f.limit = plan.air ? kFightLimitAir : kFightLimit;
+		f.air = plan.air;   // ticket 4988
 		if(!plan.ok)
 		{
 			f.refused = true;
@@ -237,17 +258,24 @@ bool FightClock::frame(uint64_t fr, double dt, const std::vector<FigureInstance>
 		// ticket 0796: the step at the player's playback rate (1 = real time: dt x 1 is dt exactly, the rule before 0796)
 		const double r = player_.rate(f);
 		f.rate = (std::isfinite(r) && r > 0) ? r : 1.0;
-		f.wall += dt;
-		f.elapsed += dt * f.rate;
+		f.wall += step;
+		f.real += real;
+		f.elapsed += step * f.rate;
 		if(f.rate != 1.0)
 			for(const FightSide* s : {&f.attacker, &f.defender, &f.interceptor})
 				if(s->unit >= 0)
 					rated_.push_back(std::make_pair(std::make_pair(s->owner, s->unit), f.rate));   // unitRate, ends too
-		const bool done = player_.advance(f, dt * f.rate);
+		const bool done = player_.advance(f, step * f.rate);
 		if(done)
 			ends.push_back(std::make_pair(f.seq, FightEnd::Natural));
 		else if(f.elapsed + 1e-9 >= f.limit)
 			ends.push_back(std::make_pair(f.seq, FightEnd::Limit));
+		else if(airCap_ > 0 && f.air && f.real + 1e-9 >= airCap_)
+		{
+			f.capped = true;   // ticket 4988: the air cap, on real seconds (a fight at a quick rate counts real time too)
+			++c_.airCapped;
+			ends.push_back(std::make_pair(f.seq, FightEnd::Limit));
+		}
 	}
 
 	// (3) clip instances of the fighting figures: an instance that changed or vanished since the last frame ended
@@ -321,6 +349,23 @@ void FightClock::unitGone(int32_t owner, int32_t unit, std::vector<OwnerEnd>& ou
 	}
 }
 
+FightClock::GivenUp FightClock::giveUp(uint32_t owner, std::vector<OwnerEnd>& out, Fight* was)
+{
+	for(size_t i = 0; i < fights_.size(); ++i)
+	{
+		Fight& f = fights_[i];
+		if(!f.ownerKnown || f.owner != owner || owner == 0)
+			continue;
+		const GivenUp r = f.started ? GivenUp::Playing : GivenUp::Queued;
+		f.givenUp = true;
+		if(was)
+			*was = f;
+		finish(i, FightEnd::Gone, lastFrame_, out);
+		return r;
+	}
+	return GivenUp::None;
+}
+
 void FightClock::reset(std::vector<OwnerEnd>& out)
 {
 	while(!fights_.empty())
@@ -366,6 +411,22 @@ bool FightClock::inFight(int32_t owner, int32_t unit) const
 		if(names(f, owner, unit))
 			return true;
 	return false;
+}
+
+bool FightClock::inPlayingFight(int32_t owner, int32_t unit) const
+{
+	for(auto& f : fights_)
+		if(f.started && names(f, owner, unit))
+			return true;
+	return false;
+}
+
+bool FightClock::setAirCap(double seconds)
+{
+	if(!std::isfinite(seconds) || seconds < 0)
+		return false;
+	airCap_ = seconds;   // ticket 4988
+	return true;
 }
 
 double FightClock::unitRate(int32_t owner, int32_t unit) const

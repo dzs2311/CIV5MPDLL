@@ -17,6 +17,20 @@ Status combatPositions(const units::FormationTable& table, const heightfield::He
     C5R_TRY(units::placeUnit(table, g, all, p));
     figs.x.clear();
     figs.y.clear();
+    // 5528: the whole layout, figure i in slot i (all or nothing)
+    figs.layout_x.assign(in.zOffset.size(), 0.f);
+    figs.layout_y.assign(in.zOffset.size(), 0.f);
+    size_t laid = 0;
+    for (auto& q : p.placed)
+        if (static_cast<size_t>(q.figure) < figs.layout_x.size()) {
+            figs.layout_x[q.figure] = q.x;
+            figs.layout_y[q.figure] = q.y;
+            ++laid;
+        }
+    if (laid != figs.layout_x.size()) {
+        figs.layout_x.clear();
+        figs.layout_y.clear();
+    }
     for (uint16_t s : figs.standing) {
         const units::FigurePlacement* f = nullptr;
         for (auto& q : p.placed)
@@ -131,6 +145,11 @@ Status FightMotion::build(const CombatResult& r, const CombatUnitFigures& attack
         auto it = figs_.find(std::make_tuple(h.player, h.id, h.figure));
         if (it != figs_.end()) it->second.home = h.place;
     }
+    turns_ = r.turns;   // 5508: the participants that walked home to their turned slots (walk_home_turned)
+    for (const HomePlace& h : r.stays) {   // 5130: the riders that stayed after a kill without an advance
+        auto it = figs_.find(std::make_tuple(h.player, h.id, h.figure));
+        if (it != figs_.end()) it->second.snap = true;
+    }
     for (auto& kv : figs_)
         std::stable_sort(kv.second.legs.begin(), kv.second.legs.end(),
                          [this](size_t a, size_t b) { return moves_[a].t0 < moves_[b].t0; });
@@ -148,7 +167,6 @@ Status FightMotion::build(const CombatResult& r, const CombatUnitFigures& attack
         }
         if (st.state == FigState::Dying || st.state == FigState::Removed) it->second.died = true;
         // what it faces from this step on: its target figure, or (no target) the opponent's centre (-1, -1, -1)
-        it->second.broadside_yaw = st.broadside * 1.570796327f;
         const bool faces = st.state == FigState::Approach || st.state == FigState::Charge ||
                            st.state == FigState::Ready || st.state == FigState::Strike || st.state == FigState::Wait;
         if (st.state == FigState::Dying || st.state == FigState::Removed) continue;   // falls where it stands
@@ -159,8 +177,10 @@ Status FightMotion::build(const CombatResult& r, const CombatUnitFigures& attack
             it->second.targets.push_back(std::make_pair(st.time, std::make_tuple(-1, -1, -1)));
         else if (st.state == FigState::Reface)   // 4742: home from its walk, it refaces: the placement's heading (-3)
             it->second.targets.push_back(std::make_pair(st.time, std::make_tuple(-3, -3, -3)));
-        // Done / Victory keep the heading they had (a Done figure walking home faces its way while it moves) [I: the EXE
-        // refaces to the unit's facing at the end (state 7, 1000); the walk after the end then turns the figure]
+        // Done / Victory keep the heading they had (a Done figure walking home faces its way while it moves). 5508 (W348
+        // [L]): stock's survivors reface on their turned slots facing the opponent and keep that heading after the end;
+        // with walk_home_turned the refaced figure takes the unit's turned heading (homeTurn) and the server draws the
+        // unit at that facing after the fight, so nothing walks or turns after the end
     }
     return Status::Ok();
 }
@@ -173,6 +193,16 @@ const FightMotion::Fig* FightMotion::find(int32_t player, int32_t id, uint16_t f
 bool FightMotion::hasUnit(int32_t player, int32_t id) const {
     for (size_t s = 0; s < sides_.size(); ++s)
         if (figured_[s] && sides_[s].first == player && sides_[s].second == id && id >= 0) return true;
+    return false;
+}
+
+bool FightMotion::homeTurn(int32_t player, int32_t id, float& yaw, float& turn) const {
+    for (const HomeTurn& h : turns_)
+        if (h.player == player && h.id == id && h.turn != 0.f) {
+            yaw = static_cast<float>(std::remainder(static_cast<double>(h.yaw0) + h.turn, 6.283185307179586));
+            turn = h.turn;
+            return true;
+        }
     return false;
 }
 
@@ -230,6 +260,20 @@ bool FightMotion::pose(double t, int32_t player, int32_t id, uint16_t figure, Fi
         out.yaw = yawFacing(dx, dy);   // a moving figure faces its way [I: the turn rate is not modelled]
         return true;
     }
+    // 0987 (FigureMove::keep_yaw): standing after a kept turn (a ship's broadside), it keeps that heading until its next
+    // move
+    {
+        const FigureMove* kept = nullptr;
+        for (size_t li : f->legs) {
+            const FigureMove& m = moves_[li];
+            if (m.t0 > tt) break;
+            kept = m.turn && m.keep_yaw ? &m : nullptr;
+        }
+        if (kept) {
+            out.yaw = kept->yaw1;
+            return true;
+        }
+    }
     // standing: it faces its last target (a figure, else the opponent's centre) [I: turned at once]
     std::tuple<int32_t, int32_t, int32_t> tg(-2, -2, -2);
     for (auto& s : f->targets) {
@@ -237,6 +281,11 @@ bool FightMotion::pose(double t, int32_t player, int32_t id, uint16_t figure, Fi
         tg = s.second;
     }
     if (std::get<0>(tg) == -3) {   // 4742: refaced at home: the placement's heading (the unit's facing)
+        float hy = 0, ht = 0;
+        if (homeTurn(player, id, hy, ht)) {   // 5508: the heading it walked home turned to (walk_home_turned)
+            out.yaw = hy;
+            return true;
+        }
         out.yaw_known = false;
         return true;
     }
@@ -260,7 +309,7 @@ bool FightMotion::pose(double t, int32_t player, int32_t id, uint16_t figure, Fi
         }
     }
     if (have && (tx != out.x || ty != out.y)) {
-        out.yaw = yawFacing(tx - out.x, ty - out.y) + f->broadside_yaw;
+        out.yaw = yawFacing(tx - out.x, ty - out.y);
         return true;
     }
     // no target yet: the heading of its last move, else the opponent's direction from the start
@@ -272,7 +321,7 @@ bool FightMotion::pose(double t, int32_t player, int32_t id, uint16_t figure, Fi
     }
     if (!have) {
         if (const std::pair<float, float>* c = opponentCentre(player, id))
-            out.yaw = yawFacing(c->first - out.x, c->second - out.y) + f->broadside_yaw;
+            out.yaw = yawFacing(c->first - out.x, c->second - out.y);
         else
             out.yaw_known = false;   // 4726: keep the placement's heading
     }
@@ -351,6 +400,7 @@ bool FightMotion::offsets(double t, int32_t player, int32_t id, const units::Uni
         const double span = std::max(d, static_cast<double>(std::max(0.f, e.z)));
         const double walked = (t - end_) * static_cast<double>(alive[i]->rate) * kMoveRateUnits;
         if (walked >= span) continue;   // in its slot: placed as the inner source says
+        if (alive[i]->snap) continue;   // 5130: stock's snap home at the removal (rider_stay_without_advance)
         const double a = walked / span;
         push(*sl, static_cast<float>(e.x + ex * a), static_cast<float>(e.y + ey * a),
              d > 0 ? yawFacing(ex, ey) : e.yaw, static_cast<float>(std::max(0.f, e.z) * (1.0 - a)),
