@@ -180,6 +180,14 @@ CvImprovementEntry::CvImprovementEntry(void):
 	m_eRiverBridgeRoute(ROUTE_ROAD),
 	m_iRiverCrossingMinDistance(0),
 	m_bRiverUseUpgradePaths(false),
+	m_iRiverCrossingDefense(0),
+	m_iRiverBankDefense(0),
+	m_iRiverRoadGold(0),
+	m_iRiverCapitalGold(0),
+	m_iRiverLandTradeGold(0),
+	m_iRiverSeaTradeGold(0),
+	m_iRiverGoldCap(0),
+	m_iRiverGoldPercent(100),
 	m_bCreatedByGreatPerson(false),
 	m_bSpecificCivRequired(false),
 	m_eImprovementUsageType(IMPROVEMENTUSAGE_BASIC),
@@ -481,6 +489,14 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 	if(m_iRiverCrossingMinDistance <= 0)
 		m_iRiverCrossingMinDistance = m_bGreatRiverBridge ? 4 : 2;
 	m_bRiverUseUpgradePaths = kResults.GetBool("RiverUseUpgradePaths");
+	m_iRiverCrossingDefense = std::max(0, kResults.GetInt("RiverCrossingDefense"));
+	m_iRiverBankDefense = std::max(0, kResults.GetInt("RiverBankDefense"));
+	m_iRiverRoadGold = std::max(0, kResults.GetInt("RiverRoadGold"));
+	m_iRiverCapitalGold = std::max(0, kResults.GetInt("RiverCapitalGold"));
+	m_iRiverLandTradeGold = std::max(0, kResults.GetInt("RiverLandTradeGold"));
+	m_iRiverSeaTradeGold = std::max(0, kResults.GetInt("RiverSeaTradeGold"));
+	m_iRiverGoldCap = std::max(0, kResults.GetInt("RiverGoldCap"));
+	m_iRiverGoldPercent = std::max(0, kResults.GetInt("RiverGoldPercent"));
 	m_vRiverUpgradePaths.clear();
 	if(m_bRiverUseUpgradePaths)
 	{

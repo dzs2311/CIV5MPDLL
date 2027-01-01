@@ -22,3 +22,14 @@ create table Improvement_RiverUpgradePaths (
     TargetImprovementType text not null references Improvements(Type),
     primary key (ImprovementType, TargetImprovementType)
 );
+
+-- Active crossings only. Defense is a percentage; gold is in whole units.
+-- Cap before scaling. A zero cap disables tolls, 50 percent retains half gold.
+alter table Improvements add RiverCrossingDefense integer not null default 0;
+alter table Improvements add RiverBankDefense integer not null default 0;
+alter table Improvements add RiverRoadGold integer not null default 0;
+alter table Improvements add RiverCapitalGold integer not null default 0;
+alter table Improvements add RiverLandTradeGold integer not null default 0;
+alter table Improvements add RiverSeaTradeGold integer not null default 0;
+alter table Improvements add RiverGoldCap integer not null default 0;
+alter table Improvements add RiverGoldPercent integer not null default 100;

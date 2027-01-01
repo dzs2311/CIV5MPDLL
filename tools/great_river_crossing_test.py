@@ -20,6 +20,15 @@ struct Step{int m_iX,m_iY;};using TradeConnectionPlotList=vector<Step>;
 struct TradeConnection{int m_eDomain; TradeConnectionPlotList m_aPlotList;int m_iCircuitsCompleted=0,m_iCircuitsToComplete=3;bool m_bTradeUnitRecalled=false;};
 struct CvGameTrade{vector<TradeConnection> m_aTradeConnections;bool IsTradeRouteIndexEmpty(int){return false;}} trade;
 struct CvImprovementEntry {int i,route=-1;
+ int defense=-1,bank=-1,roadGold=-1,capitalGold=-1,landGold=-1,seaGold=1,cap=-1,percent=-1;
+ int GetRiverCrossingDefense()const{return defense>=0?defense:IsRiverBridgeMilitary()?25:0;}
+ int GetRiverBankDefense()const{return bank>=0?bank:IsRiverBridgeMilitary()?10:0;}
+ int GetRiverRoadGold()const{return roadGold>=0?roadGold:i?1:0;}
+ int GetRiverCapitalGold()const{return capitalGold>=0?capitalGold:i?2:0;}
+ int GetRiverLandTradeGold()const{return landGold>=0?landGold:i?2:0;}
+ int GetRiverSeaTradeGold()const{return seaGold;}
+ int GetRiverGoldCap()const{return cap>=0?cap:2*GetRiverBridgeTier()+1;}
+ int GetRiverGoldPercent()const{return percent>=0?percent:IsRiverBridgeMilitary()?50:100;}
  int GetRiverBridgeRoute()const{return route<0?(i>=5?2:1):route;}
  int GetRiverBridgeTier()const{return (i+1)/2;}
  bool IsRiverBridgeMilitary()const{return i>0&&i%2==0;}
@@ -44,7 +53,7 @@ struct CvPlot{
  bool isVisibleEnemyUnit(int)const{return enemy;}int getBuildProgress(int b)const{return b==started;}
  int plannedRiverCrossing(int,bool,const struct CvUnit*)const;
 } sites[7];
-CvPlot* plotDirection(int x,int,int d){return sites+(x==0?d+1:0);}
+CvPlot* plotDirection(int x,int,int d){return sites+(x==0?d+1:(x==1&&d==5?6:0));}
 CvPlot* plotXYWithRangeCheck(int,int,int,int,int){return sites+1;}
 struct Player{
  bool railTech=false;Player* GetTeamTechs(){return this;}bool HasTech(int){return railTech;}
@@ -120,6 +129,17 @@ int main(){
  assert(p.riverDefenseBonus(0)==25&&p.riverDefenseBonus(1)==0&&sites[1].riverDefenseBonus(0)==10);
  p.hit=true;assert(!gold()&&!p.riverDefenseBonus(0)&&!sites[1].riverDefenseBonus(0));
  p.hit=false;p.type=0;assert(!gold());trade.m_aTradeConnections[1].m_iCircuitsCompleted=0;assert(gold()==100);
+ trade.m_aTradeConnections.push_back({DOMAIN_SEA,{{0,0}}});assert(gold()==100);
+ auto cfg=GC.getImprovementInfo(0);
+ cfg->defense=12;cfg->bank=19;cfg->cap=30;cfg->roadGold=2;cfg->capitalGold=3;
+ cfg->landGold=4;cfg->seaGold=5;cfg->percent=75;
+ trade.m_aTradeConnections[0].m_bTradeUnitRecalled=false;
+ assert(gold()==(2+3+4+5*2)*75);
+ cfg->cap=5;assert(gold()==375);cfg->cap=0;assert(!gold());
+ assert(p.riverDefenseBonus(0)==12);
+ sites[6].water=true;sites[6].type=2;assert(sites[1].riverDefenseBonus(0)==19);
+ cfg->bank=8;assert(sites[1].riverDefenseBonus(0)==10);
+ sites[6].hit=true;assert(sites[1].riverDefenseBonus(0)==8);
 }
 """
 with TemporaryDirectory() as d:

@@ -3967,14 +3967,21 @@ bool CvPlot::isMilitaryRiverBridge() const
 int CvPlot::riverDefenseBonus(TeamTypes defender) const
 {
 	if(defender == NO_TEAM || getTeam() != defender) return 0;
-	if(isGreatRiverWater()) return isMilitaryRiverBridge() ? 25 : 0;
+	if(isGreatRiverWater())
+	{
+		if(!hasGreatRiverBridge() && !hasGreatRiverFerry()) return 0;
+		return GC.getImprovementInfo(getImprovementType())->GetRiverCrossingDefense();
+	}
 	if(!isGreatRiverBank()) return 0;
+	int best = 0;
 	for(int d = 0; d < NUM_DIRECTION_TYPES; ++d)
 	{
 		const CvPlot* span = plotDirection(getX(), getY(), (DirectionTypes)d);
-		if(span && span->getTeam() == defender && span->isMilitaryRiverBridge()) return 10;
+		if(!span || span->getTeam() != defender || !span->isGreatRiverWater()) continue;
+		if(!span->hasGreatRiverBridge() && !span->hasGreatRiverFerry()) continue;
+		best = std::max(best, GC.getImprovementInfo(span->getImprovementType())->GetRiverBankDefense());
 	}
-	return 0;
+	return best;
 }
 
 bool CvPlot::hasRiverRoadAccess() const

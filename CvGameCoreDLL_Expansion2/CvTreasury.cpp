@@ -10,6 +10,7 @@
 #include "CvBarbarianTribes.h"
 #include "CvGameCoreUtils.h"
 #include "CvTradeClasses.h"
+#include "CvImprovementClasses.h"
 #include <map>
 #include "ICvDLLUserInterface.h"
 #include "CvCityStateUAClasses.h"
@@ -275,15 +276,19 @@ namespace
 
 	int CrossingIncomeTimes100(const CvPlot& site, const RiverTraffic& traffic)
 	{
-		if(site.hasGreatRiverFerry()) return traffic.sea > 0 ? 100 : 0;
-		const int tier = site.riverBridgeLevel();
-		if(!tier) return 0;
-		int gold = site.hasRiverRoadAccess() ? 1 : 0;
+		// The caller has already filtered out pillaged and unrelated facilities.
+		const CvImprovementEntry* info = GC.getImprovementInfo(site.getImprovementType());
+		if(!info || !info->GetRiverGoldCap() || !info->GetRiverGoldPercent()) return 0;
+		long long gold = info->GetRiverRoadGold() && site.hasRiverRoadAccess() ? info->GetRiverRoadGold() : 0;
 		// IsTradeRoute is the capital connection overlay, not a caravan.
 		const PlayerTypes owner = site.getOwner();
-		if(owner >= 0 && owner < 32 && site.IsTradeRoute(owner)) gold += 2;
-		gold += 2 * traffic.land + traffic.sea;
-		return std::min(gold, 2 * tier + 1) * (site.isMilitaryRiverBridge() ? 50 : 100);
+		if(info->GetRiverCapitalGold() && owner >= 0 && owner < 32 && site.IsTradeRoute(owner))
+			gold += info->GetRiverCapitalGold();
+		gold += (long long)info->GetRiverLandTradeGold() * traffic.land;
+		gold += (long long)info->GetRiverSeaTradeGold() * traffic.sea;
+		// Multiplying whole gold by the percent yields hundredths directly.
+		gold = std::min<long long>(gold, info->GetRiverGoldCap());
+		return (int)std::min<long long>(INT_MAX, gold * info->GetRiverGoldPercent());
 	}
 }
 
@@ -325,10 +330,10 @@ int CvTreasury::GetRiverCrossingGoldTimes100() const
 			if(route.m_eDomain == DOMAIN_SEA) ++counts.sea;
 		}
 	}
-	int total = 0;
+	long long total = 0;
 	for(Sites::const_iterator it = sites.begin(); it != sites.end(); ++it)
 		total += CrossingIncomeTimes100(*GC.getMap().plotByIndex(it->first), it->second);
-	return total;
+	return (int)std::min<long long>(INT_MAX, total);
 }
 
 /// Connection revenue combines the cached city total with current crossing traffic.

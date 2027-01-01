@@ -165,6 +165,14 @@ public:
 	RouteTypes GetRiverBridgeRoute() const { return m_eRiverBridgeRoute; }
 	int GetRiverCrossingMinDistance() const { return m_iRiverCrossingMinDistance; }
 	bool CanRebuildRiverCrossing(ImprovementTypes target) const;
+	int GetRiverCrossingDefense() const { return m_iRiverCrossingDefense; }
+	int GetRiverBankDefense() const { return m_iRiverBankDefense; }
+	int GetRiverRoadGold() const { return m_iRiverRoadGold; }
+	int GetRiverCapitalGold() const { return m_iRiverCapitalGold; }
+	int GetRiverLandTradeGold() const { return m_iRiverLandTradeGold; }
+	int GetRiverSeaTradeGold() const { return m_iRiverSeaTradeGold; }
+	int GetRiverGoldCap() const { return m_iRiverGoldCap; }
+	int GetRiverGoldPercent() const { return m_iRiverGoldPercent; }
 	bool IsCreatedByGreatPerson() const;
 	bool IsSpecificCivRequired() const;
 
@@ -404,6 +412,14 @@ protected:
 	int m_iRiverCrossingMinDistance;
 	bool m_bRiverUseUpgradePaths;
 	std::vector<ImprovementTypes> m_vRiverUpgradePaths;
+	int m_iRiverCrossingDefense;
+	int m_iRiverBankDefense;
+	int m_iRiverRoadGold;
+	int m_iRiverCapitalGold;
+	int m_iRiverLandTradeGold;
+	int m_iRiverSeaTradeGold;
+	int m_iRiverGoldCap;
+	int m_iRiverGoldPercent;
 	bool m_bCreatedByGreatPerson;
 	bool m_bSpecificCivRequired;
 
