@@ -257,6 +257,10 @@ public:
 		if(m_layer->prepare(budgetMs))
 			m_keysDirty = true;
 	}
+	void riverPlacementChanged() override
+	{
+		if(m_opt.greatriverFacilities) m_repositionRiver = true;
+	}
 	void onLoadBegin(int64_t qpc) override
 	{
 		m_mode.onLoadBegin(qpc);
@@ -349,7 +353,7 @@ public:
 			}
 		}
 		m_lastLag = present - t->present;   // ticket 4882: 0 exact, > 0 older, < 0 newer
-		if(t->seq != m_layerSeq)
+		if(t->seq != m_layerSeq || m_repositionRiver)
 		{
 			const c5r::Status st = Validate(this, t->img->data(), t->img->size());
 			if(!st.ok())
@@ -679,6 +683,7 @@ private:
 		if(!s->m_layerOk)
 			return c5r::Status::fail(c5r::Err::Unsupported, "the model layer is not open yet");
 		const c5r::Status st = s->m_layer->accept(image, n);
+		if(st.ok()) s->m_repositionRiver = false;
 		if(st.ok())
 			s->m_layerSeq = HeaderU64(image, n, offsetof(VPModelTapFrame, frameSeq));   // the frame the layer holds now
 		return st;
@@ -783,6 +788,7 @@ private:
 	static const size_t kHistory = 4;
 	std::vector<Tap> m_hist;
 	uint64_t m_layerSeq = 0;
+	bool m_repositionRiver = false;
 	const Tap* findPresent(int64_t p) const
 	{
 		for(size_t i = m_hist.size(); i-- > 0;)

@@ -811,6 +811,7 @@ public:
 	virtual bool poll(int64_t qpc) = 0;
 	virtual void idle(double budgetMs) = 0;
 	virtual void onLoadBegin(int64_t qpc) = 0;
+	virtual void riverPlacementChanged() {}
 	// Before the frame's draws (the reflection is drawn before the scene pass): the tap of the frame's Present
 	// (SceneFrame::cam.frameStamp; 0 = no pairing, the newest: the offline player, tests)
 	virtual void beginFrame(int64_t presentCount) = 0;

@@ -978,6 +978,11 @@ void Scene::poll()
 	forestDecalPoll();
 	roadsDecalPoll();  // ticket 4934
 	farmDecalPoll();   // epic 0528, ticket 4852
+	// Prime the first plan while the camera/overlay may still be loading.
+	// The model reader resolves facility transforms inside poll(), not draw().
+	if(m_rInit && m_haveField && m_fieldLoadSeq != m_greatRiverFieldSeq && !m_liveJob &&
+	   c5r::heightfield::gridFitsMap(m_grid, m_fow.tableWidth(), m_fow.tableHeight()))
+		updateGreatRiver();
 	greatRiverDecalPoll();
 	if(m_models)       // epic 0561, ticket 4875: the model tap for this EXE, the identity set, the model bits
 	{
@@ -1096,6 +1101,12 @@ bool Scene::decide(SceneFrame& out)
 			return false;
 		}
 	}
+	// Catch late plot/stock data before the host forks jobs and bakes visible tiles.
+	if(!m_liveJob) {
+		updateGreatRiver();
+		greatRiverDecalPoll();
+		if(!m_haveField) return false;
+	}
 	out.cam = m_cam;
 	out.frameId = m_cam.frameStamp;
 	return true;
@@ -1124,7 +1135,8 @@ void Scene::updateGreatRiver()
         spdam::publish(nullptr);
 		srvextras::PublishGreatRiverFacilitySections({});
 	}   // a new load: no placement until its river plan is solved
-	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX) return;
+	if (!p || n == 0 || m_grid.h.empty() || !m_grid.samplesX ||
+	    !c5r::heightfield::gridFitsMap(m_grid,m_fow.tableWidth(),m_fow.tableHeight())) return;
 	const uint32_t stockRevision=m_water.stockRiverRevision();
 	const int canalId=spcanal::improvement().load();
 	const uint32_t canals=m_fow.tableWidth()*size_t(m_fow.tableHeight())==n
@@ -1157,6 +1169,7 @@ void Scene::updateGreatRiver()
 		}
 		return;
 	}
+	const int64_t planStart=Qpc();
 	m_greatRiverStockRevision=stockRevision;
 	// Live windows already dropped their stale originals. Undo only
 	// surviving cuts so the water profile never samples its own bed.
@@ -1380,6 +1393,10 @@ void Scene::updateGreatRiver()
 	m_greatRiverDocks.clear();
 	for (const greatriver::P2& d : stockDocks) m_greatRiverDocks.push_back({d.x, d.y});
 	m_water.setGreatRiverMesh(mesh, docks, welded || replacedStock);
+	if(m_models) m_models->riverPlacementChanged();
+	m_dirty = true;
+	RNote("Great River: field %u plots %u stock %u prepared before terrain in %.1f ms",
+	      m_fieldLoadSeq,key,stockRevision,QpcToMs(Qpc()-planStart));
 }
 
 c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w, uint32_t h,
@@ -1387,6 +1404,11 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 {
 	if(!m_rInit)
 		return c5r::Status::fail(c5r::Err::NotFound, "renderer not initialised");
+	// Offline players bypass decide().
+	if(!m_hdr && !m_liveJob) {
+		updateGreatRiver();
+		greatRiverDecalPoll();
+	}
 	// ticket 0711 (J1): the units' begin forked once the camera is fixed: by the host right after decide(), else here (the
 	// players, a recording host: the same fork and join, R8); joined before the units' first use below, and on every return
 	// of this draw by the guard (R3; its join does not throw)
@@ -1759,7 +1781,6 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		m_models->beginFrame(m_hdr ? f.cam.frameStamp : 0);
 	}
 	vppacing::PassMark(vppacing::kStWater, &Qpc);   // ticket 0688 (the ice with it)
-	updateGreatRiver();
 	if(waterDraws)
 	{
 		// after the terrain, into its colour and depth (water-system.md 13); an error is counted by the water scene and
