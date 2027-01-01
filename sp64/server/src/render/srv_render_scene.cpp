@@ -13,7 +13,6 @@
 #include "srv_canal_water.h"
 #include "srv_aq_fields.h"
 #include "srv_reservoir.h"
-#include "srv_native_normals.h"
 #include "srv_greatriver_weld.h"         // runtime local weld: main + stock thin rivers in one mesh
 #include "srv_greatriver_decals.h"       // Great River bank decals
 #include "srv_greatriver_shore.h"        // lake-shore bank material
@@ -973,11 +972,6 @@ void Scene::poll()
 			m_dirty = true;
 		return;
 	}
-    if(!m_opt.units && !m_opt.install.empty()) {
-        static native_maps::Publisher normals;
-        try { normals.poll(m_opt.install); }
-        catch(...) { RNote("native unit normals: optional material load failed"); }
-    }
 	tapPoll();
 	m_water.poll();   // issue 3607: the water tap (acked in every mode)
 	overlayPoll();    // issue 3704

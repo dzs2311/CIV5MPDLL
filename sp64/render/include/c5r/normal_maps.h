@@ -20,7 +20,6 @@ struct NormalMap {
 class NormalMaps {
     std::map<std::string, NormalMap> bindings_;
 public:
-    const std::map<std::string,NormalMap>& entries() const { return bindings_; }
     void load(c5m::TableSource& db);
     void bind(const std::string& diffuse, const std::string& normal, float strength=1, float greenSign=1) {
         if (diffuse.empty()) return;

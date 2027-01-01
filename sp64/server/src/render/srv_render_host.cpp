@@ -3705,8 +3705,6 @@ bool HostStart(const HostConfig& cfg, std::string& why)
 			return StartRefused(cfg, why);   // ticket 0600
 		}
 	}
-    // Native unit materials need the database copy, never the unit feed.
-    if(!g_units) SrvFeed::SetModelDatabaseWanted(true);
 	if(g_riverProbe)
 	{
 		SrvFeed::SetUnitsEnabled(true);

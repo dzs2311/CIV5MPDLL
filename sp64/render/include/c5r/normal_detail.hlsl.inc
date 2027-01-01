@@ -13,14 +13,9 @@ float4 main(float4 pos:SV_Position, float4 tex:TEXCOORD0, float4 second:TEXCOORD
 float4 main(float4 pos:SV_Position, float4 tex:TEXCOORD0):SV_Target {
     float2 uv=tex.xy;
 #endif
-#ifdef NATIVE_UNIT
-    // Native TEXCOORD1.xyz is world position minus the eye, identical derivatives.
-    float3 p=second.xyz;
-#else
     float2 ndc=(pos.xy-viewport.xy)*viewport.zw+float2(-1,1);
     float4 h=mul(float4(ndc,pos.z*params.z+params.w,1),inverseVP);
     float3 p=h.xyz/h.w;
-#endif
     float3 dx=ddx(p), dy=ddy(p);
     float2 u=ddx(uv), v=ddy(uv);
     float det=u.x*v.y-u.y*v.x;

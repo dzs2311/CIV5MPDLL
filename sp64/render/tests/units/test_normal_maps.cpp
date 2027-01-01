@@ -1,5 +1,4 @@
 #include "c5r/normal_maps.h"
-#include "../../../shell/composite/native_unit_detail.h"
 #include <wrl/client.h>
 #include <d3dcompiler.h>
 #include <cstring>
@@ -53,7 +52,7 @@ int main() {
     void main(uint id:SV_VertexID,out float4 pos:SV_Position,out float4 a:TEXCOORD0,out float4 b:TEXCOORD1) {
         float2 uv=float2(id==1?2:0,id==2?2:0);
         pos=float4(uv*float2(2,-2)+float2(-1,1),.5,1);
-        a=float4(uv,0,1-uv.x); b=float4(pos.xyz,uv.y);
+        a=float4(uv,0,1-uv.x); b=float4(0,0,0,uv.y);
     })";
     ComPtr<ID3DBlob> code;
     OK(D3DCompile(source,sizeof(source)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,&code,nullptr));
@@ -142,42 +141,5 @@ int main() {
     std::printf("degenerate UV rgb %d\n",neutral);
     CHECK(neutral>=127 && neutral<=129);
     c->VSSetShader(vs.Get(),nullptr,0);
-    // ServerUnits=0: stock unit vertex output, no access to the camera CB.
-    native_detail::Pipeline native;
-    CHECK(native.init(d.Get()));
-    struct Packet { native_detail::Header header; UINT pixel; } packet={};
-    packet.pixel=0xffff80b0;
-    native_detail::Entry e={};
-    e.diffuse=7; e.width=e.height=e.levels=1; e.strength=e.green=1;
-    e.format=DXGI_FORMAT_R8G8B8A8_UNORM;
-    e.pitch[0]=4;
-    e.offset[0]=native_detail::MaxBytes-2;
-    CHECK(!native.add(d.Get(),&packet.header,e));
-    e.offset[0]=sizeof(packet.header);
-    CHECK(native.add(d.Get(),&packet.header,e));
-    const float baseColor[]={.5f,.5f,.5f,.25f};
-    c->ClearRenderTargetView(rtv.Get(),baseColor);
-    c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,.5f,0);
-    c->OMSetBlendState(nullptr,baseColor,0x55555555u);
-    c->OMSetDepthStencilState(nullptr,7);
-    c->PSSetShaderResources(15,1,native.materials[0].srv.GetAddressOf());
-    native.apply(c.Get(),native.materials[0],[&](){ c->DrawIndexed(3,0,0); });
-    UINT ref=0,mask=0;
-    float factors[4]={};
-    ComPtr<ID3D11BlendState> blend;
-    ComPtr<ID3D11DepthStencilState> ds;
-    ComPtr<ID3D11ShaderResourceView> saved;
-    c->OMGetBlendState(&blend,factors,&mask);
-    c->OMGetDepthStencilState(&ds,&ref);
-    c->PSGetShaderResources(15,1,&saved);
-    CHECK(saved.Get()==native.materials[0].srv.Get() && !blend && !ds && ref==7 && mask==0x55555555u);
-    c->CopyResource(stage.Get(),rt.Get());
-    D3D11_MAPPED_SUBRESOURCE read={};
-    OK(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&read));
-    auto rgba=static_cast<unsigned char*>(read.pData)+4*read.RowPitch+16;
-    const int red=rgba[0],alpha=rgba[3];
-    c->Unmap(stage.Get(),0);
-    std::printf("native unit rgb %d alpha %d\n",red,alpha);
-    CHECK(red>130 && alpha==64);
     return 0;
 }
