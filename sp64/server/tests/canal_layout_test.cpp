@@ -70,7 +70,7 @@ int main(){
         CHECK(mesh.draws.size()==1 && mesh.draws[0].indexCount==48);
         const auto* verts=reinterpret_cast<const float*>(water.vb.data());
         CHECK(std::fabs(verts[5])<.001f);
-        CHECK(mesh.canalLast && std::fabs(verts[12*8+5]-.09f)<.001f); // sea lip is already translucent
+        CHECK(mesh.canalLast && verts[12*8+5]==.5f && verts[36*8+5]==.5f);
         CHECK(std::fabs(verts[47*8+5])<.001f);
         if(a==0 && delta==3) {
             const float verge=RiverTerrainZ(g,{160.f+20.f*poses[0].ax,160*g.sy+8.63f*poses[0].width});
@@ -86,6 +86,23 @@ int main(){
         for(auto& kv:saved)g.h[kv.first]=uint16_t(kv.second);
         CHECK(std::count(g.h.begin(),g.h.end(),4000)==int(g.h.size()));
     }
+    // A shallow notch on the centreline and a sloping bank across the mouth.
+    for(auto& r:p) r.plotType=2;
+    p[11].plotType=p[13].plotType=3;
+    g.h.assign(384*384,4000);
+    for(int y=140;y<=180;++y) for(int x=70;x<=250;++x)
+        if(x<=112 || x>=198+y-160 || (y==160 && x>=176)) g.h[y*384+x]=0;
+    {
+        std::unordered_map<size_t,uint32_t> original;
+        c5r::water::Mesh coast;
+        CHECK(buildCanals(p.data(),5,5,id,g,plan,coast,original));
+        const auto* v=reinterpret_cast<const float*>(coast.vb.data());
+        CHECK(v[12*8]>=205 && v[12*8]<218);
+        CHECK(v[36*8]<=112 && v[36*8]>100);
+        for(auto& kv:original) g.h[kv.first]=uint16_t(kv.second);
+        CHECK(g.h[160*384+175]==4000);
+    }
+    g.h.assign(384*384,4000);
     for(auto& r:p) r.plotType=2;
     p[13].feature=5;
     srvrender::LiveTerrainFeatureArtTagSeen(5,"ART_DEF_FEATURE_SP_GREAT_RIVER");
@@ -122,16 +139,69 @@ int main(){
     const auto& outlet=solved->plots.at(12)[1];
     CHECK(std::fabs(outlet.z-.28f*outlet.height-14.1f*outlet.dz-2.03f)<.001f);
     const auto* waterVerts=reinterpret_cast<const float*>(sparse.vb.data());
-    bool crossed=false;
+    bool crossed=false, solidJoin=false;
     for(size_t k=0;k<sparse.vb.size()/32;++k) {
         const float* v=waterVerts+8*k;
         if(v[0]>224 && v[5]<.001f) crossed=true;
+        if(std::fabs(v[0]-224)<.001f && v[5]>=.49f) solidJoin=true;
     }
     CHECK(crossed && g.mat[sand]==1);
+    CHECK(solidJoin);
     CHECK(RiverTerrainZ(g,{224,160*g.sy})<1.3f);
+    // A near-axis sample at the nominal tile centre competes with a
+    // shallow-angle crossing farther downstream. Follow the actual crossing.
+    plan.sections={{{{248,160*g.sy-1},{.083f,.9965f},0,1,2},
+                    {{224,160*g.sy+1},{.083f,.9965f},24,1,2}}};
+    g.h.assign(384*384,4000);
+    saved.clear();
+    c5r::water::Mesh angled;
+    CHECK(buildCanals(p.data(),5,5,id,g,plan,angled,saved));
+    const auto* av=reinterpret_cast<const float*>(angled.vb.data());
+    int sides=0;
+    for(size_t k=0;k<angled.vb.size()/32;++k) {
+        const float* v=av+8*k;
+        // Nearly parallel banks require a minimum .25 span beyond the lip.
+        if(v[0]>=236 && v[0]<=236.25f && v[5]>=.49f)
+            sides|=v[1]>160*g.sy?1:2;
+    }
+    CHECK(sides==3);
+    // Straight tile 11 meets bent tile 12 on the same full-width edge.
+    p[13].feature=-1;
+    p[neighbour(12,1,5,5,false)].plotType=3;
+    g.h.assign(384*384,4000);
+    saved.clear();
+    c5r::water::Mesh mixed;
+    CHECK(buildCanals(p.data(),5,5,id,g,plan,mixed,saved));
+    CHECK(std::atomic_load(&current())->plots.at(12)[0].shape==1);
+    const auto* mv=reinterpret_cast<const float*>(mixed.vb.data());
+    int edgeCount=0;
+    for(size_t k=0;k<mixed.vb.size()/32;++k) {
+        const float* v=mv+8*k;
+        if(std::fabs(v[0]-128)>.001f) continue;
+        CHECK(std::fabs(std::fabs(v[1]-160*g.sy)-5.15f*64/48)<.002f);
+        CHECK(v[5]==.5f);
+        ++edgeCount;
+    }
+    CHECK(edgeCount==6);
     p[12].improvement=p[11].improvement=-1;
     CHECK(!canalHash(p.data(),5,5,false,id));
     CHECK(!buildCanals(p.data(),5,5,-1,g,plan,mesh,saved));
     CHECK(!std::atomic_load(&current()));
+    // Both ends are wet, including across the X seam. A dry sample
+    // between sparse stations must suppress only the affected fade.
+    g.wrapX=true;
+    g.waterZ=1.f;
+    g.h.assign(384*384,0);
+    RiverPath estuary;
+    estuary.pts={{382,160*g.sy},{12,160*g.sy}};
+    estuary.scale={1,1};
+    CHECK(SubmergedMouth(g,estuary,false) && SubmergedMouth(g,estuary,true));
+    g.h[160*384+1]=4000;
+    CHECK(!SubmergedMouth(g,estuary,false) && SubmergedMouth(g,estuary,true));
+    g.h[160*384+1]=0;
+    g.h[165*384+10]=4000;
+    CHECK(SubmergedMouth(g,estuary,false) && !SubmergedMouth(g,estuary,true));
+    estuary.pts.back().x=1;
+    CHECK(!SubmergedMouth(g,estuary,false));
     puts("Canal layout OK");
 }

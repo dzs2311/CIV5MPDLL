@@ -309,6 +309,34 @@ inline float RiverTerrainZ(const c5r::heightfield::HeightGrid& g, const P2& p)
 	return c5r::heightfield::heightAtSample(g, cx, r);
 }
 
+// Check between stations too: two wet vertices may straddle a narrow beach.
+inline bool SubmergedMouth(const c5r::heightfield::HeightGrid& g, const RiverPath& path, bool back)
+{
+	const size_t n=path.pts.size();
+	float remaining=kWaterEndFade;
+	for(size_t j=1;j<n;++j) {
+		const size_t a=back?n-j:j-1, b=back?n-j-1:j;
+		const P2 p=path.pts[a];
+		float dx=path.pts[b].x-p.x, dy=path.pts[b].y-p.y;
+		const float period=g.samplesX*g.sx;
+		if(g.wrapX && period>0) dx-=period*std::round(dx/period);
+		const float length=std::hypot(dx,dy);
+		if(length<1e-5f) continue;
+		const float span=(std::min)(remaining,length);
+		const int steps=int(std::ceil(span/(.5f*(std::min)(g.sx,g.sy))));
+		for(int k=0;k<=steps;++k) {
+			const float t=span*k/(steps*length);
+			const float half=.5f*kRibbonHalfWidth*(path.scale[a]+t*(path.scale[b]-path.scale[a]));
+			for(int lane=-1;lane<=1;++lane)
+				if(RiverTerrainZ(g,{p.x+t*dx-lane*half*dy/length,p.y+t*dy+lane*half*dx/length})>=g.waterZ)
+					return false;
+		}
+		remaining-=span;
+		if(remaining<=0) return true;
+	}
+	return false;
+}
+
 // Fallback surface for paths without a running-minimum profile: local ground
 // minus the drop, never below the water plane (plus the lift). The main stem
 // uses the stock river's running-minimum level instead (see makeChainPath).
@@ -1701,16 +1729,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 			const float total = arc.empty() ? 0.0f : arc.back();
 			// Round off only the submerged tip. Leave a full opening where
 			// a lake or shallow coast has less than one fade length of water.
+			bool submergedFade[2]={false,false};
 			for (int side=0;side<2;++side) {
 				if (!(side?backWet:frontWet)) continue;
-				float depth=0;
-				for (size_t j=0;j<np;++j) {
-					const size_t i=side?np-1-j:j;
-					if (RiverTerrainZ(g,mainPath.pts[i])>=g.waterZ) break;
-					depth=side?total-arc[i]:arc[i];
-					if (depth>=kWaterEndFade) break;
-				}
-				if (depth<kWaterEndFade) continue;
+				if (!SubmergedMouth(g,mainPath,side!=0)) continue;
+				submergedFade[side]=true;
 				for (size_t j=0;j<np;++j) {
 					const size_t i=side?np-1-j:j;
 					const float t=(side?total-arc[i]:arc[i])/kWaterEndFade;
@@ -1723,11 +1746,11 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				const float a = extendFront ? 0.48f : 0.0f;
 				float u = a + (0.72f - a) * t;
 				if (extendFront) {
-					const float endU = frontStock ? kStockJoinU : (frontWet ? 1.0f : 0.0f);
+					const float endU = frontStock ? kStockJoinU : (frontWet ? (submergedFade[0]?1.f:.5f) : 0.0f);
 					u += (endU - u) * junction::endBlend(s, frontWet ? kWaterEndFade : kStockJoinOverlap);
 				}
 				if (extendBack) {
-					const float endU = backStock ? kStockJoinU : (backWet ? 1.0f : 0.0f);
+					const float endU = backStock ? kStockJoinU : (backWet ? (submergedFade[1]?1.f:.5f) : 0.0f);
 					u += (endU - u) * junction::endBlend(total - s, backWet ? kWaterEndFade : kStockJoinOverlap);
 				}
 				if (join) u += (uvFront - u) * junction::endBlend(total - s, 16.0f);

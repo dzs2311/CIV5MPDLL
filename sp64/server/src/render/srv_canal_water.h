@@ -32,7 +32,7 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
     struct Arm {
         P2 u; float half,throat,end,z; bool mouth;
         int next=-1;
-        float reach=5.f, receiverWidth=0, drift=0;
+        float reach=5.f, receiverWidth=0, drift=0, riverStation=0;
         float level(float centre) const { return centre+(z-centre)*throat/end; }
     };
     struct Tile {
@@ -84,12 +84,23 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
             if(t.edges[d]==Coast) {
                 // Trace the sampled shoreline instead of assuming the hex edge is the beach.
                 arm.z=g.waterZ+.04f;
-                for(int step=5;step<=24;++step) {
-                    float s=L*step/24.f;
+                // A single wet centre sample can be a notch in a diagonal
+                // beach. Check the navigable opening on two consecutive rows.
+                int wetRows=0;
+                const float halfOpening=L*(bent?5.15f:4.55f)/48.f;
+                for(int step=10;step<=48;++step) {
+                    float s=L*step/48.f;
                     arm.end=s;
-                    if(RiverTerrainZ(g,{c.x+arm.u.x*s,c.y+arm.u.y*s})<=g.waterZ+.05f) break;
+                    bool wet=true;
+                    for(int lane=-2;lane<=2;++lane) {
+                        float offset=lane*.5f*halfOpening;
+                        P2 sample{c.x+arm.u.x*s-arm.u.y*offset,c.y+arm.u.y*s+arm.u.x*offset};
+                        if(RiverTerrainZ(g,sample)>g.waterZ) { wet=false; break; }
+                    }
+                    wetRows=wet?wetRows+1:0;
+                    if(wetRows==2) break;
                 }
-                arm.end=(std::min)(L,arm.end+.065f*L);
+                arm.end=(std::min)(L,arm.end+.044f*L);
                 arm.reach=2.f;
             } else {
                 float nearest=2.f*L;
@@ -121,13 +132,15 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
                         float dot=bank.normal.x*arm.u.x+bank.normal.y*arm.u.y;
                         float side=dot<0?bank.leftHalf():bank.rightHalf();
                         if(along<L*.36f || along>L*1.5f || std::fabs(lateral)>side) continue;
-                        float score=std::fabs(lateral)+.15f*std::fabs(along-L);
+                        // A nearby off-axis sample must not displace a true crossing.
+                        float score=std::fabs(lateral)+.15f*std::fabs(along-L)+(lateral!=0?L:0.f);
                         if(score>=nearest) continue;
                         nearest=score;
+                        arm.riverStation=along;
                         arm.end=along-.25f*side*std::fabs(dot);
                         arm.z=z+.03f;
                         arm.receiverWidth=(std::min)(bank.leftHalf(),bank.rightHalf());
-                        arm.reach=(std::min)(7.f,.63f*arm.receiverWidth);
+                        arm.reach=(std::min)(7.f,.38f*arm.receiverWidth);
                         arm.drift=-lateral;
                     }
                 }
@@ -180,6 +193,10 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
     }
     for(const auto& outlet:outlets) orient(outlet.first.second/2,outlet.second);
     for(auto& entry:tiles) orient(entry.first,0);
+    auto channelHalf=[](const Tile& tile) {
+        return (tile.arms[0].half+tile.arms[1].half)/48.f*
+               (tile.ports.b-tile.ports.a==3?4.55f:5.15f);
+    };
     for(auto& entry:tiles) {
         Tile& t=entry.second;
         auto& arms=t.arms;
@@ -191,7 +208,7 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
         // Fit both body ports exactly. Bent_180 has local unit exits (-1,0) and (.5,-sqrt(3)/2).
         const Arm& l=arms[0]; const Arm& r=arms[1];
         float scale=(l.half+r.half)/48.f;
-        const float across=scale*(bent?5.15f:4.55f);
+        const float across=channelHalf(t);
         if(!bent) {
             const float mid=(l.throat-r.throat)*.5f;
             const float sx=(l.throat+r.throat)/48.f;
@@ -219,8 +236,12 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
         };
         auto armSection=[&](const Arm& arm,float sign,bool outer) {
             float len=outer?arm.end:arm.throat;
+            // Straight and bent bodies have different widths. Give both
+            // ribbons the same two edge vertices at a reciprocal port.
+            float half=across*(outer && arm.mouth?1.68f:1.f);
+            if(outer && arm.next>=0) half=(std::max)(half,channelHalf(tiles.at(arm.next)));
             add({c.x+arm.u.x*len,c.y+arm.u.y*len},{-sign*arm.u.y,sign*arm.u.x},
-                outer?arm.z:arm.level(t.z),across*(outer && arm.mouth?1.68f:1.f));
+                outer?arm.z:arm.level(t.z),half);
         };
         for(auto& arm:arms) if(arm.mouth) {
             const float sx=(arm.end-arm.throat)/14.1f;
@@ -237,8 +258,12 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
         auto apron=[&](const Arm& arm,float sign,float f) {
             const float w0=across*1.68f;
             float width=arm.receiverWidth>0?(std::min)(w0,.73f*arm.receiverWidth):w0;
-            const float len=arm.end+arm.reach*f;
-            const float shift=arm.drift*f;
+            // Keep the stone lip in place. Run a solid span to the river
+            // axis, then taper only the remaining underwater extension.
+            const bool river=arm.receiverWidth>0;
+            const float join=(std::max)(arm.end+.25f,arm.riverStation);
+            const float len=river?join+(f==1.f?arm.reach:0.f):arm.end+arm.reach*f;
+            const float shift=river?arm.drift:0.f;
             const P2 pt{c.x+arm.u.x*len-arm.u.y*shift,c.y+arm.u.y*len+arm.u.x*shift};
             add(pt,{-sign*arm.u.y,sign*arm.u.x},arm.z+.015f*(1-f),w0+(width-w0)*f);
             if(f==1.f) result->mouths.push_back({pt.x,pt.y,width+1.f});
@@ -259,9 +284,11 @@ inline bool buildCanals(const SrvFeed::PlotRecord* p,int w,int h,int id,
         auto feather=[&](size_t tip,int step,const Arm& arm) {
             // Clamp-sampled opacity is zero at the outside edge of the fan.
             path.uvAlong[tip]=1.f;
-            path.uvAlong[tip+step]=arm.receiverWidth?.87f:.975f;
-            path.uvAlong[tip+2*step]=arm.receiverWidth?.65f:.91f;
-            weights[tip]=weights[tip+step]=weights[tip+2*step]={{0.f,0.f}};
+            weights[tip]={{0.f,0.f}};
+            if(!arm.receiverWidth) {
+                path.uvAlong[tip+step]=.8f;
+                weights[tip+step]={{0.f,0.f}};
+            }
         };
         if(l.mouth) feather(0,1,l);
         if(r.mouth) feather(banks.size()-1,-1,r);
