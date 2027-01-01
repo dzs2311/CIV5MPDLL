@@ -49,6 +49,8 @@
 #include <wchar.h>
 #include <math.h>
 #include "river_figures.h"
+#include "river_draw.h"
+#include "shell_river.h"
 #include <share.h>
 #include <intrin.h>
 #include <algorithm>
@@ -2171,6 +2173,11 @@ static bool LkEnsureSource()
 
 // ---- publish ----
 // UpdateViews (the D3DXMatrixInverse hook), main thread, after view 0 / projection / wrap views became final.
+static uint32_t RiverServerId()
+{
+    return RiverWire::serverId(g_hdr,g_srcKind==HO_RING,g_fs ? VPFRAME_SERVER(g_fs) : nullptr);
+}
+static void RiverBeginFrame();
 static void LkPublishAtUv()
 {
 	int64_t t0 = Qpc();
@@ -2193,6 +2200,7 @@ static void LkPublishAtUv()
 	g_lkLastF = F;
 	const bool wait = g_cfg.lockstep && st == VPCAM_OK && (g_cfg.lockstepExact || (!g_lkGaveUp && g_cfg.boundUs > 0));   // 0691
 	LkWritePublish(F, VPPUB_UPDATEVIEWS, wait, g_lkUvQpc, g_lkUvDeadline);
+	if(st==VPCAM_OK && g_cfg.lockstep) RiverBeginFrame();
 	g_lkUvF = F;
 	g_lkUvWait = wait;
 	if (g_cfg.lockstepCheck) g_lkUvCam = b;
@@ -5816,7 +5824,64 @@ static uint32_t RiverReadWord(uint32_t address)
     return *reinterpret_cast<const volatile uint32_t*>(uintptr_t(address));
 }
 
-// Test only. Never retain addresses across presents or publish unit positions.
+// Opt-in trial on the DX11 layout verified by the captured UnitSim frames.
+static RiverFigures::FramePose riverFrames[RiverWire::capacity];
+static unsigned riverCount=0;
+static int riverEnabled=1;
+
+static void RiverWriteWorld(uint32_t address,const float* world)
+{
+    memcpy(reinterpret_cast<void*>(uintptr_t(address)),world,64);
+}
+static void RiverEndFrame()
+{
+    while(riverCount) {
+        const auto& f=riverFrames[--riverCount];
+        __try {
+            if(!RiverFigures::transfer(RiverReadWord,RiverWriteWorld,f,true) && !(g_frameIndex%120))
+                Log("river draw: native transform replaced before Present");
+        } __except(EXCEPTION_EXECUTE_HANDLER) {
+            riverEnabled=0;
+            Log("river draw: disabled after stale native frame");
+        }
+    }
+}
+static void RiverBeginFrame()
+{
+    if(!riverEnabled || riverCount || !g_camBlk.gridValid || g_camValidated<=0 ||
+       sizeof(void*)!=4 || VpExeVa(VPCamBuild(),VPX_ar_unitsim)!=0x02bf4b78u) return;
+    __try {
+        RiverWire::Snapshot packet{};
+        if(!RiverWire::snapshot(g_hdr,RiverServerId(),g_camBlk.gridSeq,packet)) return;
+        const auto sim=uint32_t(VpExeAddr(VPCamBuild(),VPX_ar_unitsim,g_exeBase));
+        for(unsigned i=0;i<packet.count;++i) {
+            const auto& t=packet.rows[i];
+            if(t.plot<0 || (t.flags&~0xff03u) || !_finite(t.x) || !_finite(t.y) ||
+               !_finite(t.z) || !_finite(t.yaw)) continue;
+            const unsigned pct=t.flags>>8;
+            if(!pct || pct>100) continue;
+            river_placement::NativeSample sample{};
+            sample.visible=sample.alive=sample.boat=sample.anchored=true;
+            sample.walking=(t.flags&2)!=0;
+            sample.waterZ=t.z;
+            sample.dock={t.x,t.y,t.z};
+            sample.berthYaw=t.yaw;
+            sample.scale=pct*.01f;
+            auto& f=riverFrames[riverCount];
+            if(!RiverFigures::planFrame(RiverReadWord,sim,t.owner,t.id,(t.flags&1)!=0,sample,f)) continue;
+            ++riverCount;
+            if(!RiverFigures::transfer(RiverReadWord,RiverWriteWorld,f,false)) --riverCount;
+        }
+        if(packet.count && !(g_frameIndex%120))
+            Log("river draw: targets=%u applied=%u",packet.count,riverCount);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        riverEnabled=0;
+        RiverEndFrame();
+        Log("river draw: disabled after invalid snapshot");
+    }
+}
+
+// Test only. Never publish unit positions.
 static void RiverCheckFigures()
 {
     static int enabled=-1;
@@ -5824,10 +5889,28 @@ static void RiverCheckFigures()
         char option[2]={};
         enabled=GetEnvironmentVariableA("SP64_TEST_RIVER_PROBE",option,2)==1 && option[0]=='1';
     }
-    if(!enabled || g_camValidated<=0 || !g_camBlk.gridValid || g_frameIndex%300) return;
+    if(!enabled || g_camValidated<=0 || !g_camBlk.gridValid || g_frameIndex%30) return;
     const uintptr_t sim=VpExeAddr(VPCamBuild(),VPX_ar_unitsim,g_exeBase);
     if(!sim || sizeof(void*)!=4) return;
     __try {
+        RiverWire::Snapshot packet{};
+        if(RiverWire::snapshot(g_hdr,RiverServerId(),g_camBlk.gridSeq,packet)) {
+            unsigned matched=0,transports=0;
+            for(unsigned i=0;i<packet.count;++i) {
+                const auto& t=packet.rows[i];
+                if(t.plot<0 || !_finite(t.x) || !_finite(t.y) ||
+                   !_finite(t.z) || !_finite(t.yaw)) continue;
+                RiverFigures::Link link;
+                if(!RiverFigures::lookup(RiverReadWord,uint32_t(sim),t.owner,t.id,link)) continue;
+                if(link.count!=((t.flags&1)?2u:1u)) continue;
+                ++matched;
+                transports+=t.flags&1u;
+            }
+            if(packet.count || !(g_frameIndex%300))
+                Log("river berth: grid=%u targets=%u matched=%u transports=%u",
+                    packet.grid,packet.count,matched,transports);
+        }
+        if(g_frameIndex%300) return;
         const uint32_t table=RiverReadWord(uint32_t(sim)+0xd0);
         const uint32_t size=RiverReadWord(uint32_t(sim)+0xd4);
         if(!size || size>65536 || !RiverFigures::span(table,size*0x344)) return;
@@ -6108,6 +6191,7 @@ static void OnPresent(IDXGISwapChain* sc)
 
 static void SafeOnPresent(IDXGISwapChain* sc)
 {
+	if(sc==g_target && GetCurrentThreadId()==g_presentTid && riverCount) RiverEndFrame();
 	__try { OnPresent(sc); }
 	__except (EXCEPTION_EXECUTE_HANDLER)
 	{

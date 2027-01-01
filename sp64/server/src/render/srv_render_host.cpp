@@ -12,6 +12,9 @@
 #include "feed/srv_feed.h"
 #include "extras/units/srv_river_probe.h"
 #include "extras/units/srv_river_art_probe.h"
+#include "extras/units/srv_river_placement.h"
+#include "extras/units/srv_river_motion.h"
+#include "shell_river.h"
 #include <chrono>
 #include "srv_liveterrain_features.h"
 #include "srv_power.h"
@@ -486,6 +489,7 @@ struct Host
 	std::unique_ptr<FeedSource> recFeed;   // the recording feed over LiveFeed() (Loop's drain, the residency's tables)
 	unsigned riverProbeBatches = 0, riverProbeTicks = 0;
 	river_placement::ArtProbe riverArt;
+	river_placement::Motion riverMotion;
 	FeedSource* feed = &LiveFeed();        // what Loop drains: LiveFeed() = SrvFeed::Drain, today's call
 	OverlaySource* recOvl = nullptr;       // the recording overlay wrapper the scene owns (its counters); null after a release
 	RecorderCounters recLast;              // the readers' counters at the last step (the overlay's go with its device)
@@ -1986,18 +1990,27 @@ void DrainFeed(Host& h, SrvFeed::Batch& batch)
 		});
 		if(positions) ++h.riverProbeBatches;
 		const bool sample = periodic || (positions && (h.riverProbeBatches <= 5 || h.riverProbeBatches % 120 == 0));
+		const auto tick=GetTickCount64();
+		h.riverMotion.update(batch,tick);
+		const bool sendBerths = h.riverProbeTicks % 4 == 1 || !batch.combats.empty() ||
+		    std::any_of(batch.events.begin(),batch.events.end(),[](const SrvFeed::Event& e) {
+		        return e.kind==SrvFeed::kLoadBegin || e.kind==SrvFeed::kOverflow ||
+		               e.kind==SrvFeed::kUnitCombat || e.kind==SrvFeed::kCityCombat ||
+		               e.kind==SrvFeed::kUnitMoved || e.kind==SrvFeed::kUnitEmbark ||
+		               e.kind==SrvFeed::kUnitDestroyed || e.kind==SrvFeed::kUnitTeleported;
+		    });
 		const bool unitEvents = std::any_of(batch.events.begin(), batch.events.end(), [](const SrvFeed::Event& e) {
 			return (e.kind >= SrvFeed::kUnitCreated && e.kind <= SrvFeed::kUnitResetAnimationState) ||
 			       e.kind == SrvFeed::kLoadBegin || e.kind == SrvFeed::kEraChanged || e.kind == SrvFeed::kOverflow;
 		});
 		uint32_t gen = 0;
 		std::vector<SrvFeed::UnitRecord> rows;
-		if(unitEvents || sample)
+		if(unitEvents || sample || sendBerths)
 		{
 			SrvFeed::CopyUnits(rows, gen);
 			h.riverArt.consume(batch, rows, gen, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
 		}
-		if(sample)
+		if(sample || sendBerths)
 		{
 			uint32_t snapshot = 0, width = 0, height = 0;
 			std::vector<SrvFeed::PlotRecord> plots;
@@ -2007,6 +2020,33 @@ void DrainFeed(Host& h, SrvFeed::Batch& batch)
 				const auto feature = plots[plot].feature;
 				return feature >= 0 && LiveTerrainFeatureType(feature) == "FEATURE_SP_GREAT_RIVER";
 			};
+			auto* hdr=h.scene.header();
+			VPShellCamera cam{};
+			RiverWire::Snapshot packet{};
+			if(hdr && SnapCamera(hdr,cam) && cam.gridValid && batch.unitTableGen==gen)
+			{
+				packet.grid=cam.gridSeq;
+				for(const auto& u:rows)
+				{
+					if(!river_placement::visibleBoat(u) || !onRiver(u.plot)) continue;
+					bool moving=false;
+					if(!h.riverMotion.allow(u.owner,u.id,tick,moving)) continue;
+					if(packet.count==RiverWire::capacity) break;
+					auto& t=packet.rows[packet.count];
+					if(!h.scene.riverBerth(packet.grid,u.plot,width,height,t.x,t.y,t.z,t.yaw)) continue;
+					t.owner=u.owner; t.id=u.id; t.plot=u.plot;
+					const int pct=SrvOptions().Get(Sp64Opt::kGreatRiverShipScale);
+					t.flags=((u.flags & SrvFeed::kUnitFlagEmbarked)?1u:0u) | (moving?2u:0u) |
+					    (uint32_t(pct>0 && pct<=100 ? pct : 100)<<8);
+					t.yaw=river_placement::dockYaw(t.yaw,u.facing,c5r::units::facingYaw(u.facing));
+					++packet.count;
+				}
+			}
+			const auto riverPid=RiverWire::serverId(hdr,h.cfg.handover=="ring",FrameServer(h));
+			RiverWire::publish(hdr,riverPid,packet);
+			if(sample && periodic)
+				RNote("river wire: pid=%u grid=%u targets=%u",riverPid,packet.grid,packet.count);
+			if(sample) {
 			unsigned found = 0, missing = 0;
 			for(const auto& u : rows)
 			{
@@ -2023,6 +2063,7 @@ void DrainFeed(Host& h, SrvFeed::Batch& batch)
 			RNote("river probe snapshot: visible river units=%u anchored=%u stacked=%u", p.riverUnits, p.withAnchor, p.stacked);
 			RNote("river probe batch %u: samples=%u boats=%u river=%u arrivals=%u unknown=%u ambiguous=%u invalid=%u",
 			      h.riverProbeBatches, p.samples, p.boats, p.river, p.arrivals, p.unknown, p.ambiguous, p.invalid);
+			}
 		}
 	}
 	if(drained)

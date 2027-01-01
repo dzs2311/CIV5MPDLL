@@ -1,5 +1,5 @@
 // Replay only the UnitSim and formation words supplied on stdin. No process access.
-#include "../composite/river_pose.h"
+#include "../composite/river_draw.h"
 #include <cstdio>
 #include <iostream>
 #include <map>
@@ -33,6 +33,32 @@ int main() {
         RiverFigures::Link verified;
         if(!RiverFigures::lookup(read,sim,l.owner,l.id,verified) ||
            l.handle()!=verified.handle() || l.figures!=verified.figures) return 7;
+        if(l.count<=2) {
+            auto write=[&](unsigned pointer,const float* values) {
+                for(unsigned k=0;k<16;++k) std::memcpy(&mem.at(pointer+4*k),values+k,4);
+            };
+            river_placement::NativeSample s;
+            s.alive=s.visible=s.boat=s.anchored=true;
+            s.scale=.65f;
+            s.waterZ=7;
+            s.dock={RiverFigures::asFloat(read(l.origin))+2,
+                    RiverFigures::asFloat(read(l.origin+4))+1,7};
+            RiverFigures::FramePose f;
+            auto old=mem;
+            if(!RiverFigures::planFrame(read,sim,l.owner,l.id,l.count==2,s,f) ||
+               !RiverFigures::transfer(read,write,f,false)) return 16;
+            if(RiverFigures::asFloat(read(l.matrix(0)+48))!=s.dock.x ||
+               (l.count==2 && RiverFigures::asFloat(read(l.matrix(1)+56))!=3)) return 17;
+            if(!RiverFigures::transfer(read,write,f,true) || mem!=old) return 18;
+            if(!RiverFigures::transfer(read,write,f,false)) return 19;
+            const auto changed=l.matrix(0)+48;
+            mem[changed]=0x42c80000;
+            if(RiverFigures::transfer(read,write,f,true) || read(changed)!=0x42c80000 ||
+               (l.count==2 && read(l.matrix(1)+56)!=old.at(l.matrix(1)+56))) return 20;
+            mem.swap(old);
+            s.fighting=true;
+            if(RiverFigures::planFrame(read,sim,l.owner,l.id,l.count==2,s,f)) return 21;
+        }
         if(l.count==2) {
             river_placement::NativeSample u;
             u.alive=u.visible=u.boat=u.anchored=true;

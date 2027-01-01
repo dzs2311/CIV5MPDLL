@@ -6,6 +6,7 @@
 #include "../../../src/extras/units/srv_river_probe.h"
 #include "../../../src/extras/units/srv_river_art_probe.h"
 #include "../../../src/extras/units/srv_river_binding.h"
+#include "../../../src/extras/units/srv_river_motion.h"
 #include <cstdio>
 
 #define CHECK(c) do { if(!(c)) { std::printf("failed line %d\n",__LINE__); return 1; } } while(false)
@@ -16,6 +17,24 @@ int main()
     SetEnabled(true);
     SetUnitsEnabled(true);
     Batch batch;
+    {
+        Batch b;
+        river_placement::Motion motion;
+        bool walking=false;
+        Event e{};
+        e.kind=kUnitMoved; e.a[0]=1; e.a[1]=23;
+        b.events.push_back(e);
+        motion.update(b,100);
+        CHECK(motion.allow(1,23,101,walking) && walking);
+        CombatRecord c{};
+        c.attackerOwner=1; c.attackerUnit=23; c.defenderOwner=2; c.defenderUnit=23;
+        b.events.clear(); b.combats.push_back(c); motion.update(b,200);
+        CHECK(!motion.allow(1,23,201,walking) && !motion.allow(2,23,201,walking));
+        CHECK(motion.allow(3,23,201,walking) && !walking);
+        CHECK(motion.allow(2,23,15201,walking) && !walking);
+        b.combats.clear(); e.kind=kOverflow; b.events.push_back(e); motion.update(b,16000);
+        CHECK(!motion.allow(3,23,16001,walking));
+    }
     for(int player : {1,2}) {
         UnitRecord u{};
         u.owner=static_cast<int8_t>(player);

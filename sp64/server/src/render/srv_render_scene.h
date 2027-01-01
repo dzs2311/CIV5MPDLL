@@ -14,6 +14,7 @@
 #include <cmath>
 #include <unordered_map>
 #include "srv_render_common.h"
+#include "c5r/units/placement.h"
 #include "srv_exe_cache_tap.h"
 #include "srv_residency_source.h"
 #include "srv_water_scene.h"   // epic 3600, issue 3607
@@ -512,6 +513,14 @@ public:
 	// unit scene is made (once; it lives as long as the Scene, across device rebuilds); off = none: unitFeed and the draw
 	// do nothing and no unit code runs. False (why) when on and this program does not link the unit scene.
 	bool configureUnits(bool on, const srvunits::UnitsOptions& o, std::string& why);
+	bool riverBerth(uint32_t grid, int32_t plot, uint32_t width, uint32_t height, float& x, float& y, float& z, float& yaw) const
+	{
+		if(!m_haveGrid || grid!=m_fieldLoadSeq || !hasRiverBerth(plot,width,height) ||
+		   !c5r::units::plotCentre(m_grid,plot%width,plot/width,x,y).ok()) return false;
+		const auto& a=m_grid.riverAnchors[plot];
+		x+=a.dx; y+=a.dy; z=a.z; yaw=a.yaw;
+		return std::isfinite(x) && std::isfinite(y);
+	}
 	bool hasRiverBerth(int32_t plot, uint32_t width, uint32_t height) const
 	{
 		if(plot < 0 || !width || !height || !c5r::heightfield::gridFitsMap(m_grid,width,height) ||

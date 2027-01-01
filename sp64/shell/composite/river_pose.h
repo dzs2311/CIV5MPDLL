@@ -20,7 +20,7 @@ inline float asFloat(uint32_t word) {
 template<class Read>
 bool prepare(Read read, uint32_t sim, int owner, int id, uint64_t expectedHandle,
              river_placement::NativeSample unit, bool combatKnown, bool embarked,
-             const std::string& art, unsigned visible, Pose& out) {
+             const char* art, unsigned visible, Pose& out) {
     using namespace river_placement;
     out={};
     Link l;
@@ -29,9 +29,10 @@ bool prepare(Read read, uint32_t sim, int owner, int id, uint64_t expectedHandle
     unit.matched=true;
     unsigned mask=visible;
     if(embarked) {
-        const auto plan=nativeTransport(unit,true,art,l.count,visible,true);
-        if(!plan.centerSurvivor) return false;
-        mask=plan.show;
+        // The shell has a verified embark flag and the actual native member
+        // count. It does not resolve or replace the player's era-specific art.
+        if(l.count!=2 || !visible || visible>3 || (art && !transport(art))) return false;
+        mask=(visible&1u) ? 1u : 2u;
     } else if(l.count!=1 || visible!=1) return false;
     Pose result{};
     result.show=mask;

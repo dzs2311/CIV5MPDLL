@@ -1796,9 +1796,9 @@ std::string UnitLines(bool writesServerCfg, bool renderLines)
 {
 	if (ProxyRtInt::ProxyOptions().ServerUnits() == 0)
 	{
-		char probe[4] = {};
-		if (g_cfg.option && writesServerCfg && renderLines &&
-		    GetEnvironmentVariableA("SP64_TEST_RIVER_PROBE", probe, sizeof(probe)) == 1 && probe[0] == '1')
+		const auto& opt = ProxyRtInt::ProxyOptions();
+		if (g_cfg.option && writesServerCfg && renderLines && opt.ServerGreatRiverFacilities() &&
+		    opt.EnableVisualAdditions() && opt.Get(Sp64Opt::kGreatRiverShipScale) > 0)
 		{
 			ProxyUiBridgeRt::RequestUnitPositions();
 			ProxyRtInt::Log("river probe: requesting positions only, no unit or combat takeover");
