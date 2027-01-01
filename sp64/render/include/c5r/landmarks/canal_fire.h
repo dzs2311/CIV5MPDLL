@@ -22,12 +22,16 @@ struct Smoke {
         animate(0);
         mesh.insert(mesh.end(),vertices.begin(),vertices.end());
     }
-    void prepare(const std::string& name,std::vector<uint8_t>& mesh) {
+    bool anchors(const std::string& name) {
         const bool bend=name.find("bent.gr2")!=std::string::npos;
-        if(!bend && name.find("straight.gr2")==std::string::npos) return;
-        const bool industrial=name.find("spgr_canali")==0;
+        if(!bend && name.find("straight.gr2")==std::string::npos) return false;
+        const bool industrial=name.find("spgr_canali")==0 || name.find("spgr_canalruini")==0;
         vents[0]=bend?Bowl{4.7f,-6.2f,industrial?5.9f:3.1f}:Bowl{20.f,3.8f,industrial?5.9f:3.1f};
         vents[1]=bend?Bowl{-2.1f,5.1f,2.f}:Bowl{0,5.f,2.f};
+        return true;
+    }
+    void prepare(const std::string& name,std::vector<uint8_t>& mesh) {
+        if(!anchors(name)) return;
         first=unsigned(mesh.size()/20);
         animate(0);
         mesh.insert(mesh.end(),vertices.begin(),vertices.end());

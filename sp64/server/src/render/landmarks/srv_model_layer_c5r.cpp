@@ -51,6 +51,7 @@
 #include "c5r/landmarks/tap.h"
 #include "srv_river_houses.h"
 #include "srv_canal_layout.h"
+#include "effects/srv_facility_effects.h"
 #include "feed/srv_feed.h"
 #include "c5r/cities/catalogue.h"
 #include "c5r/gamefs/gamefiles.h"
@@ -286,8 +287,24 @@ public:
 		if(fishing) ports.insert(ports.end(),fishFiles.begin(),fishFiles.end());
 		const bool canal=o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2");
 		const char* pieces[]={"spgr_canalastraight.gr2","spgr_canalabent.gr2","spgr_canalaend.gr2",
-							  "spgr_canalistraight.gr2","spgr_canalibent.gr2","spgr_canaliend.gr2"};
-		if(canal) for(int i=1;i<6;++i) ports.push_back(pieces[i]);
+							  "spgr_canalistraight.gr2","spgr_canalibent.gr2","spgr_canaliend.gr2",
+			"spgr_canalworkastraight.gr2",
+			"spgr_canalworkabent.gr2",
+			"spgr_canalworkaend.gr2",
+			"spgr_canalworkistraight.gr2",
+			"spgr_canalworkibent.gr2",
+			"spgr_canalworkiend.gr2",
+			"spgr_canalruinastraight.gr2",
+			"spgr_canalruinabent.gr2",
+			"spgr_canalruinaend.gr2",
+			"spgr_canalruinistraight.gr2",
+			"spgr_canalruinibent.gr2",
+			"spgr_canalruiniend.gr2",
+			"spgr_canalscafastraight.gr2",
+			"spgr_canalscafabent.gr2",
+			"spgr_canalscafistraight.gr2",
+			"spgr_canalscafibent.gr2"};
+		if(canal) for(size_t i=1;i<m_canal.size();++i) ports.push_back(pieces[i]);
 		C5R_TRY(m_lib.load(m_files, m_db, m_art, ports));
 		m_index.reset(new WireIndex(m_lib, m_files));
 		C5R_TRY(m_index->build());
@@ -324,10 +341,10 @@ public:
 		if(canal)
 		{
 			bool ok=true;
-			for(int i=0;i<6;++i)
+			for(size_t i=0;i<m_canal.size();++i)
 			{
 				const int fi=m_lib.fileIndex(pieces[i],1.f);
-				if(fi<0 || !m_lib.files()[fi].ok || m_lib.files()[fi].layout.parts.size()!=1) { ok=false; break; }
+				if(fi<0 || !m_lib.files()[fi].ok || m_lib.files()[fi].layout.parts.size()!=1) { if(i<6) ok=false; continue; }
 				m_canal[i]=fi;
 				m_facilityFiles.insert(pieces[i]);
 			}
@@ -728,6 +745,7 @@ public:
 				      (unsigned)houseWidths.size(), (unsigned)(s.items.size()-before), m_citiesEnabled ? 1 : 0);
 			}
 		}
+        if(m_greatriverFacilities) collectSmoke(s);
 		// ticket 0709 / 0789: per pass (0 scene, 1 reflection with the store), every instance the tap holds on the pass's
 		// target (any flag) and its main camera
 		for(int p = 0; p < 2; ++p)
@@ -1033,6 +1051,7 @@ public:
 	}
 	void clearScene() override
 	{
+		if(m_greatriverFacilities) srveffects::smokeMailbox().clear();
 		m_scene = ModelScene();
 		m_tapRows.clear();
 		m_haveScene = false;
@@ -1409,12 +1428,43 @@ private:
 	}
 
 	// Expand each visible anchor in the tapped pass into the body and up to two mouths.
+    void collectSmoke(ModelScene& s)
+    {
+        auto& box=srveffects::smokeMailbox();
+        std::lock_guard<std::mutex> guard(box.lock);
+        box.wanted.clear();
+        ++box.serial;
+        const int target=TargetOf(s,0);
+        for(auto& d:s.items) {
+            if(!d.canalSmoke || d.file>=m_lib.files().size() || size_t(d.instRow)+3>=s.rows.size()) continue;
+            c5r::landmarks::canal_fire::Smoke anchors;
+            if(d.riverSmokeOnly) anchors.vents[0]={0,0,1.3f};
+            else if(!anchors.anchors(m_lib.files()[d.file].gr2)) continue;
+            const Float4* a=&s.rows[d.instRow];
+            // The fallback draws both vents together. Never layer it over
+            // a partially accepted pair when the native effect budget fills.
+            bool accepted=false;
+            for(int i=0;i<(d.riverSmokeOnly?1:2);++i) {
+                const auto p=anchors.vents[i];
+                srveffects::SmokePoint point={{a[3].x+p.x*a[0].x+p.y*a[1].x+p.z*a[2].x,
+                    a[3].y+p.x*a[0].y+p.y*a[1].y+p.z*a[2].y,
+                    a[3].z+p.x*a[0].z+p.y*a[1].z+p.z*a[2].z}};
+                const auto key=srveffects::smokeKey(point);
+                if(int(d.target)==target) box.wanted[key]=point;
+                if(box.accepted.count(key)) accepted=true;
+            }
+            if(accepted) d.canalSmoke=false;
+        }
+    }
+
 	void placeCanals(ModelScene& s)
 	{
 		if(m_canal[0]<0 || spcanal::improvement().load()<0) return;
 		const auto layout=std::atomic_load(&spcanal::current());
 		if(!layout || layout->plots.empty()) return;
-		for(int fi:m_canal) if(fi<0 || !m_prepared[fi]) return;
+		// Optional state pieces may be absent in older GreatRiver packs.
+        auto ready=[&](int n){return m_canal[n]>=0 && m_prepared[m_canal[n]];};
+        for(int i=0;i<6;++i) if(!ready(i)) return;
 		bool present=false;
 		for(const auto& item:s.items) if(int(item.file)==m_canal[0]) { present=true; break; }
 		if(!present) return;
@@ -1450,14 +1500,26 @@ private:
 					const float len=std::sqrt(pose.ax*pose.ax+pose.ay*pose.ay);
 					if(len<.0001f) continue;
 					d.mirrored=pose.width<0;
-					d.file=uint32_t(m_canal[pose.shape+(modern?3:0)]);
+					const int base=pose.shape+(modern?3:0);
+                    const bool work=!d.canalPillaged && record.improvement==spcanal::improvement().load()
+                        && (record.fow&1) && record.improvementState==1;
+                    const int variant=base+(work?6:d.canalPillaged?12:0);
+                    const int scaffold=18+(modern?2:0)+pose.shape;
+                    const bool addScaffold=work && pose.shape<2;
+                    const bool available=ready(variant) && (!addScaffold || ready(scaffold));
+                    d.file=uint32_t(m_canal[available?variant:base]);
 					d.part=0;
 					d.instRow=uint32_t(s.rows.size());
 					s.rows.push_back({pose.ax,pose.ay,pose.dz,0});
 					s.rows.push_back({-pose.ay*pose.width/len,pose.ax*pose.width/len,pose.dy,0});
 					s.rows.push_back({0,0,pose.height,0});
 					s.rows.push_back({pose.x+wrap,pose.y,pose.z,o.w});
-					out.push_back(d);
+                    out.push_back(d);
+                    if(available && addScaffold) {
+                        auto frame=d;
+                        frame.file=uint32_t(m_canal[scaffold]);
+                        out.push_back(frame);
+                    }
 				}
 			}
 		}
@@ -1539,7 +1601,10 @@ private:
 						else if(record.improvementState==1) pose.state=1;
 						pose.visible=(record.fow&2)!=0;
 					}
-					houseWidths[(uint32_t)at]=pose;
+					// Native landmark states already select the corresponding GR2.
+                    const int modelState=riverhouses::crossingState(m_lib.files()[it.file].gr2);
+                    if(modelState!=2) pose.state=modelState;
+                    houseWidths[(uint32_t)at]=pose;
 				}
 				m_grMoved++;
 				m_grMaxShift = (std::max)(m_grMaxShift, r.shift);
@@ -1894,7 +1959,7 @@ private:
 	bool m_facilitiesOnly = false;         // landmark scope limited to Great River facilities
 	bool m_citiesEnabled = false;
 	riverhouses::Houses m_houses;
-	std::array<int,6> m_canal;
+	std::array<int,22> m_canal;
 	std::map<int,int> m_riverCulture, m_riverEra;
 	unsigned m_grHouseNotes = 0;
 	bool m_greatriverFacilities = false;   // ID47: the marked facilities are placed and cast the server shadow

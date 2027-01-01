@@ -704,6 +704,13 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
         } else if(s.ok() && model.layout.form==VertexForm::Half20 && model.gr2.find("spgr_")==0) {
             adjusted=b->vertices;
             g.smoke.bank(adjusted);
+            // Only older packs need generated spans.
+            if(BrokenSpan::supported(model.gr2) &&
+               (lib_->fileIndex(model.gr2.substr(0,model.gr2.size()-4)+"_work.gr2",1.f)<0 ||
+                lib_->fileIndex(model.gr2.substr(0,model.gr2.size()-4)+"_ruin.gr2",1.f)<0)) {
+                g.broken.build(model.layout,*b,adjusted);
+                g.work.build(model.layout,*b,adjusted,true);
+            }
         }
         const auto& vb=adjusted.empty()?b->vertices:adjusted;
         if (s.ok() && !vb.empty())
@@ -1153,7 +1160,11 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             const UINT strides[2] = {stride0, 64};
             const UINT offs[2] = {0, it.instRow * 16u};
             b.vertexBuffers(ctx, 2, vbs, strides, offs);
-            if(!it.riverSmokeOnly) ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
+            if(it.workSpan && g->work.count)
+                ctx->DrawInstanced(g->work.count,it.instanceCount,g->work.first,0);
+            else if(it.brokenSpan && g->broken.count)
+                ctx->DrawInstanced(g->broken.count,it.instanceCount,g->broken.first,0);
+            else if(!it.riverSmokeOnly) ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
             auto& fire=g->fire;
             auto& smoke=g->smoke;
             const bool damaged=it.canalPillaged;
@@ -1400,7 +1411,7 @@ Status ModelRenderer::drawFacilityMask(ID3D11DeviceContext* ctx, const ModelScen
         if (it.target != target || it.material != Material::Instanced || !it.instanceCount) continue;
         if (it.file >= lib_->files().size() || it.part >= lib_->files()[it.file].layout.parts.size()) continue;
         const ModelFile& mf = lib_->files()[it.file];
-        if (!isFacility(mf.gr2)) continue;
+        if (!isFacility(mf.gr2) || it.riverSmokeOnly) continue;
         ++rep.items;
         auto skip = [&](const char* why) {
             ++rep.skipped;
@@ -1472,7 +1483,11 @@ Status ModelRenderer::drawFacilityMask(ID3D11DeviceContext* ctx, const ModelScen
         const UINT offs[2] = {0, it.instRow * 16u};
         ctx->IASetVertexBuffers(0, 2, vbs, strides, offs);
         ctx->IASetIndexBuffer(g->ib, mf.layout.indexBytes == 4 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
-        ctx->DrawIndexedInstanced(part.key.indexCount, it.instanceCount, part.key.firstIndex, part.key.baseVertex, 0);
+        if(it.workSpan && g->work.count)
+            ctx->DrawInstanced(g->work.count,it.instanceCount,g->work.first,0);
+        else if(it.brokenSpan && g->broken.count)
+            ctx->DrawInstanced(g->broken.count,it.instanceCount,g->broken.first,0);
+        else ctx->DrawIndexedInstanced(part.key.indexCount, it.instanceCount, part.key.firstIndex, part.key.baseVertex, 0);
         ++rep.drawn;
         rep.instances += it.instanceCount;
     }

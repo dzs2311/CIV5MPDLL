@@ -25,6 +25,7 @@
 #include "c5r/status.h"
 #include "c5r/landmarks/river_motion.h"
 #include "c5r/landmarks/canal_fire.h"
+#include "c5r/landmarks/broken_span.h"
 
 namespace c5r { namespace gamefs { class GameFiles; } }
 
@@ -206,6 +207,7 @@ private:
         std::vector<river_motion::Strip> flags;
         canal_fire::Fire fire;
         canal_fire::Smoke smoke;
+        BrokenSpan broken, work;
         int64_t flagTick = -1;
         ID3D11Buffer* vb = nullptr;
         ID3D11Buffer* skinVb = nullptr;

@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "srv_facility_effects.h"
 #include "c5models/art.h"
 #include "c5models/effect_xml.h"
 #include "c5r/effects/effect_routes.h"
@@ -193,6 +194,8 @@ private:
 	// 0795: the prop route (its own poser: the props' members' clips, not the fights')
 	std::unique_ptr<c5r::effects::BonePoser> propPoser_;
 	std::unique_ptr<PoserBones> propBones_;
+	bool pillageArt_=false;
+	FacilityEffects facilities_;
 	std::unique_ptr<WalkEffects> props_;
 	std::string propsWhy_;
 	std::vector<PropFigure> propFigs_;

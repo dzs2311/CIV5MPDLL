@@ -13,6 +13,15 @@ namespace srvmodels { namespace riverhouses {
 using namespace c5r::landmarks;
 
 struct Bridge { const char* name; float edge; int defaultEra; bool ferry=false; };
+inline int crossingState(const std::string& name)
+{
+    const auto split=name.rfind('_');
+    if(split!=std::string::npos) {
+        if(name.compare(split,std::string::npos,"_work.gr2")==0) return 1;
+        if(name.compare(split,std::string::npos,"_ruin.gr2")==0) return 3;
+    }
+    return 2;
+}
 inline const Bridge* bridge(const std::string& name)
 {
 	// Local half-width including towers, cables and abutments, plus clearance.
@@ -23,7 +32,8 @@ inline const Bridge* bridge(const std::string& name)
 		{"spgr_rail.gr2",10.f,2}, {"spgr_armouredrail.gr2",10.7f,2},
 		{"spgr_cablestayed.gr2",9.f,3}, {"spgr_bunker.gr2",15.5f,3}
 	};
-	for(const auto& type:types) if(name==type.name) return &type;
+	if(crossingState(name)!=2) return bridge(name.substr(0,name.rfind('_'))+".gr2");
+    for(const auto& type:types) if(name==type.name) return &type;
 	return nullptr;
 }
 
@@ -438,21 +448,14 @@ struct Houses
 		s.items.erase(std::remove_if(s.items.begin(),s.items.end(),[&](const DrawItem& d){
 			return !d.riverSmokeOnly && d.file<files.size() && fishingState(files[d.file])!=0;
 		}),s.items.end());
-		// A pair of timber staging platforms leaves the main span open. Replace
-		// only the parent geometry, after placing the bridge-specific scenery.
-		if(std::none_of(widths.begin(),widths.end(),[](const auto& p){return p.second.state==1;})) return;
-		size_t staging=0;
-		for(; staging<files.size(); ++staging)
-			if(files[staging].gr2=="spgr_ferry.gr2" && files[staging].scale==1.f &&
-			   prepared[staging] && !files[staging].layout.parts.empty()) break;
-		if(staging==files.size()) return;
-		seen.clear();
-		std::vector<DrawItem> result;
+		// Split mixed batches only after placing bank scenery.
+        if(std::none_of(widths.begin(),widths.end(),[](const auto& p){return p.second.state==1 || p.second.state==3;})) return;
+        std::vector<DrawItem> result;
 		result.reserve(s.items.size());
 		for(const auto& d:s.items)
 		{
 			const auto* b=d.file<files.size()?bridge(files[d.file].gr2):nullptr;
-			if(!b || b->ferry || d.material!=Material::Instanced || d.riverSmokeOnly)
+			if(!b || b->ferry || crossingState(files[d.file].gr2)!=2 || d.material!=Material::Instanced || d.riverSmokeOnly)
 			{
 				result.push_back(d);
 				continue;
@@ -470,19 +473,16 @@ struct Houses
 			{
 				const uint32_t at=d.instRow+4*k;
 				const auto pose=widths.find(at);
-				if(pose==widths.end() || pose->second.state!=1) continue;
-				keep(k);
-				start=k+1;
-				if(!seen.emplace(d.target,at).second) continue;
-				auto work=d;
-				work.file=uint32_t(staging);
-				work.instRow=at;
-				work.instanceCount=1;
-				for(uint32_t part=0;part<files[staging].layout.parts.size();++part)
-				{
-					work.part=part;
-					result.push_back(work);
-				}
+				if(pose==widths.end()) continue;
+                if(pose->second.state!=1 && pose->second.state!=3) continue;
+                keep(k);
+                start=k+1;
+                auto span=d;
+                span.instRow=at;
+                span.instanceCount=1;
+                span.brokenSpan=pose->second.state==3;
+                span.workSpan=pose->second.state==1;
+                result.push_back(span);
 			}
 			keep(d.instanceCount);
 		}

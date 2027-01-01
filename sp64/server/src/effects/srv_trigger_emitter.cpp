@@ -1,6 +1,7 @@
 // srv_trigger_emitter.cpp - the server's trigger emitter (epic 0042, ticket 4722; srv_trigger_emitter.h).
 // Hand-written for this repository. SPDX-License-Identifier: GPL-3.0-or-later
 #include "srv_trigger_emitter.h"
+#include "srv_facility_effects.h"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -1156,7 +1157,22 @@ static bool finite4(const float v[4])
 uint32_t TriggerEmitter::propStart(int32_t player, int32_t unit, int32_t figure, const std::string& name, const float pos[3],
                                    const float orient[4], float scale, int32_t ec, int32_t trigger, float clipTime)
 {
-	if(!haveFrame_ || inFrame_ || player < 0 || unit < 0 || figure < -1 || name.empty() || name.find("$(") != std::string::npos ||
+    if(player<0 || unit<0 || figure< -1) { ++c_.propRefused; return 0; }
+    return persistentStart(player,unit,figure,name,pos,orient,scale,ec,trigger,clipTime);
+}
+
+// Noncombat records use the normal handle/generation pair, without a unit
+// identity or an animation clip. The install supplies the effect's own scale.
+uint32_t TriggerEmitter::facilitySmoke(const float pos[3])
+{
+    const float q[]={0,0,0,1};
+    return persistentStart(-1,-1,-1,kPillageSmoke,pos,q,1.f,1000,-1,0);
+}
+
+uint32_t TriggerEmitter::persistentStart(int32_t player,int32_t unit,int32_t figure,const std::string& name,
+                                         const float pos[3],const float orient[4],float scale,int32_t ec,int32_t trigger,float clipTime)
+{
+	if(!haveFrame_ || inFrame_ || name.empty() || name.find("$(") != std::string::npos ||
 	   !finite3(pos) || !finite4(orient) || !(scale > 0) || !std::isfinite(scale) || !std::isfinite(clipTime))
 	{
 		++c_.propRefused;

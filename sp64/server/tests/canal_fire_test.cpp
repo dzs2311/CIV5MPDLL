@@ -25,6 +25,17 @@ int main(int argc,char** argv){
  canal_fire::Fire fire;
  bool has=fire.prepare(name,b.vertices);
  bool ancient=name.find("spgr_canala")==0;
+ bool ruin=name.find("spgr_canalruin")==0;
+ if(ruin || name.find("spgr_canalwork")==0 || name.find("spgr_canalscaf")==0) {
+    if(has || !fire.vertices.empty())return 15;
+    if(ruin) {
+       canal_fire::Smoke smoke;
+       smoke.prepare(name,b.vertices);
+       if(smoke.vertices.empty()!=(name.find("end.gr2")!=std::string::npos))return 16;
+    }
+    printf("%s unlit OK\n",name.c_str());
+    continue;
+ }
  if(!has)return 5;
  auto packed=b.vertices;
  auto lit=fire.vertices;
@@ -56,5 +67,5 @@ int main(int argc,char** argv){
     b.vertices.size()!=size_t(fire.first)*20+fire.vertices.size())return 9;
  printf("%s %zu bowls, %zu particles\n",name.c_str(),fire.bowls.size(),initial.size()/60);
  }
- return argc==7?0:10;
+ return (argc==7 || argc==23)?0:10;
 }

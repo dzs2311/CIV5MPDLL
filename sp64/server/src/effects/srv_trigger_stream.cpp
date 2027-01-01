@@ -395,7 +395,11 @@ bool TriggerStream::open(const TriggerStreamConfig& cfg, c5m::TableSource& db, s
 			effectsWhy_ = "the install's effect definitions: " + ew;
 		else
 		{
-			names_.reset(new c5r::effects::EffectNames(fxlib_));
+			c5m::ResolvedEffect smoke;
+            c5m::Error smokeError;
+            pillageArt_=fxlib_.resolve(*cfg.provider,kPillageSmoke,c5m::FxSubstitutions{},smoke,&smokeError) &&
+                        smoke.complete();
+            names_.reset(new c5r::effects::EffectNames(fxlib_));
 			geo_->setNames(names_.get());
 			if(cfg.bones)
 				geo_->setBoneSource(cfg.provider, cfg.strings);
@@ -444,6 +448,13 @@ void TriggerStream::propsFrame(const c5r::units::FramePlan* plans, const bool* p
                                const c5r::unitanim::Controller& c, const std::map<int64_t, srvunits::UnitXform>& xforms,
                                double nowMs, std::vector<std::string>& lines)
 {
+    if(em_ && sec_) {
+        const bool route=sec_->routeSTaken()==VPTRIG_TAKEN_YES && routes_ && pillageArt_;
+        const auto before=facilities_.live.size();
+        facilities_.sync(smokeMailbox(),*em_,nowMs,route);
+        if(before!=facilities_.live.size())
+            lines.push_back("Great River: native pillage smoke handles="+std::to_string(facilities_.live.size()));
+    }
 	if(!props_)
 		return;
 	ctl_ = const_cast<c5r::unitanim::Controller*>(&c);   // the trigger files' cache (LogicCache::triggers caches; one thread)
@@ -633,6 +644,10 @@ bool TriggerStream::close(std::string& why)
 {
 	why.clear();
 	bool ok = true;
+    if(em_ && sec_) {
+        facilities_.sync(smokeMailbox(),*em_,0,false);
+        smokeMailbox().clear();
+    }
 	if(sec_)
 		sec_->stop();
 	if(log_ && log_->isOpen())
