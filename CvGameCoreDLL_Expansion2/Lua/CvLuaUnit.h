@@ -215,6 +215,7 @@ protected:
 
 	static int lCanBuildRoute(lua_State* L);
 	static int lGetBuildType(lua_State* L);
+	static int lRefreshBankWorkAnimation(lua_State* L);
 	static int lWorkRate(lua_State* L);
 
 	static int lIsNoBadGoodies(lua_State* L);

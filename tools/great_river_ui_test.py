@@ -19,11 +19,11 @@ function Vector2(x,y)return x end
 function ToHexFromGrid(x)return x end
 GenericWorldAnchorTypes={WORLD_ANCHOR_WORKER=7}
 local function event()return {Add=function(f) end}end
-Events={SerialEventHexHighlight=function(x,on,c,style)assert(style=="GUHB") edges[x]=on and c or nil end,ActivePlayerTurnEnd=event(),GameplaySetActivePlayer=event(),UnitSelectionChanged=event(),GenericWorldAnchor=function(kind,on,x,y,build)
+Events={LoadScreenClose={Add=function(f)loaded=f end},SerialEventHexHighlight=function(x,on,c,style)assert(style=="GUHB") edges[x]=on and c or nil end,ActivePlayerTurnEnd=event(),GameplaySetActivePlayer=event(),UnitSelectionChanged=event(),GenericWorldAnchor=function(kind,on,x,y,build)
 assert(kind==7)
 if on then assert(not marks[x]) marks[x]=build else assert(marks[x]==build) marks[x]=nil end end}
 LuaEvents={SPGRChooseBuild={Add=function(f)choose=f end},SPGRStopBuildSelection=event()}
-GameInfo={Builds={[5]={ID=5,ImprovementType='bridge'},[6]={ID=6,Repair=true}},Improvements={bridge={GreatRiverBridge=1}}}
+GameInfo={Builds={[5]={ID=5,ImprovementType='bridge'},[6]={ID=6,Repair=true}},Improvements={bridge={RiverBankBuild=1}}}
 GameInfoTypes={FEATURE_SP_GREAT_RIVER=4}
 ActionSubTypes={ACTIONSUBTYPE_BUILD=1}
 MissionTypes={MISSION_BUILD=8}
@@ -41,13 +41,27 @@ local sent={}
 Game={GetActivePlayer=function()return 2 end,SelectionListGameNetMessage=function(m,a,b,t)sent[#sent+1]=t end}
 '''+u[u.index('local function RiverBuildTargets'):u.index('function UpdateUnitActions(unit)')]+v[v.index('local riverOrder'):v.index('ContextPtr:SetInputHandler( InputHandler')]+'''
 local function run(id)choose(id,RiverBuildTargets(unit,{SubType=1,MissionData=id}))end
-run(5) assert(not next(marks) and not next(edges)) assert(sent[1]==1073741824)
+run(5) assert(marks[0]==5 and edges[0]==0.02 and #sent==0)
+InputHandler(1) assert(marks[0]==5 and #sent==0)
+UI.GetMouseOverHex=function()return 0 end
+InputHandler(1) assert(not next(marks) and not next(edges)) assert(sent[1]==1073741824)
+UI.GetMouseOverHex=function()return 1 end
 enabled[1]=true run(5) assert(marks[0]==5 and marks[1]==5 and edges[0]==0.02 and edges[1]==1) UI.GetMouseOverHex=function()return 0 end HoverRiverSite() assert(edges[0]==1 and edges[1]==0.02) UI.GetMouseOverHex=function()return 1 end HoverRiverSite() assert(#sent==1)
 InputHandler(2) assert(not next(marks) and not next(edges)) assert(#sent==1)
 run(5) InputHandler(1) assert(sent[2]==1073741825)
 run(5) enabled[1]=false InputHandler(1) assert(#sent==2)
 enabled[2]=true run(6) SendRiverBuild(p[2]) assert(sent[3]==-1)
 run(6) InputHandler(5,27) assert(not riverOrder and not next(marks) and not next(edges))
+local calls=0
+unit.GetBuildType=function()return 5 end
+unit.RefreshBankWorkAnimation=function() calls=calls+1 end
+GameDefines={MAX_CIV_PLAYERS=3}
+Players={[2]={IsAlive=function()return true end,Units=function()
+ local list={unit,{GetBuildType=function()return -1 end,RefreshBankWorkAnimation=error},{}}
+ local n=0
+ return function() n=n+1 return list[n] end
+end}}
+run(5) loaded() assert(calls==1 and #sent==3 and not riverOrder and not next(marks) and not next(edges))
 '''
 check(dll.luaL_loadstring(L,s.encode()))
 check(dll.lua_pcall(L,0,0,0))

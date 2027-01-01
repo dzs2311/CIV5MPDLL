@@ -301,6 +301,7 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 
 	Method(CanBuildRoute);
 	Method(GetBuildType);
+	Method(RefreshBankWorkAnimation);
 	Method(WorkRate);
 
 	Method(IsNoBadGoodies);
@@ -2524,6 +2525,26 @@ int CvLuaUnit::lCanBuildRoute(lua_State* L)
 	return 1;
 }
 //------------------------------------------------------------------------------
+// Re-post only the visual event after the client has finished creating units.
+// Starting MISSION_BUILD again would charge gold and change the saved queue.
+int CvLuaUnit::lRefreshBankWorkAnimation(lua_State* L)
+{
+	CvUnit* unit = GetInstance(L);
+	const BuildTypes build = unit->getBuildType();
+	if (build < 0 || build >= GC.getNumBuildInfos() || !unit->IsWork() || unit->isDelayedDeath())
+		return 0;
+	const CvPlot* site = unit->currentBuildTarget();
+	if (!site || site == unit->plot() || site->getBuildProgress(build) <= 0)
+		return 0;
+	if (GC.IsGraphicsInitialized())
+	{
+		auto_ptr<ICvUnit1> dllUnit(new CvDllUnit(unit));
+		gDLL->GameplayUnitWork(dllUnit.get(), build);
+	}
+	lua_pushboolean(L, true);
+	return 1;
+}
+
 //int /*BuildTypes*/ getBuildType();
 int CvLuaUnit::lGetBuildType(lua_State* L)
 {
