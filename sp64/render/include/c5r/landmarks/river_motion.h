@@ -25,6 +25,26 @@ struct Strip {
     uint32_t first;
     std::vector<uint8_t> data;
     std::vector<Point> points;
+    // For spill strips the point weight is bind V and phase is the outlet index.
+    // The two animations share the same immutable rest positions and 20-byte stride.
+    void spill(double seconds) {
+        using DirectX::PackedVector::XMConvertFloatToHalf;
+        for (const auto& p : points) {
+            const double clock=seconds*(1.13+.046*p.phase)+.21*p.phase;
+            const double t=clock-std::floor(clock);
+            // Use one integral wrap per sheet, not per vertex: interpolating
+            // individually wrapped UVs would stretch a seam across the cascade.
+            const float v=p.weight*(1.32f-.30f*p.weight);
+            const double a=6.28318530718*(v-t);
+            const float wave=float(.072*std::sin(2*a)+.032*std::sin(3*a));
+            const float f=p.weight*(1.f-p.weight)*4.f;
+            const uint16_t yz[]={XMConvertFloatToHalf(p.y-wave*p.weight*f),
+                                 XMConvertFloatToHalf(p.z+wave*f)};
+            const uint16_t tex=XMConvertFloatToHalf(v-float(t));
+            std::memcpy(data.data()+20*p.row+2,yz,sizeof yz);
+            std::memcpy(data.data()+20*p.row+18,&tex,sizeof tex);
+        }
+    }
     void wave(double seconds) {
         for (const auto& p : points) {
             const double t = seconds*5.4 + p.phase;
@@ -39,7 +59,22 @@ struct Strip {
 
 // Half20 local mast anchors and cloth bounds from the four rigid GR2s.
 // The free edge points along +X. Gold bands are separate geometry near the mast.
-inline std::vector<Strip> flags(const std::string& name, const std::vector<uint8_t>& bytes) {
+inline std::vector<Strip> animatedStrips(const std::string& name, const std::vector<uint8_t>& bytes) {
+    if ((name=="spgr_damflow0.gr2" || name=="spgr_damflow1.gr2") &&
+        !bytes.empty() && bytes.size()%20==0) {
+        Strip sheet{0,bytes,{}};
+        for (size_t i=0;i<bytes.size();i+=20) {
+            uint16_t h[10];
+            std::memcpy(h,bytes.data()+i,sizeof h);
+            using DirectX::PackedVector::XMConvertHalfToFloat;
+            const float x=XMConvertHalfToFloat(h[0]), v=XMConvertHalfToFloat(h[9]);
+            // The dry gap between gates separates the inner and outer streams.
+            const int source=(x>0?2:0)+(std::abs(x)>(name=="spgr_damflow0.gr2"?3.f:3.34f)?1:0);
+            sheet.points.push_back({uint32_t(i/20),XMConvertHalfToFloat(h[1]),XMConvertHalfToFloat(h[2]),
+                                  v,float(source)});
+        }
+        return {sheet};
+    }
     struct Mast { float x,y,low,high,width; bool banded=false; };
     std::vector<Mast> poles;
     if (name=="spgr_stockade.gr2") {

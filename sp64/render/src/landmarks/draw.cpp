@@ -630,7 +630,7 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
         }
         s = makeBuffer(dev_, b->indices.data(), b->indices.size(), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, &g.ib);
         if (s.ok() && lib_->files()[file].layout.form == VertexForm::Half20)
-            g.flags = river_motion::flags(lib_->files()[file].gr2, b->vertices);
+            g.flags = river_motion::animatedStrips(lib_->files()[file].gr2, b->vertices);
         const auto& vb=b->vertices;
         if (s.ok() && !vb.empty())
             s = makeBuffer(dev_, vb.data(), vb.size(), D3D11_BIND_VERTEX_BUFFER,
@@ -821,20 +821,21 @@ Status ModelRenderer::uploadFrame(ID3D11DeviceContext* ctx, const ModelScene& sc
             for (const auto& it : scene.items) {
                 const size_t row = it.instRow;
                 if (row+3 >= scene.rows.size()) continue;
-                if (it.damMotion) {
+                if (it.damMotion == 1) continue; // fixed lip; stream moves in the vertex buffer
+                if (it.damMotion == 2) {
                     const auto& origin = scene.rows[row+3];
                     const auto& axis = scene.rows[row+1]; // positive Y upstream
-                    const bool foam = it.damMotion == 2;
-                    const double phase = seconds*(foam ? 5.4 : 7.1) + origin.x*.07 + origin.y*.12;
+
+                    const double phase = seconds*5.4 + origin.x*.07 + origin.y*.12;
                     const float wave = float(.67*std::sin(phase)+.33*std::sin(phase*1.71));
-                    const float dy = wave*(foam ? .32f : .065f);
+                    const float dy = wave*.24f;
                     auto pos = origin;
                     pos.x += axis.x*dy;
                     pos.y += axis.y*dy;
-                    pos.z += wave*(foam ? .045f : .07f);
+                    pos.z += wave*.035f;
                     auto* dst = static_cast<uint8_t*>(ms.pData)+row*sizeof(Float4);
                     std::memcpy(dst+3*sizeof(Float4), &pos, sizeof pos);
-                    if (foam) {
+                    {
                         auto z = scene.rows[row+2];
                         z.z *= 1.f+.38f*wave;
                         std::memcpy(dst+2*sizeof(Float4), &z, sizeof z);
@@ -979,7 +980,8 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             if (tick != g->flagTick) {
                 g->flagTick = tick;
                 for (auto& strip : g->flags) {
-                    strip.wave(view.riverSeconds);
+                    if (it.damMotion==1) strip.spill(view.riverSeconds);
+                    else strip.wave(view.riverSeconds);
                     const UINT start = strip.first*20;
                     D3D11_BOX box = {start,0,0,start+static_cast<UINT>(strip.data.size()),1,1};
                     ctx->UpdateSubresource(g->vb,0,&box,strip.data.data(),0,0);
