@@ -20,6 +20,8 @@
 #include "CvLuaUnit.h"
 #include "CvLuaTeam.h"
 #include "../CvGameCoreUtils.h"
+#include "../CvTreasury.h"
+#include "../CvImprovementClasses.h"
 
 #include "NetworkMessageUtil.h"
 
@@ -116,6 +118,7 @@ void CvLuaPlot::PushMethods(lua_State* L, int t)
 	Method(CanHaveImprovement);
 	Method(CanBuild);
 	Method(GetBuildTime);
+	Method(GetRiverBuildPreview);
 	Method(GetBuildTurnsLeft);
 	Method(GetBuildTurnsTotal);
 	Method(GetFeatureProduction);
@@ -741,6 +744,34 @@ int CvLuaPlot::lCanBuild(lua_State* L)
 	return BasicLuaMethod(L, &CvPlot::canBuild);
 }
 //------------------------------------------------------------------------------
+// Read-only. Keep build legality with Unit:CanBuild and expose the specific
+// placement failure, or gross tolls in hundredths using today's connections.
+int CvLuaPlot::lGetRiverBuildPreview(lua_State* L)
+{
+	CvPlot* site = GetInstance(L);
+	const PlayerTypes owner = GC.getGame().getActivePlayer();
+	const int id = luaL_checkint(L, 2);
+	if (!site || owner == NO_PLAYER || site->getOwner() != owner || !site->isGreatRiverWater() ||
+		!site->isVisible(GET_PLAYER(owner).getTeam()) || id < 0 || id >= GC.getNumBuildInfos())
+		return 0;
+	const CvBuildInfo* build = GC.getBuildInfo((BuildTypes)id);
+	if (!build) return 0;
+	const ImprovementTypes type = build->isRepair() ? site->getImprovementType() : (ImprovementTypes)build->getImprovement();
+	const CvImprovementEntry* info = type == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(type);
+	if (!info || !info->IsRiverBankBuild() || (!info->IsGreatRiverFerry() && !info->IsGreatRiverBridge()))
+		return 0;
+	const char* reason = build->isRepair() ? NULL : site->riverCrossingBlock(type);
+	if (reason)
+	{
+		lua_pushstring(L, reason);
+		return 1;
+	}
+	lua_pushnil(L);
+	if (!lua_toboolean(L, 3)) return 1;
+	lua_pushinteger(L, GET_PLAYER(owner).GetTreasury()->GetRiverCrossingGoldTimes100(site->GetPlotIndex(), type));
+	return 2;
+}
+
 //int getBuildTime(BuildTypes eBuild);
 int CvLuaPlot::lGetBuildTime(lua_State* L)
 {

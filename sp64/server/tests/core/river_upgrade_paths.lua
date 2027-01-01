@@ -33,6 +33,8 @@ for old,k in ipairs(names) do
    local expected=(a==b or (a<b and old%2==target%2))
    if custom and old==1 and (target==3 or target==4) then expected=target==4 end
    assert(allowed(nextKey)==expected,k..' to '..nextKey)
+   local reason,gross=site:GetRiverBuildPreview(GameInfoTypes['BUILD_'..nextKey],true)
+   assert((expected and not reason and gross~=nil) or (not expected and reason=="TXT_KEY_SPGR_PATH"),tostring(reason))
    count=count+1
   end
  end
@@ -62,6 +64,8 @@ for distance=1,4 do
    local both=first==second and first=='SPGR_TIMBER'
    local limit=both and (custom and 3 or 4) or (custom and 1 or 2)
    assert(allowed(second)==(distance>=limit),first..' then '..second..' distance '..distance)
+   local reason=site:GetRiverBuildPreview(GameInfoTypes['BUILD_'..second],false)
+   assert((reason=="TXT_KEY_SPGR_SPACING")==(distance<limit))
   end
   other:SetImprovementType(-1)
  end

@@ -274,10 +274,10 @@ namespace
 		RiverTraffic() : land(0), sea(0), lastRoute(-1) {}
 	};
 
-	int CrossingIncomeTimes100(const CvPlot& site, const RiverTraffic& traffic)
+	int CrossingIncomeTimes100(const CvPlot& site, const RiverTraffic& traffic, ImprovementTypes type)
 	{
 		// The caller has already filtered out pillaged and unrelated facilities.
-		const CvImprovementEntry* info = GC.getImprovementInfo(site.getImprovementType());
+		const CvImprovementEntry* info = GC.getImprovementInfo(type);
 		if(!info || !info->GetRiverGoldCap() || !info->GetRiverGoldPercent()) return 0;
 		long long gold = info->GetRiverRoadGold() && site.hasRiverRoadAccess() ? info->GetRiverRoadGold() : 0;
 		// IsTradeRoute is the capital connection overlay, not a caravan.
@@ -294,17 +294,23 @@ namespace
 
 // Derive from active paths at query time. No turn counter, saved balance or
 // payout event that could double-credit a route after a reload.
-int CvTreasury::GetRiverCrossingGoldTimes100() const
+int CvTreasury::GetRiverCrossingGoldTimes100(int previewIndex, ImprovementTypes previewType) const
 {
 	if(!m_pPlayer || !m_pPlayer->isAlive() || m_pPlayer->isBarbarian()) return 0;
 	typedef std::map<int, RiverTraffic> Sites;
 	Sites sites;
-	const CvPlotsVector& owned = m_pPlayer->GetPlots();
-	for(uint i = 0; i < owned.size() && owned[i] >= 0; ++i)
+	// Preview one proposed crossing on the current network without changing the map.
+	if(previewIndex >= 0)
+		sites[previewIndex];
+	else
 	{
-		const CvPlot* p = GC.getMap().plotByIndex(owned[i]);
-		if(p && p->getOwner() == m_pPlayer->GetID() && p->isGreatRiverWater() &&
-			(p->hasGreatRiverBridge() || p->hasGreatRiverFerry())) sites[owned[i]];
+		const CvPlotsVector& owned = m_pPlayer->GetPlots();
+		for(uint i = 0; i < owned.size() && owned[i] >= 0; ++i)
+		{
+			const CvPlot* p = GC.getMap().plotByIndex(owned[i]);
+			if(p && p->getOwner() == m_pPlayer->GetID() && p->isGreatRiverWater() &&
+				(p->hasGreatRiverBridge() || p->hasGreatRiverFerry())) sites[owned[i]];
+		}
 	}
 	if(sites.empty()) return 0;
 
@@ -332,7 +338,10 @@ int CvTreasury::GetRiverCrossingGoldTimes100() const
 	}
 	long long total = 0;
 	for(Sites::const_iterator it = sites.begin(); it != sites.end(); ++it)
-		total += CrossingIncomeTimes100(*GC.getMap().plotByIndex(it->first), it->second);
+	{
+		const CvPlot& site = *GC.getMap().plotByIndex(it->first);
+		total += CrossingIncomeTimes100(site, it->second, previewIndex >= 0 ? previewType : site.getImprovementType());
+	}
 	return (int)std::min<long long>(INT_MAX, total);
 }
 

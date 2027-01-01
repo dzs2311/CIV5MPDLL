@@ -544,6 +544,7 @@ public:
 	bool hasGreatRiverFerry() const;
 	bool hasGreatRiverBridge() const;
 	int riverBridgeLevel() const;
+	const char* riverCrossingBlock(ImprovementTypes target) const;
 	bool isMilitaryRiverBridge() const;
 	int riverDefenseBonus(TeamTypes defender) const;
 	bool hasRiverRoadAccess() const;

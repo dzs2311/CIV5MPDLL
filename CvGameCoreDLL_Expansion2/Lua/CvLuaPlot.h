@@ -100,6 +100,7 @@ protected:
 	static int lCanHaveImprovement(lua_State* L);
 	static int lCanBuild(lua_State* L);
 	static int lGetBuildTime(lua_State* L);
+	static int lGetRiverBuildPreview(lua_State* L);
 	static int lGetBuildTurnsLeft(lua_State* L);
 	static int lGetBuildTurnsTotal(lua_State* L);
 	static int lGetFeatureProduction(lua_State* L);

@@ -68,7 +68,7 @@ struct Player{
 struct CvUnit{const CvPlot* plot()const{return sites+1;}bool isEmbarked()const{return false;}
  const CvUnit& getUnitInfo()const{return *this;}bool GetBuilds(int)const{return true;}
  bool IsPromotionBuilds(int)const{return false;}bool canBuild(const CvPlot*p,int b)const{return player.canBuild(p,b);}};
-struct Context{
+struct Context{ int getDefineINT(const char*,bool){return 10;}
  int getInfoTypeForString(const char*){return 7;}
  Context& getGame(){return *this;}Context& getMap(){return *this;}int getGameTurn(){return 1;}
  CvPlot* plotByIndex(int x){return sites+x;}int plotNum(int x,int){return x;}
@@ -76,7 +76,7 @@ struct Context{
  int getNumBuildInfos(){return 10;}CvBuildInfo* getBuildInfo(int i){static CvBuildInfo b;b.i=i==9?-1:i;return &b;}
  CvImprovementEntry* getImprovementInfo(int i){static CvImprovementEntry inf[9];inf[i].i=i;return &inf[i];}
 } GC;
-struct CvTreasury{Player*m_pPlayer=&player;int GetRiverCrossingGoldTimes100()const;};
+struct CvTreasury{Player*m_pPlayer=&player;int GetRiverCrossingGoldTimes100(int = -1, ImprovementTypes = NO_IMPROVEMENT) const;};
 """
 src+=plot[plot.index('BuildTypes CvPlot::plannedRiverCrossing'):plot.index('bool CvPlot::hasGreatRiverBridge()')]
 src+=plot[plot.index('int CvPlot::riverBridgeLevel'):plot.index('int CvPlot::getExtraMovePathCost')]
@@ -124,6 +124,7 @@ int main(){
  p.capital=true;assert(gold()==300);
  trade.m_aTradeConnections.push_back({DOMAIN_LAND,{{0,0},{0,0}}});assert(gold()==300);
  p.type=7;assert(gold()==500);trade.m_aTradeConnections.push_back({DOMAIN_SEA,{{0,0}}});assert(gold()==600);
+ assert(t.GetRiverCrossingGoldTimes100(0,8)==300 && gold()==600 && p.type==7);
  p.type=8;assert(gold()==300);trade.m_aTradeConnections[0].m_bTradeUnitRecalled=true;assert(gold()==200);
  trade.m_aTradeConnections[1].m_iCircuitsCompleted=3;assert(gold()==150);
  assert(p.riverDefenseBonus(0)==25&&p.riverDefenseBonus(1)==0&&sites[1].riverDefenseBonus(0)==10);

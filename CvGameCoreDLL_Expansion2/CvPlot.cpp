@@ -2597,15 +2597,16 @@ static bool HasRiverCrossingSite(const CvPlot& plot, int distance)
 	return false;
 }
 
-static bool CanPlaceRiverCrossing(const CvPlot& origin, ImprovementTypes target)
+const char* CvPlot::riverCrossingBlock(ImprovementTypes target) const
 {
-	if(!origin.isGreatRiverWater()) return false;
+	const CvPlot& origin = *this;
+	if(!origin.isGreatRiverWater()) return "TXT_KEY_SPGR_CHANNEL";
 	const ImprovementTypes old = origin.getImprovementType();
 	const CvImprovementEntry* current = old == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(old);
 	if(current && (current->IsGreatRiverBridge() || current->IsGreatRiverFerry()))
 	{
-		if(!current->CanRebuildRiverCrossing(target)) return false;
-		if(current->IsGreatRiverBridge()) return !origin.IsImprovementPillaged();
+		if(!current->CanRebuildRiverCrossing(target)) return "TXT_KEY_SPGR_PATH";
+		if(current->IsGreatRiverBridge()) return origin.IsImprovementPillaged() ? "TXT_KEY_SPGR_REPAIR_FIRST" : NULL;
 	}
 
 	// Apply the shorter of both site distances in either construction order.
@@ -2623,12 +2624,12 @@ static bool CanPlaceRiverCrossing(const CvPlot& origin, ImprovementTypes target)
 			{
 				const CvPlot* p = plotDirection(current->getX(), current->getY(), (DirectionTypes)d);
 				if(!p || !p->isGreatRiverWater() || std::find(queue.begin(), queue.end(), p) != queue.end()) continue;
-				if(HasRiverCrossingSite(*p, distance)) return false;
+				if(HasRiverCrossingSite(*p, distance)) return "TXT_KEY_SPGR_SPACING";
 				if(distance + 1 < limit) queue.push_back(p);
 			}
 		}
 	}
-	return true;
+	return NULL;
 }
 
 bool CvPlot::canHaveImprovement(ImprovementTypes eImprovement, TeamTypes eTeam, bool) const
@@ -2655,7 +2656,7 @@ bool CvPlot::canHaveImprovement(ImprovementTypes eImprovement, TeamTypes eTeam, 
 	}
 
 	if((pkImprovementInfo->IsGreatRiverBridge() || pkImprovementInfo->IsGreatRiverFerry()) &&
-		!CanPlaceRiverCrossing(*this, eImprovement)) return false;
+		riverCrossingBlock(eImprovement) != NULL) return false;
 
 	if((isImpassable() || isMountain()) && !pkImprovementInfo->IsMountainsMakesValid())
 	{

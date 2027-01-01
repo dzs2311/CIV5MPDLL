@@ -11,6 +11,10 @@ def check(code):
 root=next((Path(__file__).resolve().parents[1].parent/'SuperPower').glob('Super*/UI/InGame/WorldView'))
 u=(root/'UnitPanel.lua').read_text(encoding='utf-8-sig')
 v=root.with_suffix('.lua').read_text(encoding='utf-8-sig')
+import xml.etree.ElementTree as ET
+assert ET.parse(root/'UnitPanel.xml').find(".//*[@ID='RiverSiteButton']") is not None
+for name in ('PlotHelpManager.lua','UnitList.lua'):
+ check(dll.luaL_loadstring(L,(root.parent/name).read_text(encoding='utf-8-sig').encode()))
 for x in (u,v,(root.parent/'PlotMouseoverInclude.lua').read_text(encoding='utf-8-sig'),(root.parent/'TopPanel.lua').read_text(encoding='utf-8-sig')):check(dll.luaL_loadstring(L,x.encode()))
 s='''
 local marks, edges={}, {}
@@ -22,7 +26,7 @@ local function event()return {Add=function(f) end}end
 Events={LoadScreenClose={Add=function(f)loaded=f end},SerialEventHexHighlight=function(x,on,c,style)assert(style=="GUHB") edges[x]=on and c or nil end,ActivePlayerTurnEnd=event(),GameplaySetActivePlayer=event(),UnitSelectionChanged=event(),GenericWorldAnchor=function(kind,on,x,y,build)
 assert(kind==7)
 if on then assert(not marks[x]) marks[x]=build else assert(marks[x]==build) marks[x]=nil end end}
-LuaEvents={SPGRChooseBuild={Add=function(f)choose=f end},SPGRStopBuildSelection=event()}
+LuaEvents={SPGRSiteHelp=function(lines)siteHelp=lines end,SPGRChooseBuild={Add=function(f)choose=f end},SPGRStopBuildSelection=event()}
 GameInfo={Builds={[5]={ID=5,ImprovementType='bridge'},[6]={ID=6,Repair=true}},Improvements={bridge={RiverBankBuild=1}}}
 GameInfoTypes={FEATURE_SP_GREAT_RIVER=4}
 ActionSubTypes={ACTIONSUBTYPE_BUILD=1}
@@ -31,15 +35,15 @@ GameMessageTypes={GAMEMESSAGE_PUSH_MISSION=1}
 MouseEvents={LButtonUp=1,RButtonUp=2,LButtonDown=3,RButtonDown=4}
 KeyEvents={KeyDown=5} Keys={VK_ESCAPE=27}
 
-local function tile(id,f)return {GetX=function()return id end,GetY=function()return 0 end,GetFeatureType=function()return f end,IsWater=function()return false end,GetPlotIndex=function()return id end}end
+local function tile(id,f)return {GetOwner=function()return 2 end,IsVisible=function()return true end,GetX=function()return id end,GetY=function()return 0 end,GetFeatureType=function()return f end,IsWater=function()return false end,GetPlotIndex=function()return id end}end
 local p={[0]=tile(0,4),[1]=tile(1,4),[2]=tile(2,-1)}
 local enabled={[0]=true}
 local unit={GetOwner=function()return 2 end,GetPlot=function()return p[2]end,GetID=function()return 9 end,MovesLeft=function()return 2 end,CanBuild=function(self,t,b,v,g,r)return enabled[t:GetPlotIndex()] and (t==p[2] or r==1) end}
 UI={GetHeadSelectedUnit=function()return unit end,GetMouseOverHex=function()return 1 end}
 Map={GetPlotByIndex=function(i)return p[i]end,GetPlot=function(i)return p[i]end,PlotDirection=function(x,y,d)if d<2 then return p[d]end end}
 local sent={}
-Game={GetActivePlayer=function()return 2 end,SelectionListGameNetMessage=function(m,a,b,t)sent[#sent+1]=t end}
-'''+u[u.index('local function RiverBuildTargets'):u.index('function UpdateUnitActions(unit)')]+v[v.index('local riverOrder'):v.index('ContextPtr:SetInputHandler( InputHandler')]+'''
+Game={GetActiveTeam=function()return 2 end,GetActivePlayer=function()return 2 end,SelectionListGameNetMessage=function(m,a,b,t)sent[#sent+1]=t end}
+'''+u[u.index('local function RiverBuildTargets'):u.index('function UpdateUnitActions(unit)')]+u[u.index('local function RiverBlockedReason'):u.index('function OnUnitActionClicked(action)')]+v[v.index('local riverOrder'):v.index('ContextPtr:SetInputHandler( InputHandler')]+'''
 local function run(id)choose(id,RiverBuildTargets(unit,{SubType=1,MissionData=id}))end
 run(5) assert(marks[0]==5 and edges[0]==0.02 and #sent==0)
 InputHandler(1) assert(marks[0]==5 and #sent==0)
@@ -62,6 +66,38 @@ Players={[2]={IsAlive=function()return true end,Units=function()
  return function() n=n+1 return list[n] end
 end}}
 run(5) loaded() assert(calls==1 and #sent==3 and not riverOrder and not next(marks) and not next(edges))
+Locale={ConvertTextKey=function(k,value)return value and k..value or k end}
+local site=p[0]
+local build=GameInfo.Builds[5]
+build.Type='BUILD_TEST'
+GameInfo.Improvements.bridge.Description="Bridge"
+GameInfo.Improvements.bridge.GoldMaintenance=2
+site.GetRevealedImprovementType=function()return -1 end
+site.GetBuildProgress=function()return 0 end
+site.GetBuildTurnsLeft=function(self,id,owner,now,later)assert(id==5 and owner==2 and now==200 and later==100) return 4 end
+site.GetRiverBuildPreview=function(self,id,estimate)if estimate then return nil,350 else return "TXT_KEY_SPGR_SPACING" end end
+unit.GetBuildType=function()return -1 end
+unit.WorkRate=function()return 100 end
+local text=RiverSiteLine(unit,site,build,false)
+assert(text:find("Bridge") and text:find("NUM_TURNS5") and text:find("1.5%[ICON_GOLD%]"))
+choose(5,{0},{[0]=text}) assert(siteHelp[0]==text)
+InputHandler(2) assert(siteHelp==nil)
+for i=0,1 do p[i].GetNumUnits=function()return 0 end end
+assert(RiverSiteLine(unit,site,build,true):find("TXT_KEY_SPGR_SPACING"))
+enabled[0]=false
+unit.GetUnitType=function()return 1 end
+GameInfo.Units={[1]={Type="UNIT_WORKER"}}
+GameInfo.Unit_Builds=function(filter)
+ assert(filter.UnitType=="UNIT_WORKER")
+ local done=false
+ return function()if not done then done=true return {BuildType=build.Type} end end
+end
+local legal,blocked=RiverBuildTargets(unit,{SubType=1,MissionData=5})
+assert(legal==nil and #blocked==2)
+build.PrereqTech="TECH_TEST"
+GameInfo.Technologies={TECH_TEST={ID=3,Description="TestTech"}}
+Teams={[2]={GetTeamTechs=function()return {HasTech=function()return false end} end}}
+assert(RiverSiteLine(unit,site,build,true):find("TestTech"))
 '''
 check(dll.luaL_loadstring(L,s.encode()))
 check(dll.lua_pcall(L,0,0,0))
