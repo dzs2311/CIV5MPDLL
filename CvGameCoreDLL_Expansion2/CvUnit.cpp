@@ -10736,6 +10736,13 @@ bool CvUnit::canPillage(const CvPlot* pPlot) const
 
 	ImprovementTypes eImprovementType = pPlot->getImprovementType();
 
+	// Walking across a ferry or bridge must not let land units destroy
+	// their own footing. Apply the same rule to embarked/hovering land units
+	// and other river improvements, without changing naval pillage checks.
+	if (getDomainType() == DOMAIN_LAND && eImprovementType != NO_IMPROVEMENT &&
+		!pPlot->IsImprovementPillaged() && pPlot->isGreatRiverWater())
+		return false;
+
 	// Either nothing to pillage or everything is pillaged to its max
 	if ((eImprovementType == NO_IMPROVEMENT || pPlot->IsImprovementPillaged()) &&
 		(pPlot->getRouteType() == NO_ROUTE || pPlot->IsRoutePillaged() /* == GC.getPILLAGE_NUM_TURNS_DISABLED()*/))

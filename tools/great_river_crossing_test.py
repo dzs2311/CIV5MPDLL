@@ -24,6 +24,7 @@ struct CvBuildInfo{int i;int getImprovement(){return i;}bool isRepair(){return i
 int RiverBridgeTier(int i){return i<=0?0:(i%2?(i+1)/2:-i/2);}
 struct CvPlot{
  int x=0,team=0,type=-1,road=-1,route=-1,started=-1;
+ bool worked=false;bool isBeingWorked()const{return worked;}
  bool water=true,hit=false,enemy=false,visible=true,capital=false;
  int getX()const{return x;}int getY()const{return 0;}int getTeam()const{return team;}int getOwner()const{return team;}
  bool isCity()const{return false;}bool isOwned()const{return true;}bool isMountain()const{return false;}
@@ -33,6 +34,7 @@ struct CvPlot{
  int getImprovementType()const{return type;}bool hasGreatRiverBridge()const{return type>0&&!hit;}
  bool hasGreatRiverFerry()const{return type==0&&!hit;}int riverBridgeLevel()const;bool isMilitaryRiverBridge()const;
  int riverDefenseBonus(int)const;bool hasRiverRoadAccess()const;
+ int benefit=0;int GetBuilderAIScratchPadValue()const{return benefit;}
  int GetBuilderAIScratchPadTurn()const{return 1;}int GetBuilderAIScratchPadPlayer()const{return 0;}
  int GetBuilderAIScratchPadRoute()const{return route;}bool isVisible(int)const{return visible;}
  bool isVisibleEnemyUnit(int)const{return enemy;}int getBuildProgress(int b)const{return b==started;}
@@ -64,11 +66,28 @@ struct CvTreasury{Player*m_pPlayer=&player;int GetRiverCrossingGoldTimes100()con
 src+=plot[plot.index('BuildTypes CvPlot::plannedRiverCrossing'):plot.index('bool CvPlot::hasGreatRiverBridge()')]
 src+=plot[plot.index('int CvPlot::riverBridgeLevel'):plot.index('RouteTypes CvPlot::networkRoute')]
 src+=money[money.rindex('namespace',0,money.index('struct RiverTraffic')):money.index('/// Connection revenue')]
+builder=(p/'CvBuilderTaskingAI.cpp').read_text(errors='replace')
+start=builder.index('if(buildingBridge)')
+end=builder.index('m_aDirectives.push_back(order, CorrectWeight(weight))', start)
+src+='int score(CvPlot* pPlot,bool buildingBridge,bool planned,bool gap,int weight){'+builder[start:end]+'return weight;}\n'
 src+=r"""
 int main(){
  CvUnit w;CvTreasury t;auto gold=[&](){return t.GetRiverCrossingGoldTimes100();};
  auto& p=sites[0];for(int i=1;i<7;++i){sites[i].x=i;sites[i].water=false;}
  auto plan=[&](){return p.plannedRiverCrossing(0,true,&w);};
+ auto ferry=[&](){return p.plannedRiverCrossing(0,false,&w);};
+ assert(ferry()==-1&&!p.hasRiverRoadAccess());
+ sites[1].road=1;assert(ferry()==-1);
+ sites[4].worked=true;assert(ferry()==0&&!p.hasRiverRoadAccess());
+ sites[4].team=1;assert(ferry()==-1);sites[4].team=0;
+ sites[4].road=1;p.type=0;assert(p.hasRiverRoadAccess()&&plan()==1);
+ assert(score(&p,true,false,true,100)==1000);
+ assert(score(&p,false,true,true,100)==100);
+ p.benefit=32767;assert(score(&p,true,true,false,20000)==0x7FFFFF);
+ assert(score(&p,true,false,false,100)==1000);
+ p.type=-1;assert(score(&p,true,false,true,100)==100);
+ p.benefit=200;assert(score(&p,true,true,false,100)==20000);
+ sites[4].worked=false;sites[1].road=sites[4].road=p.type=-1;
  assert(plan()==1);sites[1].enemy=true;assert(plan()==2);
  sites[1].visible=false;assert(plan()==1);sites[1].visible=true;
  p.type=1;assert(plan()==2);p.type=2;assert(plan()==-1);sites[1].enemy=false;assert(plan()==-1);

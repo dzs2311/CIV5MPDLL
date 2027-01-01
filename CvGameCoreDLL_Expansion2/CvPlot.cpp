@@ -3903,8 +3903,13 @@ BuildTypes CvPlot::plannedRiverCrossing(PlayerTypes owner, bool bridge, const Cv
 			const TeamTypes team = GET_PLAYER(owner).getTeam();
 			rail = a->networkRoute(team) == ROUTE_RAILROAD && b->networkRoute(team) == ROUTE_RAILROAD;
 		}
-		if(bridge || ((a->isCity() || a->networkRoute(GET_PLAYER(owner).getTeam()) != NO_ROUTE) &&
-		              (b->isCity() || b->networkRoute(GET_PLAYER(owner).getTeam()) != NO_ROUTE)))
+		if(bridge) { banks = true; continue; }
+		// A ferry can serve active farms before a through road exists.
+		// Require a settlement or road on at least one side.
+		const TeamTypes team = GET_PLAYER(owner).getTeam();
+		const bool accessA = a->isCity() || a->networkRoute(team) != NO_ROUTE;
+		const bool accessB = b->isCity() || b->networkRoute(team) != NO_ROUTE;
+		if((accessA && (accessB || b->isBeingWorked())) || (accessB && a->isBeingWorked()))
 			banks = true;
 	}
 	if(!banks && !repair) return NO_BUILD;
@@ -3987,7 +3992,8 @@ int CvPlot::riverDefenseBonus(TeamTypes defender) const
 
 bool CvPlot::hasRiverRoadAccess() const
 {
-	if(!isGreatRiverWater() || !hasGreatRiverBridge() || !isOwned()) return false;
+	// Also queried by builders before the bridge is in place.
+	if(!isGreatRiverWater() || !isOwned()) return false;
 	// Match the opposite-bank pairs used by the worker planner. A junction
 	// with several pairs still earns only one access payment.
 	for(int d = 0; d < NUM_DIRECTION_TYPES / 2; ++d)

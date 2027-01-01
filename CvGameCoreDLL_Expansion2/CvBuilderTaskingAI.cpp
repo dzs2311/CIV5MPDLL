@@ -820,7 +820,12 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 			const bool planned = pPlot->GetBuilderAIScratchPadTurn() == GC.getGame().getGameTurn() &&
 				pPlot->GetBuilderAIScratchPadPlayer() == pUnit->getOwner();
 			const bool repair = pPlot->IsImprovementPillaged();
-			BuildTypes build = (planned || repair || pPlot->hasGreatRiverBridge()) ? pPlot->plannedRiverCrossing(pUnit->getOwner(), true, pUnit) : NO_BUILD;
+			// Complete a gap between existing roads even if the connection planner
+			// did not select this tile this turn. This includes replacing a ferry.
+			const bool gap = !planned && !repair && !pPlot->hasGreatRiverBridge() &&
+				pPlot->getOwner() == pUnit->getOwner() && pPlot->hasRiverRoadAccess();
+			BuildTypes build = (planned || repair || gap || pPlot->hasGreatRiverBridge()) ? pPlot->plannedRiverCrossing(pUnit->getOwner(), true, pUnit) : NO_BUILD;
+			const bool buildingBridge = !repair && build != NO_BUILD;
 			if(build == NO_BUILD)
 				build = pPlot->plannedRiverCrossing(pUnit->getOwner(), false, pUnit);
 			if(build != NO_BUILD)
@@ -833,9 +838,19 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 				order.m_sY = pPlot->getY();
 				order.m_sMoveTurnsAway = iMoveTurnsAway;
 				int weight = repair ? GC.getBUILDER_TASKING_BASELINE_REPAIR() : GC.getBUILDER_TASKING_BASELINE_BUILD_ROUTES();
-				if(!planned && !repair) weight /= 2;
+				if(!planned && !repair && !gap) weight /= 2;
 				weight = GetBuildCostWeight(weight / (iMoveTurnsAway + 1), pPlot, build);
 				weight += GetBuildTimeWeight(pUnit, pPlot, build, false, iMoveTurnsAway);
+				// Value a planned span like the roads leading to it. A working ferry
+				// between finished roads is also a proven gap after the plan expires.
+				if(buildingBridge)
+				{
+					int benefit = planned ? pPlot->GetBuilderAIScratchPadValue() : 1;
+					if(pPlot->hasGreatRiverFerry() && (gap || pPlot->hasRiverRoadAccess()))
+						benefit = max(benefit, 10);
+					if(benefit > 1 && weight > 0)
+						weight = weight > 0x7FFFFF / benefit ? 0x7FFFFF : weight * benefit;
+				}
 				m_aDirectives.push_back(order, CorrectWeight(weight));
 			}
 			continue;
