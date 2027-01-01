@@ -7,6 +7,7 @@
 // player's install at run time; the program table below holds SHA-256 digests only.
 #pragma once
 #include <d3d11.h>
+#include "c5r/normal_maps.h"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -105,6 +106,7 @@ struct ModelMesh {
     std::string base_texture, sref_texture;   // t0, t1 (lower-case names)
     const UnitTexture* t0 = nullptr;
     const UnitTexture* t1 = nullptr;
+    const NormalMap* detail = nullptr;
     ID3D11Buffer* vb = nullptr;
     ID3D11Buffer* ib = nullptr;
 };
@@ -129,6 +131,7 @@ constexpr const char* kFallbackTexture = "(fallback 8x8)";
 // binds the EXE's fallback (kFallbackTexture) and is listed in UnitModel::fallbacks.
 class ModelCache {
 public:
+    NormalMaps normalMaps;
     explicit ModelCache(c5m::FileProvider& files) : files_(files) {}
     ~ModelCache();
     // The union of the install's string databases (*.gsd); unit .gr2 files keep their names there. Not owned.

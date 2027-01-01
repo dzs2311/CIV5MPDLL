@@ -11,6 +11,7 @@
 // (render/tools/cityscene) gives the capture's own; the server's own are 4875's (city-renderer.md 2.3, fog).
 #pragma once
 #include <d3d11.h>
+#include "c5r/normal_maps.h"
 #include <array>
 #include <cstdint>
 #include <map>
@@ -159,6 +160,7 @@ struct FacilityMaskReport {
 // ---------------------------------------------------------------------------------------------- the renderer
 class ModelRenderer {
 public:
+    NormalMaps normalMaps;
     ModelRenderer() = default;
     ~ModelRenderer() { release(); }
     ModelRenderer(const ModelRenderer&) = delete;
@@ -204,6 +206,8 @@ public:
     uint32_t textures() const { return static_cast<uint32_t>(textures_.size()); }
     uint64_t gpuBytes() const { return gpuBytes_; }
 private:
+    NormalPass normals_{NormalUV::Landmark};
+    std::vector<std::vector<const NormalMap*>> details_;
     struct FileGpu {
         std::vector<canal_fire::Fire> lights;
         std::vector<river_motion::Strip> flags;

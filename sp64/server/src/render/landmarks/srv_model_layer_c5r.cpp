@@ -268,6 +268,7 @@ public:
 		c5m::Error e;
 		if(!m_db.open(c5r::gamefs::toUtf8(dbPath), &e))
 			return c5r::Status::fail(c5r::Err::Io, "the database copy '" + c5r::gamefs::toUtf8(dbPath) + "': " + e.what);
+		m_renderer.normalMaps.load(m_db);
 		ReadFacilityMarker();
 		// Terrain needs these IDs before the worker opens the model library.
 		auto improvementId = [&](bool enabled, const char* sql) {
@@ -510,6 +511,7 @@ public:
 		m_deviceOk = false;
 		if(!dev)
 			return c5r::Status::Ok();
+
 		C5R_TRY(m_renderer.init(dev, m_programs, m_lib, m_files,
 		                        static_cast<uint32_t>(SrvOptions().ModelAnisotropy())));
 		m_renderer.setCpuMeshes(&m_cpu);   // ticket 4879

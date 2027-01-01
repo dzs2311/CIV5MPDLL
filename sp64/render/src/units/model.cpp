@@ -454,6 +454,10 @@ UnitStatus ModelCache::build(const MemberArt& member, UnitModel& m) {
             m.fallbacks.push_back("TextureFallback: " + gr2 + " " + src.name + ": " + name);
             return UnitStatus::Ok();
         };
+        const auto diffuse = c5m::basename_lower(mm.base_texture);
+        normalMaps.discover(diffuse, [&](const std::string& name) { return files_.exists(name, nullptr); });
+        mm.detail = normalMaps.resolve(diffuse,
+            [&](const std::string& file, c5m::Bytes& data) { return files_.read(file, data, nullptr); });
         st = bind(mm.base_texture, mm.t0);
         if (!st.ok()) return UnitStatus::fail(st.code, gr2 + ": mesh " + src.name + ": " + st.text);
         if (!mm.sref_texture.empty()) {

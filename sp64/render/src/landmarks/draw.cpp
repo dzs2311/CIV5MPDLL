@@ -666,6 +666,8 @@ void ModelRenderer::release() {
         rel(kv.second.res);
     }
     textures_.clear();
+    normals_.reset();
+    details_.clear();
     partSrv_.clear();   // ticket 4884
     fileGpu_.clear();
     rel(rowsBuf_);
@@ -1044,8 +1046,15 @@ const std::array<ID3D11ShaderResourceView*, 2>& ModelRenderer::partTextures(uint
     std::vector<std::array<ID3D11ShaderResourceView*, 2>>& v = partSrv_[file];
     if (v.empty()) {
         v.resize(mf.layout.parts.size());
-        for (size_t p = 0; p < mf.layout.parts.size(); ++p)
-            v[p] = {texture(mf.layout.parts[p].t0), texture(mf.layout.parts[p].t1)};
+        details_.resize(partSrv_.size());
+        for (size_t p = 0; p < mf.layout.parts.size(); ++p) {
+            const auto& part = mf.layout.parts[p];
+            v[p] = {texture(part.t0), texture(part.t1)};
+            const auto diffuse = c5m::basename_lower(part.t0);
+            normalMaps.discover(diffuse, [&](const std::string& name) { return files_->exists(name); });
+            details_[file].push_back(normalMaps.resolve(diffuse,
+                [&](const std::string& name, std::vector<uint8_t>& bytes) { return files_->read(name, bytes).ok(); }));
+        }
     }
     return v[part];
 }
@@ -1175,6 +1184,15 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
         const UINT stride0 = vertexStride(part.skinned ? VertexForm::Skinned28 : mf.layout.form);
         const UINT ic = part.key.indexCount, si = part.key.firstIndex;
         const INT bv = part.key.baseVertex;
+        auto detail = [&](UINT count) {
+            const auto* map = details_[it.file][it.part];
+            if (!map || ids || it.lightsOnly || it.aqueductMotion == 2 || view.pass != DrawPass::Scene ||
+                !view.dsv || it.vsCb1 >= scene.consts.size()) return;
+            const auto& cb = scene.consts[it.vsCb1];
+            if (cb.rows >= 4 && size_t(cb.firstRow) + 4 <= scene.rows.size())
+                normals_.draw(ctx, *map, view.viewport, &scene.rows[cb.firstRow], ic, count, si, bv,
+                              ps, blend_[sk], depth_[sk]);
+        };
         if (m == Material::Single) {
             D3D11_MAPPED_SUBRESOURCE ms;
             if (FAILED(ctx->Map(cb0_, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms)))
@@ -1185,6 +1203,7 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
             const UINT off = 0;
             b.vertexBuffers(ctx, 1, &vb0, &stride0, &off);
             ctx->DrawIndexedInstanced(ic, 1, si, bv, 0);
+            detail(1);
             calls += 3;
         } else if (m == Material::Skinned) {
             // t27: the instances' palettes (96 rows each, ids 0 .. n-1); split when they exceed the EXE's 16,384 rows
@@ -1242,6 +1261,7 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
                 ctx->VSSetShaderResources(27, 1, &pal);
                 ctx->PSSetShaderResources(27, 1, &pal);
                 ctx->DrawIndexedInstanced(ic, n, si, bv, 0);
+                detail(n);
                 ID3D11ShaderResourceView* none = nullptr;
                 ctx->VSSetShaderResources(27, 1, &none);
                 ctx->PSSetShaderResources(27, 1, &none);
@@ -1286,7 +1306,10 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
                 rel(prior[0]);rel(prior[1]);
                 ctx->PSSetConstantBuffers(12,1,&old);
                 rel(old);
-            } else if(!it.lightsOnly) ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
+            } else if(!it.lightsOnly) {
+                ctx->DrawIndexedInstanced(ic, it.instanceCount, si, bv, 0);
+                detail(it.instanceCount);
+            }
             if(!it.localLights.empty() && !ids && !g->lights.empty()) {
                 ID3D11Buffer* oldStyle=nullptr;
                 ctx->PSGetConstantBuffers(12,1,&oldStyle);

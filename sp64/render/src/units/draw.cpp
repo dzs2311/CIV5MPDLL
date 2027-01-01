@@ -73,6 +73,7 @@ void buildIdStream(const FramePlan& plan, size_t passes, IdStream& out) {
 
 // ---------------------------------------------------------------------------------------------- renderer
 struct UnitRenderer::Gpu {
+    NormalPass normals{NormalUV::Unit};
     std::vector<ID3D11Buffer*> palette;
     std::vector<ID3D11ShaderResourceView*> paletteSrv;
     ID3D11Buffer* ids = nullptr;
@@ -142,6 +143,7 @@ Status UnitRenderer::open(ID3D11Device* dev, const gamefs::GameFiles& files, c5m
     us = loadStringDatabases(files.names(), *provider_, *strings_);
     if (!us.ok()) return Status::fail(Err::BadLayout, us.str());
     models_.reset(new ModelCache(*provider_));
+    models_->normalMaps.load(db);
     models_->setStrings(strings_.get());
     for (int i = 0; i < 4; ++i) {
         us = models_->texture(kEnvironmentTextures[i], env_[i]);
@@ -536,6 +538,11 @@ Status UnitRenderer::draw(ID3D11DeviceContext* ctx, const FramePlan& plan, const
                 ctx->IASetInputLayout(programs_.layout(d.material, pd.kind));
                 ctx->IASetIndexBuffer(mesh.ib, DXGI_FORMAT_R16_UINT, 0);
                 const UINT idx = static_cast<UINT>(mesh.indices.size());
+                auto detail = [&](UINT count) {
+                    if (mesh.detail && pd.kind == PassKind::Scene && pd.dsv)
+                        gpu_->normals.draw(ctx, *mesh.detail, pd.viewport, &pd.cb1.r[4], idx, count, 0, 0,
+                            programs_.ps(d.material, pd.kind), gpu_->alpha, gpu_->depthOn);
+                };
                 if (d.material == Material::Static) {
                     UINT stride = kStaticStride, off = 0;
                     ctx->IASetVertexBuffers(0, 1, &mesh.vb, &stride, &off);
@@ -544,6 +551,7 @@ Status UnitRenderer::draw(ID3D11DeviceContext* ctx, const FramePlan& plan, const
                         ctx->VSSetConstantBuffers(0, 1, &gpu_->cb0);
                         ctx->PSSetConstantBuffers(0, 1, &gpu_->cb0);
                         ctx->DrawIndexed(idx, 0, 0);
+                        detail(1);
                     }
                     continue;
                 }
@@ -561,6 +569,7 @@ Status UnitRenderer::draw(ID3D11DeviceContext* ctx, const FramePlan& plan, const
                     ctx->VSSetShaderResources(27, 1, &gpu_->paletteSrv[buf]);
                     ctx->PSSetShaderResources(27, 1, &gpu_->paletteSrv[buf]);
                     ctx->DrawIndexedInstanced(idx, static_cast<UINT>(j - i), 0, 0, 0);
+                    detail(static_cast<UINT>(j - i));
                     i = j;
                 }
             }

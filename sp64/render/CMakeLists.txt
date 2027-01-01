@@ -49,7 +49,7 @@ if(C5R_ASAN)
 endif()
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
 
-add_library(c5render STATIC src/common/status.cpp)
+add_library(c5render STATIC src/common/status.cpp src/common/normal_maps.cpp)
 target_include_directories(c5render PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # Ticket 4960 (epic 0590, D202): the EXE build table. exebuild/include (vp_exe_build.h, vp_exe_symbols.h,
 # vp_exe_patterns.h) and the folder of the generated vp_exe_tables.gen.h, which render/build.py writes before it
