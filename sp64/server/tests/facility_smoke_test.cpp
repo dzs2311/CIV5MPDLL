@@ -3,8 +3,9 @@
 using namespace srveffects;
 struct Fake {
     int starts=0,stops=0,moves=0;
+    float lastScale=0;
     bool refuse=false;
-    uint32_t facilityEffect(const std::string&,const float*) { return refuse?0u:uint32_t(++starts); }
+    uint32_t facilityEffect(const std::string&,const float*,float scale) { lastScale=scale; return refuse?0u:uint32_t(++starts); }
     bool propMove(uint32_t,int,int,int,const float*,const float*) { ++moves; return true; }
     bool propStop(uint32_t,int,int,int) { ++stops; return true; }
 };
@@ -47,5 +48,10 @@ int main() {
     b.wanted[facilityKey(p,"unknown")]=p;
     fx.sync(b,em,65300,true,valid);
     CHECK(em.starts==5 && fx.live.size()==2);
+    b.wanted.clear();
+    b.wanted[facilityKey(p,"torch",.22f)]=p;
+    ++b.serial;
+    fx.sync(b,em,65400,true,valid);
+    CHECK(em.lastScale==.22f && fx.live.size()==1);
     puts("Facility smoke lifecycle OK");
 }

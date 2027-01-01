@@ -322,6 +322,8 @@ struct Houses
 				if((width == widths.end() && !fishing) || !seen.emplace(parent.target, at).second) continue;
 				// Never inherit the preceding instance's city-block material or mesh.
 				DrawItem item = parent;
+                item.localLights.clear();
+                item.lightsOnly=false;
 				const Float4 axis = s.rows[at], origin = s.rows[at+3];
 				const float len = std::sqrt(axis.x*axis.x + axis.y*axis.y);
 				if(!(len > 0.0001f)) continue;
@@ -432,7 +434,7 @@ struct Houses
 			}
 		}
 		s.items.erase(std::remove_if(s.items.begin(),s.items.end(),[&](const DrawItem& d){
-			return d.file<files.size() && fishingState(files[d.file])!=0;
+			return !d.lightsOnly && d.file<files.size() && fishingState(files[d.file])!=0;
 		}),s.items.end());
 	}
 };

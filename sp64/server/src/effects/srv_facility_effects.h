@@ -13,12 +13,14 @@ using FacilityPoint=std::array<float,3>;
 struct FacilityKey {
     std::string event;
     std::array<int,3> position;
+    float scale;
     bool operator<(const FacilityKey& other) const {
+        if(scale!=other.scale) return scale<other.scale;
         return event==other.event ? position<other.position : event<other.event;
     }
 };
-inline FacilityKey facilityKey(const FacilityPoint& p,const std::string& event) {
-    return {event,{int(std::round(p[0]*8)),int(std::round(p[1]*8)),int(std::round(p[2]*8))}};
+inline FacilityKey facilityKey(const FacilityPoint& p,const std::string& event,float scale=1.f) {
+    return {event,{int(std::round(p[0]*8)),int(std::round(p[1]*8)),int(std::round(p[2]*8))},scale};
 }
 // The landmark tap owns positions. The trigger stream alone owns handles.
 // Missing routes suspend playback until the native stream is available.
@@ -60,7 +62,7 @@ struct FacilityEffects {
         for(auto& p:box.wanted) {
             if(live.size()>=128) break;
             if(live.count(p.first) || !valid(p.first.event)) continue;
-            uint32_t h=em.facilityEffect(p.first.event,p.second.data());
+            uint32_t h=em.facilityEffect(p.first.event,p.second.data(),p.first.scale);
             if(h) {live[p.first]={h,now};}
         }
     }

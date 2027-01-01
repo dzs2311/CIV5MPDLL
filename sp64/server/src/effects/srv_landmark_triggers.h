@@ -14,6 +14,8 @@ struct Attachment {
     std::string event;
     FacilityPoint local;
     unsigned states;
+    float scale=1.f;
+    std::array<float,4> tint{{1,1,1,1}};
     template<class Row> FacilityPoint world(const Row* r) const {
         return {{r[3].x+local[0]*r[0].x+local[1]*r[1].x+local[2]*r[2].x,
                  r[3].y+local[0]*r[0].y+local[1]*r[1].y+local[2]*r[2].y,
@@ -73,7 +75,30 @@ std::vector<Attachment> attachments(const c5m::FxsAsset& asset,const c5m::FileIn
             if(e==f.attrs.end() || e->second.find("ART_DEF_VEFFECT_")!=0 || b==f.attrs.end()) continue;
             if(std::find(asset.bones.begin(),asset.bones.end(),b->second)==asset.bones.end()) continue;
             FacilityPoint p;
-            if(bindPoint(info,basis,t.model,b->second,p)) out.push_back({e->second,p,mask});
+            float factor=1.f;
+            auto attr=f.attrs.find("scale");
+            if(attr!=f.attrs.end()) {
+                std::istringstream value(attr->second);
+                value.imbue(std::locale::classic());
+                if(!(value>>factor) || !value.eof() || !(factor>0 && factor<=16.f)) continue;
+            }
+            if(!bindPoint(info,basis,t.model,b->second,p)) continue;
+            Attachment point{e->second,p,mask,factor};
+            if(point.event=="ART_DEF_VEFFECT_SPGR_TORCH" || point.event=="ART_DEF_VEFFECT_SPGR_LAMP") {
+                auto color=f.attrs.find("color"), power=f.attrs.find("brightness");
+                if(color!=f.attrs.end()) {
+                    const auto& s=color->second;
+                    if(s.size()!=7 || s[0]!='#' || s.find_first_not_of("0123456789abcdefABCDEF",1)!=std::string::npos) continue;
+                    for(int i=0;i<3;++i) point.tint[i]=std::stoul(s.substr(1+i*2,2),nullptr,16)/255.f;
+                }
+                if(power!=f.attrs.end()) {
+                    std::istringstream value(power->second);
+                    value.imbue(std::locale::classic());
+                    auto& v=point.tint[3];
+                    if(!(value>>v) || !value.eof() || !(v>=0 && v<=8)) continue;
+                }
+            }
+            out.push_back(point);
         }
     }
     return out;

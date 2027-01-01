@@ -17,6 +17,7 @@
 // Failure behaviour: every function returns a c5r::Status; nothing throws. A model whose file is missing or refused is
 // kept out of the identity set and listed in problems() (the compositor then leaves its draws to the EXE, 3.2).
 #pragma once
+#include "c5r/landmarks/canal_fire.h"
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -160,6 +161,7 @@ const char* sourceName(Source s);
 // One model file (.gr2) at one scale and its buffer (the scale is baked into the unit streams' vertices, so a file used
 // at two scales is two buffers).
 struct ModelFile {
+    canal_fire::Fixtures fixtures;
     std::string gr2;                // lower-case base name
     float scale = 1;
     std::string origin;             // where the game's files had it
@@ -227,6 +229,7 @@ public:
     }
     bool loaded() const { return loaded_; }
 
+    canal_fire::Fixtures& fixtures(uint32_t index) { return files_.at(index).fixtures; }
     const std::vector<ModelFile>& files() const { return files_; }
     const std::vector<Model>& models() const { return models_; }
     const std::vector<LandmarkRow>& landmarkRows() const { return rows_; }

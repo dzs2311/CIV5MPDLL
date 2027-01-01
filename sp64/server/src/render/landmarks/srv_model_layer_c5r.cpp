@@ -1479,11 +1479,17 @@ private:
             RNote("models: %s static effect attachments=%u",name.c_str(),unsigned(points.size()));
             if(points.empty()) return;
             auto& dst=m_landmarkFx[index];
-            dst.insert(dst.end(),points.begin(),points.end());
+            for(const auto& fx:points) {
+                if(m_lib.fixtures(index).add(fx.event,fx.local[0],fx.local[1],fx.local[2],fx.scale,fx.states,fx.tint)) continue;
+                dst.push_back(fx);
+            }
         };
         std::set<uint32_t> registered;
         for(const auto& m:m_lib.models()) {
             if(m.file<0 || m.rows.empty() || m.animated) continue;
+            // The EXE places this marker with a random yaw. Only spawn
+            // effects from the final oriented piece, including straight canals.
+            if(m.file==m_canal[0]) continue;
             registered.insert(m.file);
             unsigned mask=0;
             for(auto row:m.rows) {
@@ -1511,7 +1517,7 @@ private:
         for(const auto& fx:it->second) {
             if(!(fx.states&(1u<<state))) continue;
             const auto point=fx.world(rows);
-            m_artPoints[srveffects::facilityKey(point,fx.event)]=point;
+            m_artPoints[srveffects::facilityKey(point,fx.event,fx.scale)]=point;
         }
     }
 
@@ -1570,7 +1576,10 @@ private:
                     s.rows.push_back({0,0,height,0});
                     s.rows.push_back({r.targetX,r.targetY,r.surfaceZ+(motion ? .15f : 0.f),o.w});
                     if((record.fow&2) && int(item.target)==TargetOf(s,0))
-                        placeLandmarkFx(d.file,&s.rows[d.instRow],work?1:ruin?3:2);
+                        {
+                            d.localLights={uint8_t(1u<<(work?1:ruin?3:2))};
+                            placeLandmarkFx(d.file,&s.rows[d.instRow],work?1:ruin?3:2);
+                        }
                     out.push_back(d);return true;
                 };
                 const int state=(work||ruin)?1:0;
@@ -1640,10 +1649,14 @@ private:
 					s.rows.push_back({0,0,pose.height,0});
 					s.rows.push_back({pose.x+wrap,pose.y,pose.z,o.w});
                     if((record.fow&2) && int(item.target)==TargetOf(s,0))
-                        placeLandmarkFx(d.file,&s.rows[d.instRow],work?1:pillaged?3:2);
+                        {
+                            d.localLights={uint8_t(1u<<(work?1:pillaged?3:2))};
+                            placeLandmarkFx(d.file,&s.rows[d.instRow],work?1:pillaged?3:2);
+                        }
                     out.push_back(d);
                     if(available && addScaffold) {
                         auto frame=d;
+                        frame.localLights.clear();
                         frame.file=uint32_t(m_canal[scaffold]);
                         out.push_back(frame);
                     }
@@ -1676,7 +1689,7 @@ private:
 			      (unsigned long long)m_grNoSection);
 		}
 		std::set<std::pair<uint32_t, uint32_t>> done;
-		for(const DrawItem& it : s.items)
+		for(DrawItem& it : s.items)
 		{
 			if(it.material != Material::Instanced) continue;
 			if(it.file >= m_lib.files().size() || !IsFacilityFile(m_lib.files()[it.file])) continue;
@@ -1733,7 +1746,15 @@ private:
                     const int modelState=riverhouses::crossingState(m_lib.files()[it.file].gr2);
                     if(modelState!=2) pose.state=modelState;
                     if(pose.visible && int(it.target)==TargetOf(s,0))
+                        {
+                        const auto& fx=m_lib.files()[it.file].fixtures;
+                        if(!fx.bowls.empty() || !fx.lamps.empty()) {
+                            if(it.localLights.empty()) it.localLights.resize(it.instanceCount);
+                            it.localLights[k]=uint8_t(1u<<pose.state);
+                            it.lightsOnly=riverhouses::Houses::fishingState(m_lib.files()[it.file])!=0;
+                        }
                         placeLandmarkFx(it.file,&s.rows[at],pose.state);
+                    }
                     if(bridge) houseWidths[(uint32_t)at]=pose;
 				}
 				m_grMoved++;

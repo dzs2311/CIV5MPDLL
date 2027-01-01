@@ -203,6 +203,7 @@ public:
     uint64_t gpuBytes() const { return gpuBytes_; }
 private:
     struct FileGpu {
+        std::vector<canal_fire::Fire> lights;
         std::vector<river_motion::Strip> flags;
 
 
@@ -226,6 +227,13 @@ private:
     std::map<int, ID3D11BlendState*> blend_;
     std::map<int, ID3D11DepthStencilState*> depth_;
     std::map<int, ID3D11RasterizerState*> raster_;
+    ID3D11GeometryShader* fireGs_=nullptr;
+    ID3D11BlendState* fireBlend_=nullptr;
+    ID3D11DepthStencilState* fireDepth_=nullptr;
+    ID3D11RasterizerState* fireRaster_=nullptr;
+    ID3D11Buffer* lightStyle_=nullptr;
+    ID3D11PixelShader* lampPs_=nullptr;
+    ID3D11PixelShader* firePs_=nullptr;
     ID3D11DepthStencilState* idDepth_ = nullptr;
     ID3D11BlendState* idBlend_ = nullptr;
     ID3D11SamplerState* samplers_[kPsSamplers] = {};
