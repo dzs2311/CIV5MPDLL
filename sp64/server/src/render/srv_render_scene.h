@@ -11,6 +11,7 @@
 // (v3 and ring) see the same inputs. All calls on the render thread. No DLL access.
 #pragma once
 #include <array>
+#include <cmath>
 #include <unordered_map>
 #include "srv_render_common.h"
 #include "srv_exe_cache_tap.h"
@@ -511,6 +512,13 @@ public:
 	// unit scene is made (once; it lives as long as the Scene, across device rebuilds); off = none: unitFeed and the draw
 	// do nothing and no unit code runs. False (why) when on and this program does not link the unit scene.
 	bool configureUnits(bool on, const srvunits::UnitsOptions& o, std::string& why);
+	bool hasRiverBerth(int32_t plot, uint32_t width, uint32_t height) const
+	{
+		if(plot < 0 || !width || !height || !c5r::heightfield::gridFitsMap(m_grid,width,height) ||
+		   size_t(plot) >= m_grid.riverAnchors.size()) return false;
+		const auto& a = m_grid.riverAnchors[plot];
+		return a.valid && std::isfinite(a.dx) && std::isfinite(a.dy) && std::isfinite(a.z) && std::isfinite(a.yaw);
+	}
 	// The host's drained feed batch (every one, after fowFeed): the unit tables, the allocator, the fades.
 	// issue 4456: drainMs = the drain's clock (the recorder's value when recording; < 0: the scene reads the clock)
 	// issue 4753: a kLoadBegin in the batch clears the mode word's unit bit (unitsModeFeed, before the unit scene's feed)

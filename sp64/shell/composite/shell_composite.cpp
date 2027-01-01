@@ -48,6 +48,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <math.h>
+#include "river_figures.h"
 #include <share.h>
 #include <intrin.h>
 #include <algorithm>
@@ -5810,6 +5811,59 @@ static void LkOnPresent(int64_t now)
 	InterlockedExchange(&g_lkWant, (g_cfg.lockstep && SourcePath() && g_cfg.mode == MODE_COMPOSITE && !g_disabled && !g_lkUvDead) ? 1 : 0);
 }
 
+static uint32_t RiverReadWord(uint32_t address)
+{
+    return *reinterpret_cast<const volatile uint32_t*>(uintptr_t(address));
+}
+
+// Test only. Never retain addresses across presents or publish unit positions.
+static void RiverCheckFigures()
+{
+    static int enabled=-1;
+    if(enabled<0) {
+        char option[2]={};
+        enabled=GetEnvironmentVariableA("SP64_TEST_RIVER_PROBE",option,2)==1 && option[0]=='1';
+    }
+    if(!enabled || g_camValidated<=0 || !g_camBlk.gridValid || g_frameIndex%300) return;
+    const uintptr_t sim=VpExeAddr(VPCamBuild(),VPX_ar_unitsim,g_exeBase);
+    if(!sim || sizeof(void*)!=4) return;
+    __try {
+        const uint32_t table=RiverReadWord(uint32_t(sim)+0xd0);
+        const uint32_t size=RiverReadWord(uint32_t(sim)+0xd4);
+        if(!size || size>65536 || !RiverFigures::span(table,size*0x344)) return;
+        unsigned active=0, linked=0, pairs=0, finite=0, exact=0;
+        for(uint32_t i=0;i<size;++i) {
+            const uint32_t slot=table+0x344*i;
+            if(!(RiverReadWord(slot+4)&0x80000000u)) continue;
+            ++active;
+            RiverFigures::Link link;
+            if(!RiverFigures::resolve(RiverReadWord,slot,link)) continue;
+            ++linked;
+            if(link.count==2) {
+                RiverFigures::Link unique;
+                if(RiverFigures::lookup(RiverReadWord,uint32_t(sim),link.owner,link.id,unique) &&
+                   unique.handle()==link.handle() && unique.figures==link.figures) ++pairs;
+            }
+            for(unsigned m=0;m<link.count;++m) {
+                const uint32_t p=link.matrix(m)+0x30;
+                const uint32_t formation=link.formation+44*m;
+                if((RiverReadWord(p)&0x7f800000u)!=0x7f800000u &&
+                   (RiverReadWord(p+4)&0x7f800000u)!=0x7f800000u &&
+                   (RiverReadWord(p+8)&0x7f800000u)!=0x7f800000u) {
+                    ++finite;
+                    if(RiverReadWord(p)==RiverReadWord(formation) &&
+                       RiverReadWord(p+4)==RiverReadWord(formation+4)) ++exact;
+                }
+            }
+        }
+        if(table==RiverReadWord(uint32_t(sim)+0xd0) && size==RiverReadWord(uint32_t(sim)+0xd4))
+            Log("river figures: active=%u linked=%u twoMemberUnits=%u finiteMatrices=%u exactXY=%u",active,linked,pairs,finite,exact);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        enabled=0;
+        Log("river figures: stopped after invalid native snapshot");
+    }
+}
+
 static void OnPresent(IDXGISwapChain* sc)
 {
 	InterlockedExchange(&g_presentSeen, 1);
@@ -5890,6 +5944,7 @@ static void OnPresent(IDXGISwapChain* sc)
 	g_presentTid = GetCurrentThreadId();   // issue 3304: the UpdateViews publish must run on this thread
 	MaybeFault(2);
 	SafeCamOnPresent();
+    RiverCheckFigures();
 	{   // ticket 0527: the farm builder guard (farm_guard.cpp checks the EXE by patterns and guards its own reads and writes)
 		FarmGuardEnv fge = { g_exeBase, (int32_t)g_camValidated, g_camBlk.gridValid, g_camBlk.gridSeq, g_cfg.farmGuard, g_outDir, Log,
 		                     g_cfg.farmBuilder ? 0 : 1 };   // ticket 4853: skipBuilder 1 = the builder is never called (the server's fields)

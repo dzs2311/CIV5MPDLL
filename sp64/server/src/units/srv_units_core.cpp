@@ -2,6 +2,7 @@
 // Written 2026-11-15 for this repository (GPL-3.0-or-later). No EXE code (D83): the rules are the knowledge base's
 // (unit-server-scene.md 3, 5, 10; unit-renderer.md 3, 10.3; unit-draws.md 3).
 #include "srv_units_core.h"
+#include "extras/units/srv_river_placement.h"
 
 #include <algorithm>
 #include <cmath>
@@ -422,27 +423,6 @@ bool EmbarkedRow(const Lookups& l, int32_t civilization, int32_t era, uint32_t b
 	else
 		row = (bits & SrvFeed::kEmbarkArtAllWater) ? "ART_DEF_UNIT_GALLEON" : "ART_DEF_UNIT_GALLEY";
 	return true;
-}
-
-// SP64 Great River: an embarked unit on a Great River plot shows ONE transport ship instead of the stock row's two
-// (the single-member rows in DB/GreatRiver/SP_GreatRiver_ArtDefines.sql). The draw list (buildList) and the animation
-// controller's input (inputOf) must resolve the SAME row: the controller builds one figure per member of the art row
-// it resolves, and draw.cpp prepare refuses a unit whose controller figures do not fit the draw art's members
-// ("figure N of M", UnitRefused BadInput). 5A swapped the row only in the draw list, so the controller still built
-// two figures for the stock two-member GALLEY row and the unit was refused on every frame: no model at all.
-const char* RiverTransportArtRow(const std::string& row)
-{
-	if(row == "ART_DEF_UNIT_GALLEY")
-		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEY";
-	if(row == "ART_DEF_UNIT_GALLEON")
-		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_GALLEON";
-	if(row == "ART_DEF_UNIT_TRANSPORT")
-		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_TRANSPORT";
-	if(row == "ART_DEF_UNIT_U_POLYNESIAN_WAR_CANOE")
-		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_WAR_CANOE";
-	if(row == "ART_DEF_UNIT_U_DANISH_LONGBOAT")
-		return "ART_DEF_UNIT_SP_RIVER_TRANSPORT_LONGBOAT";
-	return nullptr;
 }
 
 // ---- fades ----------------------------------------------------------------------------------------------------------
@@ -1353,7 +1333,7 @@ bool UnitsCore::inputOf(const SrvFeed::UnitRecord& u, cu::UnitInput& ui) const
 	if((u.flags & cu::kFlagEmbarked) != 0 && m_frameGrid && u.plot >= 0 &&
 	   (size_t)u.plot < m_frameGrid->riverAnchors.size() && m_frameGrid->riverAnchors[(size_t)u.plot].valid)
 	{
-		if(const char* sp = RiverTransportArtRow(row))
+		if(const char* sp = river_placement::transport(row))
 			if(m_art && m_art->has_row(sp))
 				row = sp;
 	}
@@ -1610,7 +1590,7 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		const bool greatPlot = grid && size_t(u.plot)<grid->riverAnchors.size() && grid->riverAnchors[u.plot].valid;
 		if(greatPlot && (u.flags & cu::kFlagEmbarked))
 		{
-			if(const char* sp = RiverTransportArtRow(ui.art_row))
+			if(const char* sp = river_placement::transport(ui.art_row))
 				if(m_art && m_art->has_row(sp))
 					ui.art_row = sp;   // else keep the stock row (inputOf makes the same choice)
 		}
@@ -1716,10 +1696,7 @@ bool UnitsCore::riverDock(const SrvFeed::UnitRecord& u, int64_t key, const c5r::
 	x+=anchor.dx;
 	y+=anchor.dy;
 	z=anchor.z;
-	yaw=anchor.yaw;
-	// A berth has two headings; use the one facing the unit's stock course.
-	if(u.facing>=0 && u.facing<=5 && std::cos(cu::facingYaw(u.facing)-yaw+1.5707963267948966f)<0.0f)
-		yaw+=3.14159265358979323846f;
+	yaw=river_placement::dockYaw(anchor.yaw,u.facing,cu::facingYaw(u.facing));
 	return true;
 }
 

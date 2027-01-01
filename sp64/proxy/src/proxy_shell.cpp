@@ -1794,7 +1794,18 @@ const char kCombatLine[] = "render_units_triggers=1";   // ticket 4783: with Ser
 // renderLines: Configure wrote render=1 for this boot.
 std::string UnitLines(bool writesServerCfg, bool renderLines)
 {
-	if (ProxyRtInt::ProxyOptions().ServerUnits() == 0) return std::string();
+	if (ProxyRtInt::ProxyOptions().ServerUnits() == 0)
+	{
+		char probe[4] = {};
+		if (g_cfg.option && writesServerCfg && renderLines &&
+		    GetEnvironmentVariableA("SP64_TEST_RIVER_PROBE", probe, sizeof(probe)) == 1 && probe[0] == '1')
+		{
+			ProxyUiBridgeRt::RequestUnitPositions();
+			ProxyRtInt::Log("river probe: requesting positions only, no unit or combat takeover");
+			return "render_test_river_probe=1\n";
+		}
+		return std::string();
+	}
 	const char* why = NULL;
 	if (g_cfg.option == 0)
 		why = "[Renderer] ServerRenderer = 0 (the server draws the units only with its renderer on)";

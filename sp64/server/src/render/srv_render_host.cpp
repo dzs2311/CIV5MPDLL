@@ -10,6 +10,10 @@
 #include "srv_scene_recorder.h"   // epic 0301, issue 3904
 #include "ring_sink.h"
 #include "feed/srv_feed.h"
+#include "extras/units/srv_river_probe.h"
+#include "extras/units/srv_river_art_probe.h"
+#include <chrono>
+#include "srv_liveterrain_features.h"
 #include "srv_power.h"
 #include "srv_options.h"   // ticket 4934, 4940: RoadLayout, RoadJunction, RoadJitter (Sp64Opt::Extra)
 #include "vp_pacing.h"     // ticket 0688: the pass's stage timer (shell/common)
@@ -126,6 +130,7 @@ std::string g_iceTestFile;
 // kind, rewritten once a second when changed; its folder must exist). Parsed by ParseHostConfig beside render_shadow, as
 // g_shadow. Last parse wins.
 int g_units = 0;
+bool g_riverProbe = false;
 // epic 0431, ticket 4554: render_forest (1, the default where the program links server/src/forest/: the trees; an install
 // that fails ends the game, D125) | 0 (none: the picture before 0431); render_test_forest_ids_wait_ms (no published feature
 // ids this long after the first plot table = an install failure; default 10000); render_test_forest_seed (the session's
@@ -479,6 +484,8 @@ struct Host
 	// ---- epic 0301, issue 3904: the scene recorder (render_test_record; all null without it) ----
 	std::unique_ptr<SceneRecorder> rec;
 	std::unique_ptr<FeedSource> recFeed;   // the recording feed over LiveFeed() (Loop's drain, the residency's tables)
+	unsigned riverProbeBatches = 0, riverProbeTicks = 0;
+	river_placement::ArtProbe riverArt;
 	FeedSource* feed = &LiveFeed();        // what Loop drains: LiveFeed() = SrvFeed::Drain, today's call
 	OverlaySource* recOvl = nullptr;       // the recording overlay wrapper the scene owns (its counters); null after a release
 	RecorderCounters recLast;              // the readers' counters at the last step (the overlay's go with its device)
@@ -1970,7 +1977,55 @@ bool TapPending(Host& h)
 // through h.feed (LiveFeed() = SrvFeed::Drain; the recording feed with render_test_record)
 void DrainFeed(Host& h, SrvFeed::Batch& batch)
 {
-	if(h.feed->drain(batch))
+	const bool drained = h.feed->drain(batch);
+	if(g_riverProbe)
+	{
+		const bool periodic = ++h.riverProbeTicks % 300 == 0;
+		const bool positions = std::any_of(batch.events.begin(), batch.events.end(), [](const SrvFeed::Event& e) {
+			return e.kind == SrvFeed::kUiMirror && e.flags == 6;
+		});
+		if(positions) ++h.riverProbeBatches;
+		const bool sample = periodic || (positions && (h.riverProbeBatches <= 5 || h.riverProbeBatches % 120 == 0));
+		const bool unitEvents = std::any_of(batch.events.begin(), batch.events.end(), [](const SrvFeed::Event& e) {
+			return (e.kind >= SrvFeed::kUnitCreated && e.kind <= SrvFeed::kUnitResetAnimationState) ||
+			       e.kind == SrvFeed::kLoadBegin || e.kind == SrvFeed::kEraChanged || e.kind == SrvFeed::kOverflow;
+		});
+		uint32_t gen = 0;
+		std::vector<SrvFeed::UnitRecord> rows;
+		if(unitEvents || sample)
+		{
+			SrvFeed::CopyUnits(rows, gen);
+			h.riverArt.consume(batch, rows, gen, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+		}
+		if(sample)
+		{
+			uint32_t snapshot = 0, width = 0, height = 0;
+			std::vector<SrvFeed::PlotRecord> plots;
+			SrvFeed::CopyPlots(plots, snapshot, width, height);
+			const auto onRiver = [&](int32_t plot) {
+				if(snapshot != batch.snapshotGen || plot < 0 || size_t(plot) >= plots.size()) return false;
+				const auto feature = plots[plot].feature;
+				return feature >= 0 && LiveTerrainFeatureType(feature) == "FEATURE_SP_GREAT_RIVER";
+			};
+			unsigned found = 0, missing = 0;
+			for(const auto& u : rows)
+			{
+				if(!river_placement::visibleBoat(u) || !onRiver(u.plot)) continue;
+				uint32_t slot = 0;
+				if(!h.riverArt.lookup(u, gen, slot)) { ++missing; continue; }
+				if(++found <= 4)
+					RNote("river probe candidate: owner=%d id=%d plot=%d estimatedArtSlot=%u", int(u.owner), u.id, u.plot, slot);
+			}
+			RNote("river probe art estimates: found=%u missing=%u uncertain=%d", found, missing, int(h.riverArt.uncertainOrder()));
+			const auto p = river_placement::probePositions(batch, rows, gen, onRiver, [&](int32_t plot) {
+				return h.scene.hasRiverBerth(plot, width, height);
+			});
+			RNote("river probe snapshot: visible river units=%u anchored=%u stacked=%u", p.riverUnits, p.withAnchor, p.stacked);
+			RNote("river probe batch %u: samples=%u boats=%u river=%u arrivals=%u unknown=%u ambiguous=%u invalid=%u",
+			      h.riverProbeBatches, p.samples, p.boats, p.river, p.arrivals, p.unknown, p.ambiguous, p.invalid);
+		}
+	}
+	if(drained)
 	{
 		h.feedDrains++;
 		h.feedEvents += (int64_t)batch.events.size();
@@ -2973,6 +3028,7 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		if(g_units && !srvunits::SceneUnitsAvailable())
 			return bad("render_units", v, "this program does not link the unit scene (server/src/units/)");
 	}
+	g_riverProbe = !g_units && get("render_test_river_probe") == "1";
 	if(!(v = get("render_units_passes")).empty())
 	{
 		if(v == "1" || v == "0")
@@ -3610,11 +3666,17 @@ bool HostStart(const HostConfig& cfg, std::string& why)
 	}
     // Native unit materials need the database copy, never the unit feed.
     if(!g_units) SrvFeed::SetModelDatabaseWanted(true);
+	if(g_riverProbe)
+	{
+		SrvFeed::SetUnitsEnabled(true);
+		RNote("river probe: feed only, native units and combat");
+	}
 	SetState(*h, VPFS_STARTING);
 	h->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	h->thread = h->stop ? CreateThread(nullptr, 8 * 1024 * 1024, ThreadProc, h, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr) : nullptr;
 	if(!h->thread)
 	{
+		if(g_riverProbe) SrvFeed::SetUnitsEnabled(false);
 		why = "CreateThread failed (" + std::to_string(GetLastError()) + ")";
 		RNote("LOUD: not started: %s", why.c_str());
 		SetState(*h, VPFS_STOPPED);
@@ -3639,6 +3701,7 @@ void HostStop(const char* why)
 		ReleaseSRWLockExclusive(&g_hostLock);
 		return;
 	}
+	if(g_riverProbe) SrvFeed::SetUnitsEnabled(false);
 	RNote("stop: %s", why ? why : "-");
 	SetEvent(h->stop);
 	const DWORD w = WaitForSingleObject(h->thread, 5000);

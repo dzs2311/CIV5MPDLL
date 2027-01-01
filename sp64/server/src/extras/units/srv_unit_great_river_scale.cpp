@@ -1,6 +1,7 @@
 // srv_unit_great_river_scale.cpp - GreatRiverShipScale (see the header).
 #include "srv_unit_great_river_scale.h"
 #include "srv_river_ship_motion.h"
+#include "srv_river_placement.h"
 
 #include <algorithm>
 #include <cmath>
@@ -379,7 +380,7 @@ private:
 			{
 				const auto o = m_typeSize->find(key);
 				if(o != m_typeSize->end() && o->second.second > 0.0f)
-					value = (std::min)(1.0f, 16.0f / o->second.second);
+					value = river_placement::beamScale(o->second.second, m_scale);
 			}
 			m_autoScale[key] = value;
 			return value;
