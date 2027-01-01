@@ -494,7 +494,7 @@ C5R_TEST(weapon_rows_with_the_reader_rules_and_pick) {
     const auto& a = t["M_ARCHER"];
     CHECK(a.size() == 2);
     CHECK(!a[0].has_speed && approx(a[0].speed, kNullSpeed) && approx(a[0].miss_slop, 10) && a[0].weapon_tag == "ARROW");
-    CHECK(!a[0].has_child_scale && approx(a[0].child_scale, 1.0f));
+    CHECK(!a[0].has_child_scale && approx(a[0].child_scale, 0.14f));
     CHECK(a[1].has_speed && approx(a[1].speed, 2.0f));               // below 0 -> 2.0
     CHECK(approx(a[1].turn_min, 3) && approx(a[1].turn_max, 5));       // below 0 -> 3 / 5
     CHECK(approx(a[1].hit_radius, 0) && approx(a[1].miss_slop, 0));    // below 0 -> 0
@@ -513,6 +513,7 @@ C5R_TEST(weapon_rows_with_the_reader_rules_and_pick) {
     CHECK(approx(a[1].area_damage_delay, -1.0f));
     const auto& m = t["M_MECH"];
     CHECK(m.size() == 2 && m[0].sub_index == 0 && m[1].sub_index == 1);   // sorted by (Index, SubIndex)
+    CHECK(m[1].has_child_scale && approx(m[1].child_scale, 0.5f));
     CHECK(m[1].continuous_fire && m[1].wait_for_effect && !m[1].dropped && approx(m[1].hit_radius, 4));
     CHECK(m[0].dropped && m[0].target_ground);
     // pick: the ID equal to the effect, else "PROJECTILE", else the first of the index

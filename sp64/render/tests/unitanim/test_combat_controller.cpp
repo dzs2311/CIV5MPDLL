@@ -97,6 +97,8 @@ CombatInput record(int32_t afinal, int32_t dfinal) {
 class NoTables : public c5m::TableSource {
 public:
     std::string missing;
+    std::map<std::string, std::string> motionValues;
+    std::string missingColumn;
     bool noVisKill = false;   // 4783: a database without the VisKillStrength columns (the tests' hand-made tables)
     bool rows(const std::string& table, const std::vector<std::string>& cols, std::vector<c5m::DbRow>& out,
               c5m::Error* err) override {
@@ -111,6 +113,16 @@ public:
                 return false;
             }
         if (table == "ArtDefine_UnitMemberCombats") {
+            if (!motionValues.empty() && cols.size() > 1 && cols[1] != "EnableActions") {
+                c5m::DbRow row(cols.size());
+                for (size_t i = 0; i < cols.size(); ++i) {
+                    if (cols[i] == missingColumn) return false;
+                    row[i].null = !motionValues.count(cols[i]);
+                    if (!row[i].null) row[i].text = motionValues.at(cols[i]);
+                }
+                out.push_back(row);
+                return true;
+            }
             c5m::DbRow r(6);
             r[0].null = false;
             r[0].text = "M";
@@ -347,6 +359,33 @@ C5R_TEST(basic_bridge_maps_the_new_kinds) {
         CHECK_ANIM(b.requests(e, u, out), AnimCode::Ok);
         CHECK(out.size() == 1 && out[0].value == codes[i] && !out[0].figures.all);
     }
+}
+
+C5R_TEST(combat_motion_preserves_member_flags_and_radius_defaults) {
+    NoTables db;
+    CombatArtTables t;
+    std::string err;
+    db.motionValues = {{"UnitMemberType", "M"}, {"HasStationaryMelee", "1"},
+        {"HasIndependentWeaponFacing", "1"}, {"HasRefaceAfterCombat", "0"}};
+    CHECK(loadCombatTables(db, t, err));
+    auto m = t.at("M").motion;
+    CHECK(m.stationary_melee && m.independent_weapon_facing && !m.reface_after_combat);
+    CHECK(!m.broadside && !m.stationary_ranged && !m.opponent_tracking);
+    CHECK(m.ranged_attack_radius == 24 && m.charge_radius == 9);
+    db.motionValues = {{"UnitMemberType", "M"}, {"HasRefaceAfterCombat", "1"},
+        {"AttackRadius", "11"}, {"RangedAttackRadius", "-1"}, {"ChargeRadius", "0"}};
+    CHECK(loadCombatTables(db, t, err));
+    m = t.at("M").motion;
+    CHECK(m.reface_after_combat && !m.stationary_melee && !m.independent_weapon_facing);
+    CHECK(m.ranged_attack_radius == 33 && m.charge_radius == 9);
+    db.missingColumn = "HasRefaceAfterCombat";
+    db.motionValues = {{"UnitMemberType", "M"}, {"HasLeftRightAttack", "1"},
+        {"RangedAttackRadius", "72"}, {"ChargeRadius", "12"},
+        {"HasStationaryRangedAttack", "1"}, {"HasOpponentTracking", "1"}};
+    CHECK(loadCombatTables(db, t, err));
+    m = t.at("M").motion;
+    CHECK(m.broadside && m.stationary_ranged && m.opponent_tracking && !m.stationary_melee);
+    CHECK(m.ranged_attack_radius == 72 && m.charge_radius == 12);
 }
 
 C5R_TEST(combat_tables_from_the_database) {

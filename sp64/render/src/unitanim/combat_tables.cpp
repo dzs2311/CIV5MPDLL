@@ -51,6 +51,11 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
         row.last_to_die = truthy(r[3]);
         row.ranged = truthy(r[4]) || truthy(r[5]);
     }
+    // Older replay tables omit this column.
+    rows.clear();
+    if (db.rows("ArtDefine_UnitMemberCombats", {"UnitMemberType", "HasLeftRightAttack"}, rows, &e))
+        for (const auto& r : rows)
+            if (r.size() == 2 && !r[0].null) out[r[0].text].motion.broadside = truthy(r[1]);
     // 4776: the motion columns, NULL or non-positive -> the EXE's defaults (CombatMotion; [C] the DB reader 0x4B8BF0)
     rows.clear();
     if (!db.rows("ArtDefine_UnitMemberCombats",
@@ -85,6 +90,42 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
             if (v > 0 && v < 1e6) out[r[0].text].motion.attack_radius = static_cast<float>(v);
         }
     }
+    rows.clear();
+    // 00500730: derive the initial ranged radius after reading AttackRadius.
+    for (auto& entry : out) {
+        auto& m = entry.second.motion;
+        m.ranged_attack_radius = 3.0f * m.attack_radius;
+    }
+    // Older scene tables may lack individual columns. Keep available values in that case.
+    const std::vector<std::string> motionColumns = {"UnitMemberType", "ChargeRadius", "RangedAttackRadius",
+        "HasStationaryMelee", "HasStationaryRangedAttack", "HasRefaceAfterCombat",
+        "HasIndependentWeaponFacing", "HasOpponentTracking"};
+    auto readExtra = [&](size_t first, size_t count) {
+        std::vector<std::string> cols{motionColumns.front()};
+        cols.insert(cols.end(), motionColumns.begin() + first, motionColumns.begin() + first + count);
+        rows.clear();
+        if (!db.rows("ArtDefine_UnitMemberCombats", cols, rows, &e)) return false;
+        for (const auto& r : rows) {
+            if (r.size() != cols.size() || r[0].null) continue;
+            auto& m = out[r[0].text].motion;
+            for (size_t i = 1; i < r.size(); ++i) {
+                if (r[i].null) continue;
+                const float v = static_cast<float>(std::atof(r[i].text.c_str()));
+                switch (first + i - 1) {
+                case 1: if (v > 0) m.charge_radius = v; break;
+                case 2: if (v > 0) m.ranged_attack_radius = v; break;
+                case 3: m.stationary_melee = truthy(r[i]); break;
+                case 4: m.stationary_ranged = truthy(r[i]); break;
+                case 5: m.reface_after_combat = truthy(r[i]); break;
+                case 6: m.independent_weapon_facing = truthy(r[i]); break;
+                case 7: m.opponent_tracking = truthy(r[i]); break;
+                }
+            }
+        }
+        return true;
+    };
+    if (!readExtra(1, motionColumns.size() - 1))
+        for (size_t i = 1; i < motionColumns.size(); ++i) readExtra(i, 1);
     rows.clear();
     if (!db.rows("ArtDefine_UnitMemberCombatWeapons", {"UnitMemberType", "Index", "WeaponTypeTag"}, rows, &e)) {
         err = "ArtDefine_UnitMemberCombatWeapons: " + e.what;

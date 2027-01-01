@@ -124,6 +124,11 @@ struct CombatMotion {
     int reform = 0;                  // ReformBeforeCombat (0, 1, 2)
     float altitude = 90.0f;          // 4777 (additive): AttackAltitude (default 90, M1), world units: an aircraft's flight
     float attack_radius = 8.0f;      // 0743 (additive): AttackRadius (default 8.0, M1): half of stock's melee reach
+    bool broadside = false;          // HasLeftRightAttack
+    // Member configuration from 00500730. Action selection still needs runtime evidence.
+    float charge_radius = 9.0f, ranged_attack_radius = 24.0f;
+    bool stationary_melee = false, stationary_ranged = false;
+    bool reface_after_combat = false, independent_weapon_facing = false, opponent_tracking = false;
     float shortRadius() const { return short_move_radius > 0 ? short_move_radius : move_radius; }
     float shortRate() const { return short_move_rate > 0 ? short_move_rate : move_rate; }
 };
@@ -641,6 +646,7 @@ struct FigureStep {
     int32_t code = 0;                // the action requested on entering the state (0 = keeps the current one)
     int32_t target_player = -1, target_id = -1, target_figure = -1;   // -1: none; a city target: figure -1
     uint8_t approach = 0;            // 1 run, 2 run charge (the motion is 4776's)
+    int broadside = 0;              // +1 port (A), -1 starboard (B), 0 forward
 };
 
 enum class HitResult : uint8_t { Death, OwedHit, Spent };

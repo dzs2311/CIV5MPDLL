@@ -647,6 +647,84 @@ double firstStep(const CombatResult& r, int32_t player, FigState s) {
 double firstHit(const CombatResult& r) { return r.hits.empty() ? -1 : r.hits.front().time; }
 }  // namespace
 
+C5R_TEST(broadside_ships_hold_their_tiles_even_when_defender_cannot_return_fire) {
+    for (auto flags : {kCombatRanged, kCombatDefenderRetaliates}) {
+        Clips clips;
+        auto a = placed(unit(0, 1, {ship("A", -1)}), 0, 0);
+        auto d = placed(unit(63, 2, {ship("D", -1)}), 64, 0);
+        a.members[0].motion.broadside = d.members[0].motion.broadside = true;
+        auto r = choreograph(record(0, 40, flags), a, d, clips, CombatParams{});
+        CHECK(r.status.ok() && !r.at_limit);
+        CHECK(countSteps(r, 0, FigState::Strike) > 0);
+        for (const auto& move : r.moves) CHECK(move.turn);
+        FightMotion motion;
+        CHECK(motion.build(r, a, d, {}).ok());
+        for (int i : {0, 1}) {
+            FigurePose pose;
+            CHECK(motion.pose(firstHit(r), i ? 63 : 0, i + 1, 0, pose));
+            CHECK_NEAR(pose.x, i * 64, 0.01);
+            CHECK_NEAR(std::cos(pose.yaw - yawFacing(64, 0)), 0, 0.01);
+        }
+    }
+}
+
+C5R_TEST(broadside_signed_angle_for_both_sides_without_retaliation) {
+    for (float dx : {-64.f, 0.f, 0.0001f, 64.f}) {
+        Clips clips;
+        auto a = facingWay(placed(unit(0, 1, {ship("A", -1)}), 0, 0), 0, -1);
+        auto d = facingWay(placed(unit(63, 2, {ship("D", -1)}), dx, -64), 0, -1);
+        a.members[0].motion.broadside = d.members[0].motion.broadside = true;
+        auto r = choreograph(record(0, 40, kCombatRanged), a, d, clips, CombatParams{});
+        CHECK(r.status.ok() && !r.at_limit);
+        FightMotion motion;
+        CHECK(motion.build(r, a, d, {}).ok());
+        for (int i : {0, 1}) {
+            FigurePose pose;
+            CHECK(motion.pose(firstHit(r), i ? 63 : 0, i + 1, 0, pose));
+            const int side = (i ? dx < 0 : dx == 64) ? -1 : 1;
+            const float bearing = yawFacing(i ? -dx : dx, i ? 64.f : -64.f);
+            CHECK_NEAR(std::sin(pose.yaw - bearing), side, 0.001);
+        }
+    }
+}
+
+C5R_TEST(broadside_uses_participant_direction_despite_formation_offset) {
+    Clips clips;
+    auto a = facingWay(placed(unit(0, 1, {ship("A", -1)}), 0, 0), 0, -1);
+    auto d = placed(unit(63, 2, {ship("D", -1)}), 2, -64);
+    a.members[0].motion.broadside = true;
+    a.x[0] = 4;
+    auto r = choreograph(record(0, 40, kCombatRanged), a, d, clips, CombatParams{});
+    CHECK(r.status.ok() && !r.at_limit);
+    CHECK(countSteps(r, 0, FigState::Strike) > 0);
+    for (const auto& s : r.steps)
+        if (s.player == 0 && s.state == FigState::Strike) CHECK_EQ(s.broadside, -1);
+}
+
+C5R_TEST(ship_side_and_attack_selector_agree) {
+    for (int sign : {-1, 1}) {
+        Clips clips;
+        auto a = facingWay(placed(unit(0, 1, {rifle("R", 1)}), 0, 0), 0, -1);
+        a.members[0].domain = "Sea";
+        a.members[0].motion.broadside = true;
+        auto d = placed(unit(63, 2, {soldier("S", 1)}), 128 * sign, -64);
+        auto r = choreograph(record(0, 40, kCombatRanged), a, d, clips, before5050());
+        CHECK(r.status.ok());
+        FightMotion motion;
+        CHECK(motion.build(r, a, d, {}).ok());
+        bool steered = false;
+        for (const auto& e : r.events) {
+            if (e.ev.player != 0 || e.ev.kind != EventKind::Steer) continue;
+            CHECK_EQ(e.ev.a, sign < 0 ? 1 : 0);
+            FigurePose pose;
+            CHECK(motion.pose(e.time, 0, 1, 0, pose));
+            CHECK_NEAR(pose.yaw, yawFacing(128 * sign, -64) - sign * kPi / 2, 0.01);
+            steered = true;
+        }
+        CHECK(steered);
+    }
+}
+
 C5R_TEST(a_ranged_attacker_facing_away_turns_first_with_the_run) {
     Clips clips;
     CombatParams p = before5050();   // 5050 apart (its stance is a Turn too); the default below

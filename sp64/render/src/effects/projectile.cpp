@@ -146,7 +146,7 @@ bool loadProjectileWeapons(c5m::TableSource& db, ProjectileWeaponTable& out, std
             w.has_hit_effect_scale = false;
         }
         w.hit_radius = std::max(0.0f, num(r[9], 0.0f, nullptr));
-        w.child_scale = num(r[10], 1.0f, &w.has_child_scale);
+        w.child_scale = num(r[10], kChildScaleFloor, &w.has_child_scale);
         if (w.has_child_scale && w.child_scale <= 0) w.child_scale = kChildScaleFloor;
         w.area_damage_delay = num(r[11], -1.0f, &had);
         if (had && w.area_damage_delay < 0) w.area_damage_delay = -1.0f;

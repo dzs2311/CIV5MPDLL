@@ -91,6 +91,7 @@ public:
 
 private:
     struct Fig {
+        float broadside_yaw = 0;
         int32_t player = -1, id = -1;
         uint16_t figure = 0;
         float x0 = 0, y0 = 0;        // start

@@ -69,6 +69,7 @@ const size_t kNoMove = static_cast<size_t>(-1);
 enum class Role : uint8_t { Attacker, Defender, Interceptor, Member };
 
 struct Fig {
+    int broadside = 0;
     uint16_t index = 0;
     uint32_t member = 0;
     FigState st = FigState::Look;
@@ -443,6 +444,7 @@ void Sim::step(int pi, int fi, FigState st, int32_t code, uint8_t approach) {
     s.state = st;
     s.code = code;
     s.approach = approach;
+    s.broadside = f.broadside;
     if (f.tpart >= 0) {
         const Part& T = parts_[f.tpart];
         s.target_player = T.player;
@@ -602,6 +604,39 @@ CombatStatus Sim::setup(const CombatUnitFigures& a, const CombatUnitFigures& d,
     // one-shot.
     Part& A = parts_[0];
     Part& D = parts_[1];
+    // Lock the chosen guns for the fight. Both the pose and the smoke track need the same side.
+    if (!A.air && !D.air && A.placed && D.placed) {
+        for (int pi : {0, 1}) {
+            Part& p = parts_[pi];
+            const Part& target = parts_[1 - pi];
+            if (!p.unit || p.figureless) continue;
+            // 63821C..6382C4: one normalized direction per participant, shared by its figures.
+            auto centre = [](const Part& part) {
+                if (part.centred || part.figs.empty()) return std::make_pair(part.cx, part.cy);
+                float x = 0, y = 0;
+                for (const Fig& g : part.figs) { x += g.x; y += g.y; }
+                const float n = static_cast<float>(part.figs.size());
+                return std::make_pair(x / n, y / n);
+            };
+            const auto from = centre(p), to = centre(target);
+            const float dx = to.first - from.first, dy = to.second - from.second;
+            const float len = std::sqrt(dx * dx + dy * dy);
+            int side = 1;
+            if (p.unit->has_facing && len > 0) {
+                // DX11 637229 / 63E6B0: only a strictly positive signed acos selects
+                // -pi/2. Zero cross, acos(1) and out-of-range dots take +pi/2.
+                const float fx = std::sin(p.unit->facing_yaw), fy = -std::cos(p.unit->facing_yaw);
+                const float inv = 1.f / len, tx = dx * inv, ty = dy * inv;
+                const float dot = fx * tx + fy * ty;
+                if (dot >= -1.f && dot < 1.f && fx * ty - fy * tx > 0.f) side = -1;
+            }
+            for (Fig& f : p.figs) {
+                const auto& m = p.unit->members[f.member];
+                if (!m.motion.broadside || m.domain != "Sea") continue;
+                f.broadside = side;
+            }
+        }
+    }
     const bool attackerKilled = !A.figureless && A.planned >= A.standing;
     D.owed = (interceptor_ < 0 || !attackerKilled) ? 1 : 0;
     bool one_shot = false;
@@ -1114,7 +1149,7 @@ bool Sim::turnFirst(int pi, int fi, double t) {
     if (P.role != Role::Attacker && P.role != Role::Defender) return false;
     const CombatMemberArt& m = mem(pi, f);
     const bool ranged = (in_.flags & kCombatRanged) != 0 || parts_[0].city;
-    const bool ship = P.role == Role::Attacker && m.domain == "Sea" && !p_.ships_approach;
+    const bool ship = m.domain == "Sea" && (f.broadside || (P.role == Role::Attacker && !p_.ships_approach));
     if (!ranged && !ship) return false;
     const Part& O = parts_[P.role == Role::Attacker ? 1 : 0];
     if (!O.placed) return false;
@@ -1129,7 +1164,7 @@ bool Sim::turnFirst(int pi, int fi, double t) {
         oy = static_cast<float>(sy / O.figs.size());
     }
     if (ox == f.x && oy == f.y) return false;
-    const float want = yawFacing(ox - f.x, oy - f.y);
+    const float want = yawFacing(ox - f.x, oy - f.y) + f.broadside * 1.570796327f;
     const float kTwoPi = 6.2831853f;
     const float off = std::remainder(want - P.unit->facing_yaw, kTwoPi);
     if (!(std::fabs(off) > p_.turn_threshold)) return false;
@@ -1605,9 +1640,9 @@ void Sim::look(int pi, int fi, double t) {
         // 4776: with positions, every attacking figure of a melee attack approaches, a projectile-weapon member too (the
         // EXE's fight phase puts the attacker's figures into the charge state 0xC, which moves them to their targets:
         // unit-combat-server.md "Figure motion (4776)" M3 [C]); without positions, 4775's rule (melee weapons only).
-        // 4777: a ship approaches as a land figure does (ships_approach, the default: closer to 0557 n1-n3), or strikes
+        // Broadside ships need separation to aim both batteries. Only other ships may approach or strike
         // from where it stands [I]
-        const bool ship = m.domain == "Sea" && !p_.ships_approach;
+        const bool ship = m.domain == "Sea" && (f.broadside || !p_.ships_approach);
         const bool melee = !(P.role == Role::Attacker && (in_.flags & kCombatRanged)) && !ship &&
                            (placed || (p_.unplaced_attacker_approaches && P.role == Role::Attacker) ||
                             !(weapon(pi, f, T.city) && weapon(pi, f, T.city)->projectile));
@@ -2748,6 +2783,24 @@ void buildEvents(const CombatResult& r, size_t from, std::vector<TimedEvent>& ev
         std::sort(figs.begin(), figs.end());
         te.ev.figures.all = false;
         te.ev.figures.figures = figs;
+        // SHIP_ATTACKS selects B for path 8 = 0 and A for 1. Keep the normal FSM attack request.
+        const int ec = std::get<3>(kv.first);
+        if (ec == 1100 || ec == 1140 || ec == 1160 || ec == 1180) {
+            for (uint16_t fi : figs) {
+                const auto idx = last.at(std::make_tuple(te.time, te.ev.player, te.ev.id, fi)).first;
+                const int side = r.steps[idx].broadside;
+                if (!side) continue;
+                TimedEvent steer;
+                steer.time = te.time;
+                steer.ev.player = te.ev.player;
+                steer.ev.id = te.ev.id;
+                steer.ev.kind = EventKind::Steer;
+                steer.ev.a = side > 0 ? 1 : 0;
+                steer.ev.figures.all = false;
+                steer.ev.figures.figures = {fi};
+                out.emplace_back(kv.second.first, steer);
+            }
+        }
         out.push_back(std::make_pair(kv.second.first, te));
     }
     std::stable_sort(out.begin(), out.end(), [](const std::pair<size_t, TimedEvent>& a,

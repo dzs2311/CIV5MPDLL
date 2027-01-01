@@ -148,6 +148,7 @@ Status FightMotion::build(const CombatResult& r, const CombatUnitFigures& attack
         }
         if (st.state == FigState::Dying || st.state == FigState::Removed) it->second.died = true;
         // what it faces from this step on: its target figure, or (no target) the opponent's centre (-1, -1, -1)
+        it->second.broadside_yaw = st.broadside * 1.570796327f;
         const bool faces = st.state == FigState::Approach || st.state == FigState::Charge ||
                            st.state == FigState::Ready || st.state == FigState::Strike || st.state == FigState::Wait;
         if (st.state == FigState::Dying || st.state == FigState::Removed) continue;   // falls where it stands
@@ -259,7 +260,7 @@ bool FightMotion::pose(double t, int32_t player, int32_t id, uint16_t figure, Fi
         }
     }
     if (have && (tx != out.x || ty != out.y)) {
-        out.yaw = yawFacing(tx - out.x, ty - out.y);
+        out.yaw = yawFacing(tx - out.x, ty - out.y) + f->broadside_yaw;
         return true;
     }
     // no target yet: the heading of its last move, else the opponent's direction from the start
@@ -271,7 +272,7 @@ bool FightMotion::pose(double t, int32_t player, int32_t id, uint16_t figure, Fi
     }
     if (!have) {
         if (const std::pair<float, float>* c = opponentCentre(player, id))
-            out.yaw = yawFacing(c->first - out.x, c->second - out.y);
+            out.yaw = yawFacing(c->first - out.x, c->second - out.y) + f->broadside_yaw;
         else
             out.yaw_known = false;   // 4726: keep the placement's heading
     }

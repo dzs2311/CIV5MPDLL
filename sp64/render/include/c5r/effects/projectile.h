@@ -56,7 +56,7 @@ constexpr float kDropLeadMax = 16.0f;          // a dropped bomb's lead, world u
 constexpr float kAirSpeedFactor = 1.1f;        // against a flying target the speed is at least its MoveRate x this
 constexpr float kNullSpeed = 2.0f;             // ProjectileSpeed NULL: 2.0 plots per second [L, effects-server.md 2.4:
                                                // 12 archer arrows and 11 thrown torches of stock, 2026-11-20]
-constexpr float kChildScaleFloor = 0.14f;      // ProjectileChildEffectScale 0 or below
+constexpr float kChildScaleFloor = 0.14f;      // ProjectileChildEffectScale NULL or nonpositive
 constexpr uint32_t kProjectileMarkerHash = 0xC89BA0ADu;   // the CRC of "PROJECTILE" (the marker ID; effects-server 1.1)
 
 // ---------------------------------------------------------------------------------------------- weapon rows
@@ -74,7 +74,7 @@ struct ProjectileWeapon {
     bool has_hit_effect_scale = false;   // false: NULL, 0 or below -> the firing member's own scale (hitScaleOf)
     float hit_radius = 0;        // HitRadius (below 0: 0)
     float miss_slop = 0;         // MissTargetSlopRadius (below 0: 0)
-    float child_scale = 1.0f;    // ProjectileChildEffectScale (0 or below: 0.14; NULL: 1.0 [I])
+    float child_scale = kChildScaleFloor; // EXE 004fc960 initializes +0x2c, 004fd4a0 leaves it on NULL
     bool has_child_scale = false;
     float area_damage_delay = -1.0f;   // AreaDamageDelay (below 0: -1)
     bool continuous_fire = false, wait_for_effect = false, target_ground = false, dropped = false;
