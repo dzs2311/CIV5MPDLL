@@ -202,7 +202,7 @@ std::string LowerClips(const cu::UnitInput& u)
 	return s;
 }
 
-bool RunWorkerWalk(bool on, WorkerWalk& w)
+bool RunWorkerWalk(bool on, WorkerWalk& w, bool loaded = false)
 {
 	UnitsOptions o;
 	o.positionsExe = true;
@@ -213,6 +213,8 @@ bool RunWorkerWalk(bool on, WorkerWalk& w)
 	EXPECT(h.probe->precheckPassed());
 	h.port.units = {Rec(0, 1001, 10, 2 * 10 + 2, 1, cu::kFlagVisible, 0, 100, 1)};
 	h.u->feed(BatchOf({Ev(1, SrvFeed::kUnitCreated, 0, 1001, 10, 0, 22)}));
+	if(loaded)
+		h.u->feed(BatchOf({Ev(2, SrvFeed::kUnitWork, 0, 1001, 1), Ev(3, SrvFeed::kUnitWork, 0, 1001, 1)}));
 	h.u->setDevice(g_dev);
 	Target t;
 	const c5r::heightfield::HeightGrid g = Grid();
@@ -229,6 +231,16 @@ bool RunWorkerWalk(bool on, WorkerWalk& w)
 		const BuiltFrame& bf = h.probe->lastBuilt();
 		return bf.copies[1].units.size() == 1 ? LowerClips(bf.copies[1].units[0]) : std::string("-");
 	};
+	if(loaded)
+	{
+		for(int k = 0; k < 100; ++k)
+			w.walk.push_back(frame(nullptr));
+		SrvFeed::Batch stop = BatchOf({Ev(4, SrvFeed::kUnitWork, 0, 1001, -1)});
+		frame(&stop);
+		for(int k = 0; k < 100; ++k)
+			w.after.push_back(frame(nullptr));
+		return true;
+	}
 	for(int k = 0; k < 3; ++k)
 		frame(nullptr);
 	h.port.units = {Rec(0, 1001, 10, 2 * 10 + 3, 0, cu::kFlagVisible, 0, 100, 2)};   // moved to (3, 2)
@@ -260,6 +272,17 @@ size_t FramesWith(const std::vector<std::string>& v, const char* needle)
 	for(const std::string& s : v)
 		n += s.find(needle) != std::string::npos ? 1 : 0;
 	return n;
+}
+
+bool CaseLoadedWorkerHost()
+{
+	WorkerWalk w;
+	EXPECT(RunWorkerWalk(true, w, true));
+	printf("loaded worker: %zu hammer frames, working '%s', stopped '%s'\n",
+	       FramesWith(w.walk, "hammer"), w.walk.back().c_str(), w.after.back().c_str());
+	EXPECT(FramesWith(w.walk, "hammer") > 0);
+	EXPECT(w.after.back().find("idle") != std::string::npos);
+	return true;
 }
 
 bool CaseAfterWalkWorkerHost()

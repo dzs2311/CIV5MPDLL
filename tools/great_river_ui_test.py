@@ -16,6 +16,36 @@ assert ET.parse(root/'UnitPanel.xml').find(".//*[@ID='RiverSiteButton']") is not
 for name in ('PlotHelpManager.lua','UnitList.lua'):
  check(dll.luaL_loadstring(L,(root.parent/name).read_text(encoding='utf-8-sig').encode()))
 for x in (u,v,(root.parent/'PlotMouseoverInclude.lua').read_text(encoding='utf-8-sig'),(root.parent/'TopPanel.lua').read_text(encoding='utf-8-sig')):check(dll.luaL_loadstring(L,x.encode()))
+# A replacement layout may omit the optional locate button. Exercise both
+# registration and the remote progress update with and without the overlay.
+locate=u[u.index('local function LocateRiverSite()'):u.index('function OnUnitRClicked()')]
+hide=u[u.index('if Controls.RiverSiteButton then Controls.RiverSiteButton:SetHide(true)'):u.index('local buildType = unit:GetBuildType();',u.index('if Controls.RiverSiteButton then Controls.RiverSiteButton:SetHide(true)'))]
+progress=u[u.index('local coords = " (" .. site:GetX()'):u.index('local total = math.max(1, site:GetBuildTurnsTotal')].rsplit('else',1)[0]
+for present in ('true','false'):
+ code='''
+local present='''+present+'''
+local click,hidden,tip,focused
+local button={RegisterCallback=function(_,_,f)click=f end,SetHide=function(_,v)hidden=v end,SetToolTipString=function(_,v)tip=v end}
+local Controls={RiverSiteButton=present and button or nil}
+local Mouse={eLClick=1}
+local site={GetX=function()return 45 end,GetY=function()return 58 end}
+local unit={GetOwner=function()return 0 end, GetBuildType=function(_,arg)return arg and 9 or 1 end,
+ GetPlot=function()return {GetPlotIndex=function()return 8 end}end}
+local UI={GetHeadSelectedUnit=function()return unit end,LookAt=function(t)focused=t end}
+local Game={GetActivePlayer=function()return 0 end}
+local Map={GetPlotByIndex=function(i)assert(i==9) return site end}
+local Locale={ConvertTextKey=function(k)return k end}
+local civilianUnitStr="50%"
+'''+locate+hide+progress+'''
+if present then
+ assert(hidden==false and tip:find("45, 58"))
+ click() assert(focused==site)
+else
+ assert(not click and civilianUnitStr=="50% (45, 58)")
+end
+'''
+ check(dll.luaL_loadstring(L,code.encode()))
+ check(dll.lua_pcall(L,0,0,0))
 s='''
 local marks, edges={}, {}
 function Vector4(r,g,b,a)return g end
@@ -65,7 +95,7 @@ Players={[2]={IsAlive=function()return true end,Units=function()
  local n=0
  return function() n=n+1 return list[n] end
 end}}
-run(5) loaded() assert(calls==1 and #sent==3 and not riverOrder and not next(marks) and not next(edges))
+run(5) loaded() loaded() assert(calls==0 and #sent==3 and not riverOrder and not next(marks) and not next(edges))
 Locale={ConvertTextKey=function(k,value)return value and k..value or k end}
 local site=p[0]
 local build=GameInfo.Builds[5]

@@ -284,7 +284,7 @@ class AnimFeed
 public:
 	// Builds (ID -> Type) for kind 18's argument; may be empty (then every work event is counted workUnknown).
 	void setBuilds(const std::map<int32_t, std::string>& b) { m_builds = b; }
-	// Every unit event UnitsCore::onBatch took (seq order, after the batch's table copy). Ignored until start().
+	// Every unit event UnitsCore::onBatch took (seq order, after the batch's table copy). Only active work survives startup.
 	void take(const SrvFeed::Event& e, const SrvFeed::Batch& b);
 	// Issue 4783: a batch's late combat results (UnitsCore::onBatch hands Batch::lateResults on). Applied at the next
 	// close, before the fight clock's frame: a record taken and not yet added gets the id in place; a fight the clock holds
@@ -312,7 +312,7 @@ public:
 	void setFightAfterWalk(bool on);
 	bool fightAfterWalk() const { return m_fightAfterWalk; }
 	void arrive(int32_t owner, int32_t id);
-	// The controller starts: the next close() creates every unit of the table first; events taken so far are dropped.
+	// The controller starts: the next close() creates every unit of the table first; active work follows the creates.
 	void start();
 	bool started() const { return m_started; }
 	// One drawn frame at the frame clock tMs (after UnitsCore::build). out = the frame's timeline events and step; players
@@ -420,6 +420,7 @@ private:
 	void endWalk(int64_t key);                                                        // issue 4772
 	void walkHeadings(const UnitsCore& core, c5r::unitanim::TimelineFrame& out);     // issue 4772
 	std::vector<Op> m_ops;
+	std::map<int64_t, Op> m_initialWork;
 	std::map<int64_t, int8_t> m_face;   // issue 4772: the facing the timeline gave each held unit (create, arrive, place, turn)
 	std::map<int64_t, Walk> m_walks;    // issue 4772: the open walks (mode exe)
 	// ticket 5065: the table of kinds held behind a walk (default: 17 and 18); per walking unit the ops behind its walk

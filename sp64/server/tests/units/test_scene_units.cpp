@@ -924,7 +924,7 @@ std::unique_ptr<c5m::TsvTables> TestDb(bool bad, bool noArt = false, bool noAnim
 	             {"ART_DEF_UNIT_MEMBER_U_ASSYRIAN_SIEGE_TOWER", "Idle AttackCity AttackCharge Death BombardDefend Run Fortify CombatReady"}}),
 	        &e);
 	if(!noAnimTables)
-		db->add("Builds", Tsv({{"ID", "Type", "EntityEvent"}, {"0", "BUILD_ROAD", "BUILD"}}), &e);
+		db->add("Builds", Tsv({{"ID", "Type", "EntityEvent"}, {"0", "BUILD_ROAD", "BUILD"}, {"1", "BUILD_SP_FERRY", "BUILD"}}), &e);
 	db->add("Eras", Tsv({{"ID", "Type", "ArtPrefix"}, {"0", "ERA_ANCIENT", "ANCIENT"}}), &e);
 	db->add("Civilizations", Tsv({{"ID", "Type", "ArtStyleType", "ArtStyleSuffix"}, {"5", "CIVILIZATION_POLYNESIA", "ARTSTYLE_POLYNESIAN", "_MED"}}), &e);
 	db->add("MinorCivilizations", Tsv({{"ID", "Type", "ArtStyleType", "ArtStyleSuffix"}}), &e);
@@ -2553,6 +2553,42 @@ bool CaseEmbarkedBits()
 	port.units[1].seq = 6;
 	core.onBatch(BatchOf({Ev(6, SrvFeed::kLoadBegin, 2, 0)}), 1400);
 	EXPECT(core.record(0, 1001, r) && core.embarkedRowOf(r, row, w2) && row == canoe);   // the database's override again
+	return true;
+}
+
+bool CaseInitialWork()
+{
+	for(int mode = 0; mode < 5; ++mode)
+	{
+		FakePort port;
+		port.units = {Rec(0, 1001, 7, 23, 4, cu::kFlagVisible, 0, 100, 1)};
+		port.players = {Player(0, 3, 5, 0)};
+		UnitsCore core(port, Log);
+		Lookups l = TestLookups();
+		core.setDatabase(l, nullptr);
+		AnimFeed af;
+		af.setBuilds({{0, "BUILD_ROAD"}, {1, "BUILD_SP_FERRY"}});
+		core.setAnimFeed(&af);
+		core.onBatch(BatchOf({Ev(1, SrvFeed::kUnitCreated, 0, 1001, 7, 0, 23),
+		                      Ev(2, SrvFeed::kUnitWork, 0, 1001, 0),
+		                      Ev(3, SrvFeed::kUnitWork, 0, 1001, 1),
+		                      Ev(4, SrvFeed::kUnitWork, 0, 1001, 1)}), 1000);
+		SrvFeed::Batch empty;
+		if(mode == 1) af.take(Ev(5, SrvFeed::kUnitWork, 0, 1001, -1), empty);
+		if(mode == 2) af.take(Ev(5, SrvFeed::kLoadBegin, 0, 0), empty);
+		if(mode == 3) af.take(Ev(5, SrvFeed::kUnitCreated, 0, 1001), empty);
+		if(mode == 4) af.take(Ev(5, SrvFeed::kUnitDestroyed, 0, 1001), empty);
+		BuiltFrame bf;
+		core.build(nullptr, nullptr, 1000, bf);
+		af.start();
+		ca::TimelineFrame frame;
+		std::vector<cu::PlayerInput> players;
+		af.close(core, 1000, 41, frame, players);
+		EXPECT(Kinds(frame) == (mode ? "create:1001" : "create:1001,action:1001"));
+		if(!mode) EXPECT(frame.events[1].action == ca::ActionKind::Work && frame.events[1].argument == "BUILD_SP_FERRY");
+		af.close(core, 1100, 42, frame, players);
+		EXPECT(frame.events.empty());
+	}
 	return true;
 }
 
@@ -4581,6 +4617,7 @@ const Case kCases[] = {
     {"reflection_matrix_missing", CaseReflectionMatrixMissing, true},
     {"mask_pass", CaseMaskPass, true},   // ticket 4785
     {"water_reflection_target", CaseWaterReflectionTarget, true},
+    {"initial_work", CaseInitialWork, false},
     {"anim_mapping", CaseAnimMapping, false},          // issue 4456
     {"anim_embark_facing7", CaseAnimEmbarkFacing7, false},   // issue 4739
     {"anim_record_kept", CaseAnimRecordKept, false},
@@ -4659,6 +4696,7 @@ const Case kCases[] = {
                                                                              // below a later combat's seq (the owner's watchdog)
     {"walkopen_later_combat_first_off", CaseWalkOpenLaterCombatFirstOff, false},   // ticket 0742: fight after walk off
     {"afterwalk_feed", CaseAfterWalkFeed, false},               // ticket 5065: work / fortify wait behind an open walk
+    {"loaded_worker_host", CaseLoadedWorkerHost, true},
     {"afterwalk_worker_host", CaseAfterWalkWorkerHost, true},   // ticket 5065: the worker runs, then digs (product path)
 };
 

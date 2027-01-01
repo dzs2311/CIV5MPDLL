@@ -51,8 +51,6 @@ float WalkOffsetDeg(int facing, float dx, float dy)
 // ---- AnimFeed -------------------------------------------------------------------------------------------------------
 void AnimFeed::take(const SrvFeed::Event& e, const SrvFeed::Batch& b)
 {
-	if(!m_started)
-		return;
 	Op o;
 	o.kind = e.kind;
 	o.owner = e.a[0];
@@ -60,6 +58,21 @@ void AnimFeed::take(const SrvFeed::Event& e, const SrvFeed::Batch& b)
 	o.a2 = e.a[2];
 	o.a3 = e.a[3];
 	o.seq = e.seq;   // issue 4774
+	// setupGraphical can precede the first drawn frame. Preserve the latest
+	// active job only, never a history of hammer events or a stale unit ID.
+	if(!m_started)
+	{
+		if(e.kind == SrvFeed::kLoadBegin)
+			m_initialWork.clear();
+		else if(e.kind == SrvFeed::kUnitWork && o.a2 >= 0)
+			m_initialWork[UnitKeyOf(o.owner, o.id)] = o;
+		else if(e.kind == SrvFeed::kUnitWork || e.kind == SrvFeed::kUnitCreated ||
+		        e.kind == SrvFeed::kUnitDestroyed || e.kind == SrvFeed::kUnitDestroyedInCombat ||
+		        e.kind == SrvFeed::kUnitEmbark || e.kind == SrvFeed::kUnitMoved ||
+		        e.kind == SrvFeed::kUnitTeleported || e.kind == SrvFeed::kUnitResetAnimationState)
+			m_initialWork.erase(UnitKeyOf(o.owner, o.id));
+		return;
+	}
 	m_lastTakenSeq = e.seq;
 	if(e.kind == SrvFeed::kUnitMoved && e.a[2] >= 0 && (size_t)e.a[2] < b.paths.size())
 	{
@@ -107,6 +120,9 @@ void AnimFeed::start()
 	m_started = true;
 	m_startPending = true;
 	m_ops.clear();
+	for(const auto& entry : m_initialWork)
+		m_ops.push_back(entry.second);
+	m_initialWork.clear();
 	m_combats.clear();   // issue 4774
 	m_late.clear();      // issue 4783
 	m_unformed.clear();  // issue 4739: the start's creates try every unit again
