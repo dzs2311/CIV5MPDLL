@@ -2654,7 +2654,8 @@ CvPlot* CvPlayer::addFreeUnit(UnitTypes eUnit, UnitAITypes eUnitAI)
 							}
 							else {
 #endif
-								if (pLoopPlot != NULL && pLoopPlot->getArea() == pStartingPlot->getArea())
+								if (pLoopPlot != NULL && pLoopPlot->getArea() == pStartingPlot->getArea() &&
+									!pLoopPlot->isEmbarkationWater()) // Great Rivers share the bank's land area
 								{
 									if (!pLoopPlot->isImpassable() && !pLoopPlot->isMountain())
 									{
@@ -2692,8 +2693,9 @@ CvPlot* CvPlayer::addFreeUnit(UnitTypes eUnit, UnitAITypes eUnitAI)
 		if (pNewUnit == NULL)
 			return NULL;
 
-		// Don't stack any units
-		if(pBestPlot->getNumUnits() > 1)
+		// Also validate the fallback used by AI players and crowded starts.
+		if(pBestPlot->getNumUnits() > 1 ||
+			(pNewUnit->getDomainType() == DOMAIN_LAND && pBestPlot->isBigRiver() && !pBestPlot->isValidDomainForLocation(*pNewUnit)))
 		{
 			if (!pNewUnit->jumpToNearestValidPlot())
 			{
@@ -8914,8 +8916,14 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 		if(eUnit != NO_UNIT)
 		{
 			CvUnit* pNewUnit = initUnit(eUnit, pPlot->getX(), pPlot->getY());
+			// A reward of a different stacking class can still need relocation.
+			if(pNewUnit && pNewUnit->getDomainType() == DOMAIN_LAND && pPlot->isBigRiver() && !pPlot->isValidDomainForLocation(*pNewUnit))
+			{
+				if(!pNewUnit->jumpToNearestValidPlot())
+					pNewUnit->kill(false);
+			}
 			// see if there is an open spot to put him - no over-stacking allowed!
-			if(pNewUnit && pUnit && pUnit->AreUnitsOfSameType(*pNewUnit))  // pUnit isn't in this plot yet (if it even exists) so we can't check on if we are over-stacked directly
+			else if(pNewUnit && pUnit && pUnit->AreUnitsOfSameType(*pNewUnit))  // pUnit isn't in this plot yet (if it even exists) so we can't check on if we are over-stacked directly
 			{
 				pBestPlot = NULL;
 				iBestValue = INT_MAX;
@@ -9003,7 +9011,8 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 
 						if(pLoopPlot != NULL)
 						{
-							if(pLoopPlot->getArea() == pPlot->getArea())
+							if(pLoopPlot->getArea() == pPlot->getArea() &&
+								!(pLoopPlot->isBigRiver() && !pLoopPlot->IsAllowsWalkWater() && GC.getUnitInfo(eUnit)->GetDomainType() == DOMAIN_LAND))
 							{
 								if(!(pLoopPlot->isImpassable()) && !pLoopPlot->isMountain() && !(pLoopPlot->getPlotCity()))
 								{
@@ -14449,7 +14458,7 @@ void CvPlayer::DoUprising()
 				continue;
 
 			// Can't be water
-			if(pPlot->isWater())
+			if(pPlot->isEmbarkationWater())
 				continue;
 
 			// Can't be ANOTHER city

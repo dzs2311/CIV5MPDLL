@@ -428,7 +428,7 @@ void CvBarbarians::DoCamps()
 				pLoopPlot = kMap.plotByIndex(iPlotIndex);
 
 				// Plot must be valid (not Water, nonvisible)
-				if(!pLoopPlot->isWater())
+				if(!pLoopPlot->isWater() && !pLoopPlot->isBigRiver())
 				{
 					if(!pLoopPlot->isImpassable() && !pLoopPlot->isMountain())
 					{
@@ -875,7 +875,9 @@ void CvBarbarians::DoSpawnBarbarianUnit(CvPlot* pPlot, bool bIgnoreMaxBarbarians
 							if(!pLoopPlot->isLake())
 							{
 								// Water Tiles are only valid when the Barbs have the proper Tech
-								if(!pLoopPlot->isWater() || bCanSpawnBoats)
+								// The area-based unit picker treats Great Rivers as land.
+								if((!pLoopPlot->isWater() || bCanSpawnBoats) &&
+									(!pLoopPlot->isBigRiver() || pLoopPlot->IsAllowsWalkWater()))
 								{
 									m_aeValidBarbSpawnDirections.push_back(eDirection);
 								}
