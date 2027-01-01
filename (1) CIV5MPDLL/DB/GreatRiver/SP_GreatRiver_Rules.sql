@@ -44,3 +44,19 @@ alter table UnitPromotions add IgnoreRiverFerryStop boolean not null default 0;
 alter table UnitPromotions add RiverBankAttack integer not null default 0;
 alter table UnitPromotions add RiverBankDefense integer not null default 0;
 -- For combat on the channel use UnitPromotions_Features.Attack and Defense.
+
+-- Great River AI and map generation. Override with UPDATE after this file.
+INSERT OR IGNORE INTO Defines (Name, Value) VALUES
+ ('SPGR_AI_UPGRADE_PERCENT', 50),
+ ('SPGR_AI_FERRY_BENEFIT', 10),
+ ('SPGR_MAP_SMALL_BELOW', 2400),
+ ('SPGR_MAP_SMALL_MIN_AREA', 80),
+ ('SPGR_MAP_MIN_AREA', 180),
+ ('SPGR_MAP_SMALL_MIN_LENGTH', 4),
+ ('SPGR_MAP_MIN_LENGTH', 6),
+ ('SPGR_MAP_SMALL_MAX_LENGTH', 8),
+ ('SPGR_MAP_MAX_LENGTH', 12),
+ ('SPGR_MAP_LARGE_AREA_FACTOR', 3),
+ ('SPGR_MAP_AREA_QUOTA', 3),
+ ('SPGR_MAP_LARGE_AREA_QUOTA', 4),
+ ('SPGR_MAP_MIN_OUTLET_WATER', 8);

@@ -844,7 +844,11 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 				order.m_sY = pPlot->getY();
 				order.m_sMoveTurnsAway = iMoveTurnsAway;
 				int weight = repair ? GC.getBUILDER_TASKING_BASELINE_REPAIR() : GC.getBUILDER_TASKING_BASELINE_BUILD_ROUTES();
-				if(!planned && !repair && !gap) weight /= 2;
+				if(!planned && !repair && !gap)
+				{
+					const int percent = GC.getDefineINT("SPGR_AI_UPGRADE_PERCENT", false);
+					weight = (int)((long long)weight * (percent > 0 ? min(percent, 100) : 50) / 100);
+				}
 				weight = GetBuildCostWeight(weight / (iMoveTurnsAway + 1), pPlot, build);
 				weight += GetBuildTimeWeight(pUnit, pPlot, build, false, iMoveTurnsAway);
 				// Value a planned span like the roads leading to it. A working ferry
@@ -853,7 +857,10 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 				{
 					int benefit = planned ? pPlot->GetBuilderAIScratchPadValue() : 1;
 					if(pPlot->hasGreatRiverFerry() && (gap || pPlot->hasRiverRoadAccess()))
-						benefit = max(benefit, 10);
+					{
+						const int floorValue = GC.getDefineINT("SPGR_AI_FERRY_BENEFIT", false);
+						benefit = max(benefit, (floorValue > 0 ? floorValue : 10));
+					}
 					if(benefit > 1 && weight > 0)
 						weight = weight > 0x7FFFFF / benefit ? 0x7FFFFF : weight * benefit;
 				}
