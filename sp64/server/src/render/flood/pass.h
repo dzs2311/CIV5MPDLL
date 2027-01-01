@@ -84,10 +84,11 @@ Texture2D gentle:register(t0);
 Texture2D rough:register(t1);
 Texture2D reflected:register(t2);
 SamplerState wrapWave:register(s0);
-struct V{float4 pos:SV_Position;float4 data:TEXCOORD0;float3 mask:TEXCOORD1;};
-V vs(float4 p:POSITION,float3 mask:TEXCOORD0){
+struct V{float4 pos:SV_Position;float4 data:TEXCOORD0;float4 mask:TEXCOORD1;};
+V vs(float4 p:POSITION,float4 mask:TEXCOORD0){
  V o;
- float z=lerp(params.x+params.y,river.z,smoothstep(0,6,mask.y));
+ mask.w=style.y>.5?mask.w:params.y;
+ float z=lerp(params.x+mask.w,river.z,smoothstep(0,6,mask.y));
  o.pos=mul(mul(float4(p.xy,z+.045,1),view),proj);
  o.data=p;o.mask=mask;
  return o;
@@ -103,7 +104,7 @@ float noise(float2 p){
  return lerp(lerp(hash2(i),hash2(i+float2(1,0)),u.x),
              lerp(hash2(i+float2(0,1)),hash2(i+1),u.x),u.y);
 }
-V groundVS(float4 p:POSITION,float3 mask:TEXCOORD0){
+V groundVS(float4 p:POSITION,float4 mask:TEXCOORD0){
  V o;
  o.pos=mul(mul(float4(p.xy,params.x+p.z+.115,1),view),proj);
  o.data=p;o.mask=mask;
@@ -136,8 +137,8 @@ float4 ps(V v):SV_Target{
  float2 p=v.data.xy;
  float2 q=float2(dot(p,river.xy),dot(p,float2(-river.y,river.x)));
  float time=params.w;
- float depth=params.y-v.data.z;
- float front=params.y-v.data.w;
+ float depth=v.mask.w-v.data.z;
+ float front=v.mask.w-v.data.w;
  float2 stream=q-float2(2.45*time,0);
  float eddy=noise(p*.076);
  float silt=noise(stream*float2(.037,.095)+eddy*1.35);
@@ -155,12 +156,12 @@ float4 ps(V v):SV_Target{
  float2 uv2=(crossed-float2(1.58,-.45)*time+drift*1.8)/float2(76,28);
  float2 swell=gentle.Sample(wrapWave,uv).rg-.5;
  float2 ripple=rough.Sample(wrapWave,uv2).rg-.5;
- float2 localSlope=swell*2.1+float2(.8*ripple.x-.6*ripple.y,.6*ripple.x+.8*ripple.y)*(.44+.24*smoothstep(.3,1.8,params.y));
+ float2 localSlope=swell*2.1+float2(.8*ripple.x-.6*ripple.y,.6*ripple.x+.8*ripple.y)*(.44+.24*smoothstep(.3,1.8,v.mask.w));
  float chop=noise(stream*.38+drift);
  if(origin.w<.5) localSlope=float2(chop-.5,noise(uv2*8)-.5)*.14;
  float2 slope=river.xy*localSlope.x+float2(-river.y,river.x)*localSlope.y;
  float3 N=normalize(float3(-slope,1));
- float3 V=normalize(eye.xyz-float3(p,params.x+params.y)+float3(0,0,.001));
+ float3 V=normalize(eye.xyz-float3(p,params.x+v.mask.w)+float3(0,0,.001));
  float3 R=reflect(-V,N);
  float facing=saturate(dot(N,V));
  float fresnel=.028+.36*pow(1-facing,4);
@@ -174,7 +175,7 @@ float4 ps(V v):SV_Target{
  float sun=saturate(dot(R,light));
  float glint=.055*pow(sun,10)+.092*pow(sun,62);
  // Stain builds as the water rises. Keep the deep channel readable at low stages.
- float stage=smoothstep(0,1.15,params.y);
+ float stage=smoothstep(0,1.15,v.mask.w);
  float mud=params.z*(.51+.49*stage)*(1-.52*sea);
  float thick=1-exp2(-max(depth,0)*(.94+4.6*mud));
  float3 clearWater=lerp(float3(.115,.30,.32),float3(.064,.179,.218),thick);
@@ -186,15 +187,15 @@ float4 ps(V v):SV_Target{
  water=lerp(water,scene.rgb,.115*valid*saturate(scene.a));
  // The lab radius is not a physical bank. Dissolve the outer ring rather
  // than drawing a bright foam arc where the preview stops.
- float radial=saturate((params.y+.76*10.4)/10.4);
+ float radial=saturate((v.mask.w+.76*10.4)/10.4);
  float remaining=radial-length(p-origin.xy)*origin.z;
  float boundary=smoothstep(0,.055+.095*sea,remaining+.022*(eddy-.6));
  fade*=boundary;
  float foam=(1-smoothstep(.035,.18,rim+.065*(chop-.5)))*(1-sea)*boundary;
  foam*=smoothstep(.22,.74,chop*.65+eddy*.35);
  float alpha=fade*wet*(.29+.695*thick)*(1-.43*sea);
- alpha*=lerp(.55,1,smoothstep(.0,.77,params.y));
- alpha*=lerp(v.mask.z,1,smoothstep(.43,.95,params.y));
+ alpha*=lerp(.55,1,smoothstep(.0,.77,v.mask.w));
+ alpha*=lerp(v.mask.z,1,smoothstep(.43,.95,v.mask.w));
  if(style.x>.5){
    // Two sediment scales follow the stream, with clearer water at the moving rim.
    float ribbon=noise(stream*float2(.056,.22)+drift*2.8+silt*1.2);
@@ -212,6 +213,7 @@ float4 ps(V v):SV_Target{
    foam+=.27*broken*(1-sea)*boundary*(1-smoothstep(.025,.145,abs(rim-.21+.09*eddy)));
    alpha*=lerp(.79,1,smoothstep(.0,.37,rim));
  }
+ if(style.y>.5) alpha*=smoothstep(.015,.21,v.mask.w);
  clip(alpha-.024);
  return float4(lerp(water,float3(.94,.91,.77),foam*.61),alpha);
 }
@@ -239,10 +241,13 @@ struct Pass {
   ComPtr<ID3D11DepthStencilState> groundDepth;
   struct Reach {
     Drawdown history;
-    UINT start = 0, count = 0;
+
     std::vector<std::pair<int, float>> plots;
   };
   std::vector<Reach> reaches;
+  std::vector<Sample> surface;
+  std::vector<std::pair<int, int>> channel;
+  int lastTick = -1, lastPeak = 0, coverage = 0;
   std::vector<unsigned char> counted;
   unsigned serial = 0;
   Request key;
@@ -271,7 +276,7 @@ struct Pass {
     D3D11_INPUT_ELEMENT_DESC input[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,
          D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,
          UINT(offsetof(Sample, edge)), D3D11_INPUT_PER_VERTEX_DATA, 0}};
     D3D11_BUFFER_DESC cb = {};
     cb.ByteWidth = sizeof(Frame);
@@ -393,6 +398,8 @@ struct Pass {
       a.offshore = a.ground + level < grid.waterZ ? 1.f : 0.f;
       a.threshold = 1000;
     }
+    channel.clear();
+    lastTick = -1;
     WaveRoute route;
     if (r.tick >= 0)
       route.trace(*path, anchor, float(radius));
@@ -401,8 +408,12 @@ struct Pass {
         continue;
       int i = int(std::lround((b.centre.x - xy[0] + radius) * .5f)),
           j = int(std::lround((b.centre.y - xy[1] + radius) * .5f));
-      if (i >= 0 && j >= 0 && i < side && j < side)
+      if (i >= 0 && j >= 0 && i < side && j < side) {
         seeds.push_back(j * side + i);
+        if (r.tick >= 0)
+          channel.emplace_back(seeds.back(),
+                               int(route.band(b.centre.x, b.centre.y)));
+      }
     }
     propagate(cells, side, seeds);
     finishSurface(cells, side);
@@ -435,13 +446,10 @@ struct Pass {
         }
     }
     std::vector<UINT> triangles;
-    const size_t bands = r.tick < 0 ? 1 : WaveRoute::bands;
-    std::vector<std::vector<UINT>> groups(bands);
-    std::vector<std::vector<float>> first(
-        bands, std::vector<float>(states.size(), 1000));
+    std::vector<float> first(states.size(), 1000);
     counted.resize(states.size());
     reaches.clear();
-    reaches.resize(bands);
+    reaches.resize(r.tick < 0 ? 1 : WaveRoute::bands);
     for (int k = 0; k < side * side; ++k) {
       auto &a = cells[k];
       if (a.plot < 0 || a.threshold > 2.5f)
@@ -449,26 +457,19 @@ struct Pass {
       float dx = a.x - xy[0], dy = a.y - xy[1];
       a.threshold = (std::max)(
           a.threshold, (std::sqrt(dx * dx + dy * dy) / radius - .76f) * 10.4f);
-      size_t band = r.tick < 0 ? 0 : route.band(a.x, a.y);
-      if (!a.offshore && a.edge > 2)
-        first[band][a.plot] = (std::min)(first[band][a.plot], a.threshold);
+      if (r.tick < 0 && !a.offshore && a.edge > 2)
+        first[a.plot] = (std::min)(first[a.plot], a.threshold);
       if (k % side == 0 || k < side)
         continue;
       if (cells[k - 1].threshold > 2.5f || cells[k - side].threshold > 2.5f ||
           cells[k - side - 1].threshold > 2.5f)
         continue;
       for (int v : {k - side - 1, k - side, k, k, k - 1, k - side - 1})
-        groups[band].push_back(UINT(v));
+        triangles.push_back(UINT(v));
     }
-    for (size_t i = 0; i < bands; ++i) {
-      auto &part = reaches[i];
-      part.start = UINT(triangles.size());
-      part.count = UINT(groups[i].size());
-      triangles.insert(triangles.end(), groups[i].begin(), groups[i].end());
-      for (size_t j = 0; j < states.size(); ++j)
-        if (first[i][j] <= 2.5f)
-          part.plots.emplace_back(int(j), first[i][j]);
-    }
+    for (size_t j = 0; j < first.size(); ++j)
+      if (first[j] <= 2.5f)
+        reaches[0].plots.emplace_back(int(j), first[j]);
     if (triangles.empty())
       return false;
     auto upload = [&](const void *ptr, UINT bytes, UINT flags,
@@ -476,14 +477,17 @@ struct Pass {
       D3D11_BUFFER_DESC d = {};
       d.BindFlags = flags;
       d.ByteWidth = bytes;
-      d.Usage = D3D11_USAGE_IMMUTABLE;
+      d.Usage = r.tick >= 0 && flags == D3D11_BIND_VERTEX_BUFFER
+                    ? D3D11_USAGE_DEFAULT
+                    : D3D11_USAGE_IMMUTABLE;
       D3D11_SUBRESOURCE_DATA data = {};
       data.pSysMem = ptr;
       return SUCCEEDED(
           dev->CreateBuffer(&d, &data, dest.ReleaseAndGetAddressOf()));
     };
     indices = UINT(triangles.size());
-    return upload(cells.data(), UINT(cells.size() * sizeof(Sample)),
+    surface = std::move(cells);
+    return upload(surface.data(), UINT(surface.size() * sizeof(Sample)),
                   D3D11_BIND_VERTEX_BUFFER, vb) &&
            upload(triangles.data(), indices * 4, D3D11_BIND_INDEX_BUFFER, ib);
   }
@@ -540,15 +544,40 @@ struct Pass {
     ID3D11ShaderResourceView *views[] = {art.smooth, art.rough, art.reflection};
     rec->PSSetShaderResources(0, 3, views);
     rec->PSSetSamplers(0, 1, sampler.GetAddressOf());
+    if (r.tick >= 0 && (lastTick != r.tick || lastPeak != r.peak)) {
+      std::vector<std::pair<int, int>> sources;
+      sources.reserve(channel.size());
+      for (auto seed : channel)
+        sources.emplace_back(seed.first,
+                             WaveRoute::height(r.tick, r.peak, seed.second));
+      // A lateral front should not outrun the rising main stem at small radii.
+      int radiusSteps = r.radius * 32;
+      int loss = (std::max)(2, (r.peak + radiusSteps - 1) / radiusSteps);
+      spreadCrest(surface, radiusSteps * 2 + 1, sources, loss);
+      std::fill(counted.begin(), counted.end(), 0);
+      coverage = 0;
+      for (const auto &c : surface)
+        if (c.plot >= 0 && c.stage > .025f && c.stage > c.threshold + .025f &&
+            !c.offshore && c.edge > 2 && !counted[c.plot]) {
+          counted[c.plot] = 1;
+          ++coverage;
+        }
+      rec->UpdateSubresource(vb.Get(), 0, nullptr, surface.data(), 0, 0);
+      lastTick = r.tick;
+      lastPeak = r.peak;
+    }
     std::fill(counted.begin(), counted.end(), 0);
     int total = 0;
     bool drawn = false;
     for (size_t n = 0; n < reaches.size(); ++n) {
       auto &part = reaches[n];
-      if (!part.count)
-        continue;
+
       int height = r.tick < 0 ? r.rise : WaveRoute::height(r.tick, r.peak, n);
       bool wet = part.history.sample(height, now, f.moisture);
+      if (r.tick >= 0) {
+        drawn |= wet || height > 0;
+        continue;
+      }
       if (!height && !wet)
         continue;
       drawn = true;
@@ -574,14 +603,20 @@ struct Pass {
         rec->OMSetDepthStencilState(groundDepth.Get(), 0);
         rec->VSSetShader(groundVS.Get(), nullptr, 0);
         rec->PSSetShader(groundPS.Get(), nullptr, 0);
-        rec->DrawIndexed(part.count, part.start, 0);
+        rec->DrawIndexed(indices, 0, 0);
       }
       if (height) {
         rec->OMSetDepthStencilState(depth.Get(), 0);
         rec->VSSetShader(vs.Get(), nullptr, 0);
         rec->PSSetShader(ps.Get(), nullptr, 0);
-        rec->DrawIndexed(part.count, part.start, 0);
+        rec->DrawIndexed(indices, 0, 0);
       }
+    }
+    if (r.tick >= 0) {
+      total = coverage;
+      f.style[1] = 1.f;
+      rec->UpdateSubresource(constants.Get(), 0, nullptr, &f, 0, 0);
+      rec->DrawIndexed(indices, 0, 0);
     }
     ComPtr<ID3D11CommandList> cmd;
     if (FAILED(rec->FinishCommandList(FALSE, &cmd))) {

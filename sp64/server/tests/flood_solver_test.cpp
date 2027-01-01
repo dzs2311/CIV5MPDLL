@@ -5,8 +5,38 @@
 #include <cstdio>
 int main() {
   using namespace floodlab;
+  // Dry ridge, overtopping, drawdown, fog and one-way discharge.
+  std::vector<Sample> plain(81, Sample{0, 0, .1f, .1f, 0});
+  for (int y = 0; y < 9; ++y)
+    plain[y * 9 + 4].ground = 1.1f;
+  spreadCrest(plain, 9, {{37, 100}});
+  assert(plain[37].stage > plain[38].stage &&
+         plain[38].stage > plain[39].stage);
+  assert(plain[41].stage == 0 && plain[44].stage == 0);
+  spreadCrest(plain, 9, {{37, 160}});
+  assert(plain[41].stage > 1.1f && plain[44].stage < plain[41].stage);
+  spreadCrest(plain, 9, {{37, 90}});
+  assert(plain[41].stage == 0);
+  for (int y = 0; y < 9; ++y)
+    plain[y * 9 + 4].plot = -1;
+  spreadCrest(plain, 9, {{37, 200}});
+  assert(plain[41].stage == 0);
+  for (int y = 0; y < 9; ++y) {
+    plain[y * 9 + 4].plot = 0;
+    plain[y * 9 + 4].offshore = 1;
+  }
+  spreadCrest(plain, 9, {{37, 200}});
+  assert(plain[40].stage > 0 && plain[41].stage == 0);
+  spreadCrest(plain, 9, {});
+  for (const auto &cell : plain)
+    assert(cell.stage == 0);
+  plain[1].plot = plain[9].plot = -1;
+  spreadCrest(plain, 9, {{0, 200}});
+  assert(plain[10].stage == 0);
   struct Section {
-    struct { float x, y; } centre;
+    struct {
+      float x, y;
+    } centre;
   };
   const std::vector<Section> bend = {
       {{0, 0}}, {{60, 0}}, {{60, 40}}, {{60, 80}}, {{0, 80}}};

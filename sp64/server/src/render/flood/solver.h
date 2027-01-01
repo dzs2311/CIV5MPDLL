@@ -7,8 +7,63 @@ namespace floodlab {
 struct Sample {
   float x, y, ground, threshold;
   int plot;
-  float edge = 0, offshore = 0, join = 1;
+  float edge = 0, offshore = 0, join = 1, stage = 0;
 };
+// Rebuild the connected water surface from active channel samples. Each
+// step loses head, so distant floodplain cells cannot inherit a crest through
+// a dry saddle. Offshore samples can receive sediment but never feed land.
+inline void spreadCrest(std::vector<Sample> &cells, int side,
+                        const std::vector<std::pair<int, int>> &sources,
+                        int loss = 2) {
+  loss = (std::max)(1, loss);
+  std::vector<int> buckets[251];
+  for (auto &c : cells)
+    c.stage = 0;
+  auto offer = [&](int i, int cm) {
+    auto &c = cells[i];
+    float head = .01f * cm;
+    if (cm <= 0 || cm > 250 || c.plot < 0 || head <= c.stage ||
+        head <= c.threshold || head <= c.ground)
+      return;
+    c.stage = head;
+    buckets[cm].push_back(i);
+  };
+  for (auto source : sources)
+    if (!cells[source.first].offshore)
+      offer(source.first, source.second);
+  for (int cm = 250; cm > 0; --cm) {
+    for (int i : buckets[cm]) {
+      const auto &a = cells[i];
+      if (a.stage > cm * .01f)
+        continue;
+      auto open = [&](int j, int head) {
+        const auto &c = cells[j];
+        return c.plot >= 0 && (c.offshore || !a.offshore) &&
+               head * .01f > (std::max)(c.ground, c.threshold);
+      };
+      for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+          if (!dx && !dy)
+            continue;
+          int j = i + dy * side + dx;
+          if (j < 0 || j >= side * side || std::abs(i % side - j % side) > 1)
+            continue;
+          const auto &b = cells[j];
+          if (a.offshore && !b.offshore)
+            continue;
+          int step = b.offshore ? (std::max)(3, loss) : loss;
+          if (dx && dy) {
+            // A diagonal must have a passable corner. Do not leak across a
+            // one-cell dyke or let offshore silt turn back onto land.
+            step = (step * 141 + 50) / 100;
+            if (!open(i + dx, cm - step) || !open(i + dy * side, cm - step))
+              continue;
+          }
+          offer(j, cm - step);
+        }
+    }
+  }
+}
 // Threshold is in world-height units relative to the chosen river section.
 // Only connected cells are reached. Delay on level terrain gives the front a
 // finite speed.
