@@ -8917,6 +8917,14 @@ void CvCity::processBuilding(BuildingTypes eBuilding, int iChange, bool bFirst, 
 		ChangeNumBuildingClassActive(eBuildingClass, iChange);
 	}
 
+	// Keep harbor changes visible before the next turn's connection pass.
+	if(iChange && pBuildingInfo->AllowsWaterRoutes() && GC.getGame().isFinalInitialized()
+		&& !m_bUpdatingCorruption && owningPlayer.getNumCities() > 1)
+	{
+		owningPlayer.GetCityConnections()->Update();
+		owningPlayer.GetTreasury()->DoUpdateCityConnectionGold();
+	}
+
 	UpdateReligion(GetCityReligions()->GetReligiousMajority());
 
 	// Skip during building transfer; called once at end of acquireCity
@@ -19711,6 +19719,16 @@ void CvCity::pushOrder(OrderTypes eOrder, int iData1, int iData2, bool bSave, bo
 
 
 //	--------------------------------------------------------------------------------
+// A full river port keeps its order until there is space. Permanent loss of
+// eligibility is handled by the normal canContinueProduction queue cleanup.
+static bool RiverLaunchBlocked(const CvCity& city, UnitTypes unit)
+{
+	const CvUnitEntry* info = GC.getUnitInfo(unit);
+	return info && info->GetDomainType() == DOMAIN_SEA &&
+		city.plot()->isGreatRiverPortBank(info->GetMinAreaSize()) &&
+		!city.GetUnitProductionPlot(unit);
+}
+
 void CvCity::popOrder(int iNum, bool bFinish, bool bChoose)
 {
 	VALIDATE_OBJECT
@@ -19756,6 +19774,10 @@ void CvCity::popOrder(int iNum, bool bFinish, bool bChoose)
 	{
 		return;
 	}
+
+	if(bFinish && pOrderNode->eOrderType == ORDER_TRAIN &&
+		RiverLaunchBlocked(*this, (UnitTypes)pOrderNode->iData1))
+		return;
 
 	if(bFinish)
 	{
@@ -20976,8 +20998,35 @@ CvPlot* CvCity::GetUnitProductionPlot(UnitTypes eUnit, bool bCheckSpace) const
 		return NULL;
 
 	CvPlot* pCity = plot();
-	if(pUnit->GetDomainType() != DOMAIN_SEA || pCity->isWater() || pCity->isCoastalLand(pUnit->GetMinAreaSize()))
+	if(pUnit->GetDomainType() != DOMAIN_SEA || pCity->isWater())
 		return pCity;
+
+	const int minimum = pUnit->GetMinAreaSize();
+	if(pCity->isCoastalLand(minimum))
+	{
+		if(!bCheckSpace || !pCity->isGreatRiverPortBank(minimum) || CanPlaceUnitOnPlot(eUnit, pCity))
+			return pCity;
+
+		// Stable order on all peers. Prefer a navigable channel, then adjacent
+		// shallow sea. Never deploy into foreign territory, ice or a lake.
+		for(int pass = 0; pass < 2; ++pass)
+		{
+			for(int d = 0; d < NUM_DIRECTION_TYPES; ++d)
+			{
+				CvPlot* adj = plotDirection(getX(), getY(), (DirectionTypes)d);
+				if(!adj || (adj->getOwner() != NO_PLAYER && adj->getOwner() != getOwner()) ||
+					adj->isImpassable() || adj->getFeatureType() == FEATURE_ICE || adj->isCity())
+					continue;
+				if(pass == 0 ? !adj->isGreatRiverSeaway(minimum) :
+					(!adj->isWater() || !adj->isShallowWater() || adj->isLake() ||
+					 !adj->area() || adj->area()->getNumTiles() < minimum))
+					continue;
+				if(!adj->IsActualEnemyUnit(getOwner(), false) && CanPlaceUnitOnPlot(eUnit, adj))
+					return adj;
+			}
+		}
+		return NULL;
+	}
 
 	// Naval ports extend military shipbuilding only, never trade routes or civilian units.
 	if(pUnit->IsTrade() || (pUnit->GetCombat() <= 0 && pUnit->GetRangedCombat() <= 0))
@@ -22276,14 +22325,24 @@ void CvCity::doProduction(bool bAllowNoProduction)
 			}
 		}
 
-		// notice: To avoid product duplicated, we only count the difference production once.
-		changeProductionTimes100(iProductionCount == 0 ? getCurrentProductionDifferenceTimes100(false, true) : getOverflowProductionTimes100());
+		// A completed ship waiting for a berth must not bank extra overflow.
+		const bool riverShip = isProductionUnit() &&
+			GC.getUnitInfo(getProductionUnit())->GetDomainType() == DOMAIN_SEA &&
+			plot()->isGreatRiverPortBank(GC.getUnitInfo(getProductionUnit())->GetMinAreaSize());
+		if(!riverShip || getProduction() < getProductionNeeded())
+		{
+			// notice: To avoid product duplicated, we only count the difference production once.
+			changeProductionTimes100(iProductionCount == 0 ? getCurrentProductionDifferenceTimes100(false, true) : getOverflowProductionTimes100());
 
 #if defined(MOD_PROCESS_STOCKPILE)
-		if (!(MOD_PROCESS_STOCKPILE && isProductionProcess()))
+			if (!(MOD_PROCESS_STOCKPILE && isProductionProcess()))
 #endif
-			setOverflowProduction(0);
-		setFeatureProduction(0);
+				setOverflowProduction(0);
+			setFeatureProduction(0);
+
+		}
+		if(riverShip && getProduction() >= getProductionNeeded() && RiverLaunchBlocked(*this, getProductionUnit()))
+			break;
 
 #if defined(MOD_PROCESS_STOCKPILE)
 		if (getProduction() >= getProductionNeeded())

@@ -7430,6 +7430,22 @@ void CvPlot::setFeatureType(FeatureTypes eNewValue, int iVariety)
 		}
 #endif
 
+		// A remote, even unowned, channel can connect ports on either side.
+		if(GC.getGame().isFinalInitialized() &&
+			((eOldFeature != NO_FEATURE && GC.getFeatureInfo(eOldFeature)->IsBigRiver()) != isGreatRiverWater()))
+		{
+			GC.GetWaterRouteFinder().ForceReset();
+			CvGameTrade* trade = GC.getGame().GetGameTrade();
+			if(trade) trade->InvalidateTradePathCache();
+			for(int i = 0; i < MAX_CIV_PLAYERS; ++i)
+			{
+				CvPlayer& player = GET_PLAYER((PlayerTypes)i);
+				if(!player.isAlive() || player.getNumCities() < 2) continue;
+				player.GetCityConnections()->Update();
+				player.GetTreasury()->DoUpdateCityConnectionGold();
+			}
+		}
+
 #if defined(MOD_EVENTS_TILE_IMPROVEMENTS)
 		if (MOD_EVENTS_TILE_IMPROVEMENTS) {
 			GAMEEVENTINVOKE_HOOK(GAMEEVENT_TileFeatureChanged, getX(), getY(), getOwner(), eOldFeature, eNewValue);
@@ -13861,6 +13877,9 @@ bool CvPlot::canTrain(UnitTypes eUnit, bool bContinue, bool bTestVisible) const
 		pTrainingPlot = pCity->GetUnitProductionPlot(eUnit, !bContinue && !bTestVisible);
 		if(!pTrainingPlot)
 			return false;
+		// An adjacent berth changes placement, not the city's resource catchment.
+		if(pTrainingPlot != this && isGreatRiverPortBank(thisUnitEntry.GetMinAreaSize()))
+			pTrainingPlot = this;
 	}
 
 	if(thisUnitEntry.IsPrereqResources())
