@@ -29,6 +29,18 @@ int main(){
  if(set.textures.at(d.texture[0]).find("sp_aq_loam_d.dds")!=0)return 4;
  }
  const auto part=spaq::route(mask).part;
+ if(part==spaq::Basin){
+  float origin[2];
+  c5r::arc::plotToWorldXY(g,3,3,origin);
+  int inlet=0;
+  while(!(mask&(1<<inlet)))++inlet;
+  const float a=inlet*1.04719755f;
+  for(float lateral:{-7.f,0.f,7.f}){
+   const float x=origin[0]-26*std::cos(a)-lateral*std::sin(a);
+   const float y=origin[1]-26*std::sin(a)+lateral*std::cos(a);
+   if(!cut.bitsAt(x,y))return 8;
+  }
+ }
  const size_t expected=part==spaq::Straight?6:part==spaq::Basin?4:2;
  if(crops[27].size()!=expected)return 6;
  p[27].flags=2;set={};fl={};

@@ -136,6 +136,10 @@ inline void build(const SrvFeed::PlotRecord* p,int w,int h,int aq,int wheel,
             bed(a,17,3,11,11);bed(a,17,-9,11,11);
             bed(a,-17,5,11,10);bed(a,-17,16,11,10);
             bed(a,0,-4,21,27,Clear);
+            // The lower pool is centred 3.07 * 4 units downstream of the
+            // tower. Allow for overhanging crowns, tapering at the front rim.
+            bed(a,0,-13,34,22,Clear);
+            bed(a,0,-27,24,8,Clear);
         } else {
             // Inside the turn the settlement occupies the narrow wedge.
             a+=(route.part==spaq::Bend60?2.f:2.5f)*step;
