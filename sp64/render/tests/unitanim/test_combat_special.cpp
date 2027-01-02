@@ -3516,4 +3516,40 @@ C5R_TEST(per_hit_transfer_effect_selects_the_weapon_row) {
     CHECK(rocketHits > 0 && railHits > 0);
 }
 
+C5R_TEST(non_naval_left_right_attack_uses_the_same_side_for_heading_and_steer) {
+    Clips clips;
+    const CombatParams p;
+    for (const std::string domain : {"", "Land", "Hover"}) {
+        for (bool enabled : {false, true}) {
+            for (int sign : {-1, 1}) {
+                auto cart = ship("WAGON", -1);
+                cart.domain = domain;
+                cart.left_right = enabled;
+                cart.ranged = true;
+                auto target = cart;
+                target.left_right = !enabled;
+                auto A = placed(unit(0, 1, {cart}), 0, 0);
+                auto D = placed(unit(63, 2, {target}), 64, 0);
+                A.has_facing = D.has_facing = true;
+                A.facing_yaw = yawFacing(64, 0) + sign * 0.4f;
+                D.facing_yaw = yawFacing(-64, 0);
+                const auto r = choreograph(record(5, 30, kCombatRanged | kCombatDefenderRetaliates), A, D, clips, p);
+                CHECK(r.status.ok() && !r.at_limit);
+                const auto steer = steersBeforeAttacks(r, 0, 1, 0);
+                CHECK(countSteps(r, 0, FigState::Strike) > 0u);
+                CHECK(enabled ? (!steer.empty() && steer.front() == (sign > 0 ? 1 : 0)) : steer.empty());
+                bool turned = false;
+                for (const auto& mv : r.moves) {
+                    if (mv.player != 0 || !mv.turn || !mv.keep_yaw) continue;
+                    turned = true;
+                    CHECK_NEAR(std::remainder(mv.yaw1 - yawFacing(64, 0) - sign * kPi / 2, kTwoPi), 0.0, 1e-4);
+                }
+                CHECK(turned == enabled);
+                const auto response = steersBeforeAttacks(r, 63, 2, 0);
+                CHECK(response.empty() == enabled);
+            }
+        }
+    }
+}
+
 C5R_TEST_MAIN

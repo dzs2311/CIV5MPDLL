@@ -165,7 +165,7 @@ struct Fig {
     float hx = 0, hy = 0;         // its base (its start)
     size_t move = kNoMove;        // its current move in r_.moves (a flight cut short when it turns home)
     bool turned = false;          // 4735: its turn before the fight is decided (CombatParams::turn_first)
-    int broadside = 0;            // 6xxx: side A/left (+1) or B/right (-1) of a Sea+HasLeftRightAttack member's broadside
+    int broadside = 0;            // 6xxx: side A/left (+1) or B/right (-1) of a flagged member's broadside
     bool entry_wait = false;      // 4735: it turned; its first strike waits for its combat-ready entry (no live shortcut)
     bool stance = false;          // 4750: Defend with 1450 (stock's phase-2 0xF) until f.until, then 1280
     bool astance = false;         // 5050 (b): Turn with 1450 (an attacker's phase-2 0xF) until f.until, then Ready 1600
@@ -670,23 +670,17 @@ private:
         if (!ship_fight_ || (pi != 0 && pi != 1) || f.flyer || parts_[pi].figureless) return false;
         return pi == 0 ? stockShip(pi, f) : mem(pi, f).domain == "Sea";
     }
-    // 6xxx (SP64 gap audit): the naval broadside turn is HasLeftRightAttack's. The EXE's Groups::Turn (0x6371d0)
-    // skips a figure whose member+0x4a is clear: it turns neither its heading nor its side A/B. What makes a Sea
-    // member stand rather than charge is its HasShortRangedAttack (all of the mod's combat-capable Sea rows have it,
-    // and 0x63cafc..0x63cb14 sets figure+0x98 bit 8 for a short/long-ranged member or an air side), not its domain:
-    // the no-approach and ship-advance rules stay every Sea member's, and the flag only decides the quarter turn.
-    // 6xxx (SP64, the pre-port SP64 broadside rule restored in the VP64 model): a Sea member with HasLeftRightAttack
-    // turns its hull broadside in a placed, non-air fight — the 0987 naval melee (either side of a stock ship fight),
-    // and a ranged attack or a city attack/defence, where stock's ship fires its Fire_L/Fire_R broadside animation.
-    // The melee knob's pre-0987 path (ship_stock_melee off: ships approach or stand without turning) stays as it was,
-    // and a Sea defender attacked in melee by a land unit is not turned.
-    bool broadsideShip(int pi, const Fig& f) const {
+    // DX11 EndTurns (0x640f70) applies phase 2 to both groups. Groups::Turn (0x6371d0)
+    // checks member+0x4a (HasLeftRightAttack) per figure, including ground and hover units.
+    // The naval melee policy still controls whether ships enter that phase.
+    bool usesBroadside(int pi, const Fig& f) const {
         if (pi < 0 || pi > 1 || parts_.size() < 2) return false;
         const Part& P = parts_[pi];
         if (P.role != Role::Attacker && P.role != Role::Defender) return false;
         if (P.figureless || !P.placed || f.flyer || parts_[0].air || parts_[1].air) return false;
         const CombatMemberArt& m = mem(pi, f);
-        if (m.domain != "Sea" || !m.left_right) return false;
+        if (!m.left_right) return false;
+        if (m.domain != "Sea") return true;
         return shipSide(pi, f) || (in_.flags & kCombatRanged) != 0 || parts_[1].city;
     }
     bool shipAdvance(int pi, int fi, double t);   // 0987 (2): the run into the plot of the attacker's advance
@@ -944,7 +938,7 @@ CombatStatus Sim::setup(const CombatUnitFigures& a, const CombatUnitFigures& d,
     // 0987 (CombatParams::ship_stock_melee): stock's naval melee applies to this fight
     for (const Fig& f : A.figs)
         if (stockShip(0, f)) ship_fight_ = true;
-    // 6xxx (SP64): the broadside side of every Sea+HasLeftRightAttack member, shared by the hull turn (turnFirst) and
+    // 6xxx (SP64): the broadside side of each eligible member, shared by the hull turn (turnFirst) and
     // the firing animation (buildEvents' Steer, path 8). The DX11 6371D0/637229 rule of the pre-port SP64 code: the
     // signed angle between the participant's heading and the direction to the opponent chooses the bow's side; the
     // target ends on the left of the turned bow (+1, side A, Fire_L) unless it started on the right (cross > 0; -1,
@@ -981,8 +975,7 @@ CombatStatus Sim::setup(const CombatUnitFigures& a, const CombatUnitFigures& d,
                 if (dot >= -1.f && dot < 1.f && fx * uy - fy * ux > 0.f) side = -1;
             }
             for (Fig& f : P.figs) {
-                const CombatMemberArt& m = P.unit->members[f.member];
-                if (m.domain == "Sea" && m.left_right) f.broadside = side;
+                if (usesBroadside(pi, f)) f.broadside = side;
             }
         }
     }
@@ -1629,7 +1622,7 @@ bool Sim::turnFirst(int pi, int fi, double t) {
     // the phase and strike early. keep_yaw stays the broadside's only.
     const bool knobShip = P.role == Role::Attacker && m.domain == "Sea" && !p_.ships_approach;
     const bool ship = shipSide(pi, f) || knobShip;
-    const bool broadside = broadsideShip(pi, f);
+    const bool broadside = f.broadside != 0;
     if (!ranged && !ship && !broadside) return false;
     const Part& O = parts_[P.role == Role::Attacker ? 1 : 0];
     if (!O.placed) return false;
@@ -1648,14 +1641,7 @@ bool Sim::turnFirst(int pi, int fi, double t) {
     const float kTwoPi = 6.2831853f;
     if (broadside) {   // 0987: a quarter turn off the target, to the side nearer its heading [C 18.15 phase 2]
         const float kQuarter = 1.5707963f;
-        if (f.broadside != 0) {
-            // 6xxx: the side chosen once in setup (DX11 6371D0/637229), shared with the firing animation's Steer
-            want += f.broadside > 0 ? kQuarter : -kQuarter;
-        } else {
-            const float l = std::remainder(want + kQuarter - P.unit->facing_yaw, kTwoPi);
-            const float r = std::remainder(want - kQuarter - P.unit->facing_yaw, kTwoPi);
-            want = std::fabs(l) <= std::fabs(r) ? want + kQuarter : want - kQuarter;
-        }
+        want += f.broadside > 0 ? kQuarter : -kQuarter;
     }
     const float off = std::remainder(want - P.unit->facing_yaw, kTwoPi);
     // 0987: a ship turns even on its heading; 6xxx: an unflagged ship faces its target (offset 0) the same way
