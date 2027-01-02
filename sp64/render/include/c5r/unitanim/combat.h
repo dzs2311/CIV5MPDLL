@@ -130,6 +130,11 @@ struct CombatMotion {
     int reform = 0;                  // ReformBeforeCombat (0, 1, 2)
     float altitude = 90.0f;          // 4777 (additive): AttackAltitude (default 90, M1), world units: an aircraft's flight
     float attack_radius = 8.0f;      // 0743 (additive): AttackRadius (default 8.0, M1): half of stock's melee reach
+    // 6xxx (SP64 gap audit): RangedAttackRadius (M1 + 0x10), default 3 x AttackRadius. The EXE reads it in state 5
+    // (SetItemState 0x63d939 copies it to item+0x44; Continue 0x6435ef uses it as the FindNear re-acquisition radius).
+    // Loaded for the state-5 re-acquisition rule; the choreography does not consume it yet (the pickTarget model has
+    // no separate re-acquisition radius), so it does not change a fight.
+    float ranged_attack_radius = 24.0f;
     float shortRadius() const { return short_move_radius > 0 ? short_move_radius : move_radius; }
     float shortRate() const { return short_move_rate > 0 ? short_move_rate : move_rate; }
 };
@@ -149,14 +154,21 @@ struct CombatMemberArt {
     bool ranged = false;             // HasShortRangedAttack or HasLongRangedAttack: a ranged member of the side (the EXE's
                                      // figure+0x98 bit 8 / part+0x2D3E; Part::can_answer no longer rests on a weapon row alone)
     // 6xxx (SP64): the remaining ArtDefine_UnitMemberCombats flags. left_right is consumed by the naval broadside
-    // turn (HasLeftRightAttack: the EXE's Groups::Turn, 0x6371d0, skips a figure whose member+0x4a is clear); the
-    // others are carried from the table so that a rule can use them without another pass through the database. They
-    // do not change the choreography yet: see sp64/docs/unit-combat-gap-audit.md.
+    // turn (HasLeftRightAttack: the EXE's Groups::Turn, 0x6371d0, skips a figure whose member+0x4a is clear);
+    // reface_after_combat is consumed by the post-fight heading and home-slot bearing (below); the others are carried
+    // from the table so that a rule can use them without another pass through the database. They do not change the
+    // choreography yet: see sp64/docs/unit-combat-gap-audit.md.
     bool left_right = false;         // HasLeftRightAttack
     bool stationary_melee = false;   // HasStationaryMelee
     bool stationary_ranged = false;  // HasStationaryRangedAttack
     bool independent_weapon_facing = false;   // HasIndependentWeaponFacing
-    bool reface_after_combat = false;         // HasRefaceAfterCombat
+    // 6xxx (SP64 gap audit; HasRefaceAfterCombat, Kind+0x4f; StartAll 0x63d3a0 / Prepare 0x6418cc, 0x641a7f): TRUE by
+    // default for a directly constructed member, so that synthetic tests and tables written before the flag keep the old
+    // reface-everyone rule; the database loader sets the row's value (CombatArtRow stays false-default, as the EXE's
+    // reader does: an absent column is false) and the controller copies it. false: a survivor keeps its heading after the
+    // fight instead of facing the opponent-facing front, and the home slots keep the unit's current facing instead of
+    // taking the opponent-facing front; the attacker's advance forces the front for both (Sim::refaceForced).
+    bool reface_after_combat = true;          // HasRefaceAfterCombat
     bool opponent_tracking = false;           // HasOpponentTracking
     bool only_turn_in_movement = false;       // OnlyTurnInMovementActions
     std::vector<CombatWeapon> weapons;   // Index order; the first is the one used (Vs_City for a city target)
@@ -671,6 +683,13 @@ struct CombatParams {
     // draws the unit at the turned facing until its next move. Not for a participant without a heading or a turn of 0,
     // nor by itself for a ranged fight or a side that re-laid its formation in phase 1 (reformFirst): 5591's switches
     // below. Off: the start facing's slots, byte for byte. A parity fix; on by default.
+    // 6xxx (SP64 gap audit): gated by HasRefaceAfterCombat. The EXE lays the home slots along the opponent-facing front
+    // only when the group's member[0] has the flag (StartAll 0x63d3a0), else along the group's current facing, so a
+    // participant whose member[0] has reface_after_combat clear keeps its start facing's slots and no CombatResult::turns
+    // entry. The attacker's advance (kCombatAttackerAdvances and the defender killed, or has_attacker_end_home) still
+    // forces the front; a re-laid participant keeps the re-laid layout (live 5591: tanks, whose rows are reface=0, stay
+    // on that line); a defender is never forced. Per-figure Reface headings are gated independently (FigureStep::
+    // keep_heading); see the reface cases at the end of test_combat_special.cpp.
     bool walk_home_turned = true;
     // 5528 (unit-combat-server.md 18.136): the walk home's pairing is stock's own, pairByShape, for riders and foot
     // [C: static-read.txt 4; L: 1664 of 1666 recorded foot survivors' places; 5069's least longest 1131]. On (with
@@ -1379,6 +1398,11 @@ struct FigureStep {
     int32_t code = 0;                // the action requested on entering the state (0 = keeps the current one)
     int32_t target_player = -1, target_id = -1, target_figure = -1;   // -1: none; a city target: figure -1
     uint8_t approach = 0;            // 1 run, 2 run charge (the motion is 4776's)
+    // 6xxx (SP64 gap audit; HasRefaceAfterCombat, Prepare 0x641a7f): a Reface step of a member whose row has the flag
+    // clear, in a fight that is not the attacker's advance, keeps the figure's existing heading. FightMotion then pushes
+    // no new facing target for it: it keeps its last target (its opponent-facing pose) instead of the placement /
+    // homeTurn heading. Set for every Reface step by Sim::step; false for the advance case and reface=1 members.
+    bool keep_heading = false;
 };
 
 enum class HitResult : uint8_t { Death, OwedHit, Spent };
@@ -1468,7 +1492,8 @@ struct CombatResult {
     // that walked home, in the pairing's order. Empty with the knob off (the rank order: rank i -> place i).
     std::vector<HomePlace> homes;
     // 5508 (CombatParams::walk_home_turned; additive): each participant whose places homeTable turned, once, in the
-    // order of its first walk home. Empty with the knob off.
+    // order of its first walk home. Empty with the knob off. 6xxx: empty for a participant whose member[0] has
+    // HasRefaceAfterCombat clear (not the attacker's advance): its home slots keep the unit's current facing.
     std::vector<HomeTurn> turns;
     // 5130 (CombatParams::rider_stay_without_advance; additive): the riders that stayed at their slots after a kill
     // without the attacker's end home (`place` -1), in the order they finished. FightMotion places them home at once after the end

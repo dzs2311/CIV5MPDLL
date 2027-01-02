@@ -127,11 +127,19 @@ public:
             out.push_back(r);
         } else {
             for (int i = 0; i < 2; ++i) {
-                c5m::DbRow r(3);
-                r[0].null = r[1].null = r[2].null = false;
-                r[0].text = "M";
-                r[1].text = std::to_string(i);
-                r[2].text = i ? "FLAMING_ARROW" : "ARROW";
+                // by column name: the 6xxx loader asks (member, Index, SubIndex) and then the 4777/VisKill columns
+                const std::map<std::string, std::string> vals = {
+                    {"UnitMemberType", "M"}, {"Index", std::to_string(i)}, {"SubIndex", "0"},
+                    {"WeaponTypeTag", i ? "FLAMING_ARROW" : "ARROW"},
+                    {"IsDropped", "0"}, {"TargetGround", "0"}, {"WaitForEffectCompletion", "0"}};
+                c5m::DbRow r(cols.size());
+                for (size_t c = 0; c < cols.size(); ++c) {
+                    auto v = vals.find(cols[c]);
+                    if (v != vals.end()) {
+                        r[c].null = false;
+                        r[c].text = v->second;
+                    }
+                }
                 out.push_back(r);
             }
         }
@@ -366,6 +374,7 @@ C5R_TEST(combat_tables_from_the_database) {
     const CombatArtRow& m = t["M"];
     CHECK(m.enable == std::set<std::string>({"Idle", "Attack", "Death"}));
     CHECK(m.rush && !m.last_to_die && m.ranged);
+    CHECK_NEAR(m.motion.ranged_attack_radius, 24.0, 1e-6);   // no RangedAttackRadius column: 3 x the default AttackRadius
     CHECK_EQ(m.weapons.size(), 2u);
     CHECK(m.weapons[0].projectile && !m.weapons[0].vs_city);
     CHECK(m.weapons[1].projectile && m.weapons[1].vs_city);

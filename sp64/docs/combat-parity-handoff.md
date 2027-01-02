@@ -101,17 +101,19 @@
 恢复了未设值的 `ProjectileChildEffectScale`（0.14）。移植后的完整缺口审计、证据与实机复测矩阵见
 [unit-combat-gap-audit.md](unit-combat-gap-audit.md)。要点：
 
-- 已修（本轮，未部署）：`HasLeftRightAttack` 读取并门控舰船四分之一横转（未设舷的潜艇/现代舰不再横转，
-  按普通面向目标走第二阶段）；`HasShortRangedAttack` / `HasLongRangedAttack` 直接进入 `Part::can_answer`
-  （ATGM_VEHICLE、NUCLEAR_ARTILLERY、REITER 不再被误判为纯近战）；剩余 7 个 ArtDefine 标志已读入
-  `CombatArtRow` / `CombatMemberArt`，表缺列时回退 false。
-- 仍需修（P1）：`HasRefaceAfterCombat` 未消费（150 行 reface=0，坦克/现代装甲/机动防空/ATGM 等战后被
-  强制转向）；`RangedAttackRadius` 未读取（原版状态 5 的重新索敌半径，默认 3×AttackRadius，9 行显式
-  72/265）；武器表按 `(member, Index)` 覆盖导致 `SubIndex`/`ID` 丢失（28 组，空战/直升机/MECH 的弹种、
-  VisKill、音效与命中时机错）。
+- 已修（第一段，提交 `08392697`）：`HasLeftRightAttack` 读取并门控舰船四分之一横转（未设舷的潜艇/现代舰
+  不再横转，按普通面向目标走第二阶段）；`HasShortRangedAttack` / `HasLongRangedAttack` 直接进入
+  `Part::can_answer`（ATGM_VEHICLE、NUCLEAR_ARTILLERY、REITER 不再被误判为纯近战）；剩余 7 个 ArtDefine
+  标志已读入 `CombatArtRow` / `CombatMemberArt`，表缺列时回退 false。
+- 已修（第二段，工作区）：`HasRefaceAfterCombat` 消费——参与者 `member[0]` 门控归位槽与 `CombatResult::turns`，
+  `Reface` 逐图按自己的成员标志保持朝向（`FigureStep::keep_heading`），进占强制攻击方、不强制防守方；
+  武器表按 `(Index, SubIndex)` 保留全部行（同一 Index 的机枪/炸弹行不再互相覆盖）；`RangedAttackRadius`
+  读入 `CombatMotion`（默认 3×AttackRadius，9 行 72/265 覆盖，尚未消费）。
+- 仍需修（P1）：`$(WEAPON)` 触发流仍自建 Index-0 单行表，空战/对地触发的音效/效果标签可能取错行；
+  `RangedAttackRadius` 的 state-5 再索敌规则未接入；`SubIndex=1` 火箭/轨道炮等次要弹种的行动选择未证实。
 - 对交接材料的纠正：`0x100` 位是"短程/长程或 AIR 参与方"，不是 Sea；`HasIndependentWeaponFacing` 不是
   横转门（横转门是 `+0x4a`，`+0x4d` 只写瞄准偏角/左右舷符号）；"HasStationaryMelee = 坦克原地攻击"不成立
   （当前库 `TANK` 同时 short=1、sm=1，原地来自短程分类；39 行纯近战骑乘仍整队 0xC 冲锋）；`ChargeRadius`
   全 EXE 无读者，`TurnFacingRate*` 不用于战斗转向。详见审计文档 §5。
-- 验证：干净构建通过，42 个测试程序全过（388 run case + 8,399 trigger_record 检查）。已安装的 15:03
+- 验证：干净构建通过，42 个测试程序全过（393 run case + 8,399 trigger_record 检查）。已安装的 15:03
   server 只含已提交移植，不含本轮未提交改动。

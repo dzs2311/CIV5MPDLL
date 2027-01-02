@@ -175,8 +175,14 @@ Status FightMotion::build(const CombatResult& r, const CombatUnitFigures& attack
                 std::make_pair(st.time, std::make_tuple(st.target_player, st.target_id, st.target_figure)));
         else if (st.state == FigState::Defend || st.state == FigState::Look)
             it->second.targets.push_back(std::make_pair(st.time, std::make_tuple(-1, -1, -1)));
-        else if (st.state == FigState::Reface)   // 4742: home from its walk, it refaces: the placement's heading (-3)
-            it->second.targets.push_back(std::make_pair(st.time, std::make_tuple(-3, -3, -3)));
+        else if (st.state == FigState::Reface) {   // 4742: home from its walk, it refaces: the placement's heading (-3)
+            // 6xxx (SP64 gap audit; HasRefaceAfterCombat): a member whose row has the flag clear (not the attacker's
+            // advance) keeps its existing heading. Stock's Prepare (0x641a7f) leaves the item's heading for such a row;
+            // no new target is pushed here, so the figure keeps its last one (its opponent-facing pose) instead of the
+            // -3 placement / homeTurn heading.
+            if (!st.keep_heading)
+                it->second.targets.push_back(std::make_pair(st.time, std::make_tuple(-3, -3, -3)));
+        }
         // Done / Victory keep the heading they had (a Done figure walking home faces its way while it moves). 5508 (W348
         // [L]): stock's survivors reface on their turned slots facing the opponent and keep that heading after the end;
         // with walk_home_turned the refaced figure takes the unit's turned heading (homeTurn) and the server draws the

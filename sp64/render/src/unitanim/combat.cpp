@@ -643,6 +643,9 @@ private:
     void homeTable(int pi, double t);   // 5069: the participant's survivors paired with their places (walk_home_nearest)
     // 5508 (walk_home_turned): the participant's turn to face its opponent, about (cx, cy); false: none
     bool homeTurn(int pi, float& cx, float& cy, float& yaw0, float& turn) const;
+    // 6xxx (HasRefaceAfterCombat): the attacker's advance forces the opponent-facing front for every survivor and home
+    // slot (the EXE's bAll / flag 0x10); only the attacker is forced, never the defender
+    bool refaceForced(int pi) const;
     bool landFight() const;             // 5591: no city, ship or aircraft on either side
     // 0987 (CombatParams::ship_stock_melee, the comment there): an attacking figure of a Sea member in a melee attack on a
     // unit (not air, not a flyer)
@@ -713,6 +716,11 @@ void Sim::step(int pi, int fi, FigState st, int32_t code, uint8_t approach) {
     s.state = st;
     s.code = code;
     s.approach = approach;
+    // 6xxx (SP64 gap audit; HasRefaceAfterCombat): stock's Prepare (0x641a7f) sends the reface pose (state 7) to every live
+    // figure but writes the opponent-facing heading only when the figure's own Kind+0x4f is set or in the advance case
+    // (flag 0x10, 0x6418cc); a member with the flag clear keeps its existing heading. Every Reface step goes through here,
+    // so the walk home's arrival, the end shuffle and the held riders' late reface all follow the same rule.
+    if (st == FigState::Reface) s.keep_heading = !mem(pi, f).reface_after_combat && !refaceForced(pi);
     if (f.tpart >= 0) {
         const Part& T = parts_[f.tpart];
         s.target_player = T.player;
@@ -4563,6 +4571,18 @@ bool Sim::shipAdvance(int pi, int fi, double t) {
     return true;
 }
 
+// 6xxx (SP64 gap audit; HasRefaceAfterCombat): the EXE's advance/wipe-out case forces the opponent-facing front for every
+// survivor and home slot: StartAll's bAll (0x63d341..0x63d35e: flags & 8, group 0, the opponent wiped) and Prepare's flag
+// 0x10 (0x64189c..0x6418b3). Here that is the attacker side when the record carries kCombatAttackerAdvances and the
+// defender is killed, or when the attacker ends in the advance's plot (has_attacker_end_home: the naval advance into the
+// defender's plot). Only the attacker is forced; a defender's reface=0 rows keep their heading. The advance lays the home
+// slots along the front regardless of member[0]'s flag (StartAll: bAll also picks the front).
+bool Sim::refaceForced(int pi) const {
+    if (pi != 0 || parts_.size() < 2) return false;
+    if (in_.has_attacker_end_home) return true;
+    return (in_.flags & kCombatAttackerAdvances) != 0 && parts_[1].killed;
+}
+
 // 5069 (CombatParams::walk_home_nearest, the comment there; unit-combat-server.md 18.50): stock writes the target of every
 // survivor of a side at its release, at once [L W91's sampler]. The participant's survivors now (not Dying / Removed, the
 // victory figures among them: they stay drawn) at their positions now are paired with the m places 4742 counts (place
@@ -4593,6 +4613,12 @@ bool Sim::homeTurn(int pi, float& cx, float& cy, float& yaw0, float& turn) const
         turn = static_cast<float>(P.relay_turn);
         return true;
     }
+    // 6xxx (SP64 gap audit; HasRefaceAfterCombat): the home slots are laid along the opponent-facing front only when the
+    // group's member[0] has the flag (StartAll 0x63d3a0 tests item[0].Kind+0x4f); else along the group's current facing,
+    // which here is the start slots as they are. The attacker's advance forces the front (refaceForced). A re-laid
+    // participant keeps the re-laid layout above: the reform is the group's current facing (live 5591: tanks, whose rows
+    // are reface=0, stay on that line when they re-laid). Per-figure Reface headings are gated independently in step().
+    if (!P.unit->members.empty() && !P.unit->members[0].reface_after_combat && !refaceForced(pi)) return false;
     const bool shotAt = (in_.flags & kCombatRanged) != 0;   // 5591: the target may stand off the line: the exact turn
     if (shotAt && !(p_.walk_home_turned_ranged && P.role == Role::Defender && landFight())) return false;
     auto start = [](const Part& Q, double& x, double& y) {   // its root when given, else the centroid of its start slots

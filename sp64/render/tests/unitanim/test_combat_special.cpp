@@ -2950,4 +2950,342 @@ C5R_TEST(p8d_a_ranged_member_without_a_projectile_weapon_still_answers) {
     CHECK(countSteps(c, 0, FigState::Charge) > 0u || countSteps(c, 0, FigState::Approach) > 0u);
 }
 
+// ---- 6xxx (SP64 gap audit): HasRefaceAfterCombat in the post-fight heading and the home-slot bearing.
+// EXE (BuildTemp/audit/flags-reface-range.md §2; sp64/docs/unit-combat-gap-audit.md §4.1):
+//   - StartAll 0x63d3a0 lays the home slots along the opponent-facing group front only when group member[0].Kind+0x4f
+//     is set; else along the group's current facing (m_fAngle);
+//   - Prepare 0x6418cc / 0x641a7f sends the Reface pose (state 7) to every live figure but writes the opponent-facing
+//     heading only when that figure's OWN Kind+0x4f is set; else the figure keeps its existing heading;
+//   - the attacker's advance (bAll / flag 0x10: the attacker wipes out the defender) forces the front for both.
+// The port models the home slots per PARTICIPANT (Sim::homeTurn -> CombatResult::turns, member[0]'s flag) and the Reface
+// heading per FIGURE (FigureStep::keep_heading: no new -3 target, so FightMotion keeps the figure's last,
+// opponent-facing pose). Mixed members can therefore differ per figure from the participant's slots: when member[0] has
+// the flag clear, a reface=1 member still targets -3 but there is no turn, so it takes the placement heading - the EXE's
+// group fallback (local_5c = group.m_fAngle). A re-laid participant keeps the re-laid layout even with member[0]'s flag
+// clear (live 5591: tanks, whose DB rows are reface=0, stay on that line).
+// Root geometry: the opponent at (36.862, 25.811) is 125 degrees from the root of a unit facing east; the unit's turn is
+// then a whole facing of +60 degrees (yaw0 + pi/3), so the turned heading (150 deg) differs from the opponent-facing pose
+// a reface=0 figure keeps (about 118-132 deg) and from the placement heading (90 deg).
+namespace {
+const double kTwoPi = 2.0 * 3.14159265358979323846;
+const float kDiagX = 36.862f, kDiagY = 25.811f;   // the opponent's root: bearing 125 degrees from a unit facing east
+CombatMemberArt tank(const std::string& name, int n) {   // a reface=0 member (the DB's TANK / MODERNARMOR / ATGM rows)
+    CombatMemberArt m = soldier(name, n);
+    m.reface_after_combat = false;
+    return m;
+}
+CombatUnitFigures line(CombatUnitFigures u, float x, float y, float fx, float fy) {
+    return facingWay(placed(std::move(u), x, y), fx, fy);
+}
+struct RefaceInfo {
+    double time = -1;   // its last Reface step
+    bool keep = false;  // FigureStep::keep_heading of that step
+    size_t count = 0;
+};
+std::map<uint16_t, RefaceInfo> refacesOf(const CombatResult& r, int32_t player) {
+    std::map<uint16_t, RefaceInfo> out;
+    for (const FigureStep& s : r.steps)
+        if (s.player == player && s.state == FigState::Reface) {
+            RefaceInfo& x = out[s.figure];
+            x.time = s.time;
+            x.keep = s.keep_heading;
+            ++x.count;
+        }
+    return out;
+}
+bool onAnySlot(const CombatUnitFigures& u, double turn, const FigureMove& mv) {   // its (turned) start slot
+    for (size_t i = 0; i < u.x.size(); ++i) {
+        double x = 0, y = 0;
+        turnedSlot(u, i, turn, x, y);
+        if (std::fabs(mv.x1 - x) <= 0.01 && std::fabs(mv.y1 - y) <= 0.01) return true;
+    }
+    return false;
+}
+}  // namespace
+
+// HasRefaceAfterCombat=0 attacker (a tank-like member) against a reface=1 defender: the attacker gets no turn
+// (CombatResult::turns), its walkers end on their unturned start slots, every one of its Reface steps carries
+// keep_heading and FightMotion keeps its opponent-facing heading; the defender (reface=1) is the control and keeps the
+// turned slots / turned heading exactly as before.
+C5R_TEST(q1_a_reface_zero_attacker_keeps_its_heading_and_home_slots) {
+    Clips clips;
+    CHECK(CombatMemberArt().reface_after_combat);   // synthetic default: the old reface-everyone rule
+    CHECK(!CombatArtRow().reface_after_combat);     // the table row stays false-default; the loader sets the DB value
+    const CombatUnitFigures A = line(unit(0, 1, {tank("TANK", 5)}), 0, 0, 1, 0);
+    const CombatUnitFigures D = line(unit(63, 2, {soldier("FOOT", 5)}), kDiagX, kDiagY, -1, 0);
+    const CombatResult r = choreograph(record(20, 50, kCombatDefenderRetaliates), A, D, clips, CombatParams());
+    CHECK(r.status.ok() && !r.at_limit);
+    const double yaw0 = yawFacing(1, 0), turn = kPi / 3.0;
+    bool attTurn = false, defTurn = false;
+    for (const HomeTurn& h : r.turns) {
+        if (h.player == 0) attTurn = true;
+        if (h.player == 63) {
+            defTurn = true;
+            CHECK_NEAR(h.yaw0, yawFacing(-1, 0), 1e-6);
+            CHECK_NEAR(h.turn, turn, 1e-5);
+        }
+    }
+    CHECK(!attTurn);   // member[0].reface_after_combat=0, not the advance: no turn for the participant
+    CHECK(defTurn);    // the reface=1 defender turns as before
+    const auto wa = walkMoves(r, 0);
+    CHECK(wa.size() >= 4u);   // 5 figures, 20 damage: 1 death (last figure), 4 walkers
+    bool unturnedOnly = false;
+    for (auto& w : wa) {
+        CHECK(onAnySlot(A, 0.0, *w.second));             // its unturned start slot: the unit's current facing
+        if (!onAnySlot(A, turn, *w.second)) unturnedOnly = true;   // a non-root slot cannot be both (the root slot is fixed)
+    }
+    CHECK(unturnedOnly);
+    const auto ra = refacesOf(r, 0), rd = refacesOf(r, 63);
+    CHECK(!ra.empty() && !rd.empty());
+    for (auto& kv : ra) CHECK(kv.second.keep);
+    for (auto& kv : rd) CHECK(!kv.second.keep);
+    FightMotion fm;
+    CHECK(fm.build(r, A, D).ok());
+    for (auto& kv : ra) {
+        FigurePose before, after;
+        CHECK(fm.pose(kv.second.time, 0, 1, kv.first, before));
+        CHECK(fm.pose(r.end, 0, 1, kv.first, after));
+        CHECK(after.yaw_known);
+        CHECK_NEAR(std::remainder(after.yaw - before.yaw, kTwoPi), 0.0, 1e-9);   // the Reface step did not turn it
+        CHECK(std::fabs(std::remainder(after.yaw - yaw0, kTwoPi)) > 0.05);       // not the placement heading
+        CHECK(std::fabs(std::remainder(after.yaw - (yaw0 + turn), kTwoPi)) > 0.05);   // not the turned heading
+    }
+    for (auto& kv : rd) {
+        FigurePose after;
+        CHECK(fm.pose(r.end, 63, 2, kv.first, after));
+        CHECK(after.yaw_known);
+        CHECK_NEAR(std::remainder(after.yaw - (yawFacing(-1, 0) + turn), kTwoPi), 0.0, 1e-5);   // the defender's turned heading
+    }
+}
+
+// The attacker's advance forces the opponent-facing front even for a reface=0 member: StartAll's bAll / Prepare's flag
+// 0x10. Only the attacker is forced; a defender's reface=0 rows keep their heading and their start slots.
+C5R_TEST(q2_the_attackers_advance_forces_the_turn_for_everyone_but_a_defender_is_never_forced) {
+    Clips clips;
+    const double yaw0 = yawFacing(1, 0), turn = kPi / 3.0;
+    const CombatUnitFigures A0 = line(unit(0, 1, {tank("TANK", 5)}), 0, 0, 1, 0);
+    const CombatUnitFigures D = line(unit(63, 2, {soldier("FOOT", 5)}), kDiagX, kDiagY, -1, 0);
+    // (a) kCombatAttackerAdvances with the defender alive is not the advance: the reface=0 attacker still gets no turn
+    {
+        const CombatResult r =
+            choreograph(record(20, 50, kCombatDefenderRetaliates | kCombatAttackerAdvances), A0, D, clips, CombatParams());
+        CHECK(r.status.ok() && !r.at_limit);
+        bool att = false;
+        for (const HomeTurn& h : r.turns)
+            if (h.player == 0) att = true;
+        CHECK(!att);
+        for (auto& kv : refacesOf(r, 0)) CHECK(kv.second.keep);
+    }
+    // (b) the advance: the flag and the defender killed -> the attacker's front is forced (turns entry, no keep_heading,
+    // turned home slots, the turned heading in FightMotion)
+    {
+        const CombatResult r =
+            choreograph(record(20, 100, kCombatDefenderRetaliates | kCombatAttackerAdvances), A0, D, clips, CombatParams());
+        CHECK(r.status.ok() && !r.at_limit);
+        bool att = false;
+        for (const HomeTurn& h : r.turns)
+            if (h.player == 0) {
+                att = true;
+                CHECK_NEAR(h.yaw0, yaw0, 1e-6);
+                CHECK_NEAR(h.turn, turn, 1e-5);
+            }
+        CHECK(att);
+        const auto ra = refacesOf(r, 0);
+        CHECK(ra.size() >= 4u);
+        for (auto& kv : ra) CHECK(!kv.second.keep);
+        const auto wa = walkMoves(r, 0);
+        CHECK(!wa.empty());
+        bool turnedOnly = false;
+        for (auto& w : wa) {
+            CHECK(onAnySlot(A0, turn, *w.second));
+            if (!onAnySlot(A0, 0.0, *w.second)) turnedOnly = true;   // a non-root turned slot
+        }
+        CHECK(turnedOnly);
+        FightMotion fm;
+        CHECK(fm.build(r, A0, D).ok());
+        for (auto& kv : ra) {
+            FigurePose ps;
+            CHECK(fm.pose(r.end, 0, 1, kv.first, ps));
+            CHECK(ps.yaw_known);
+            CHECK_NEAR(std::remainder(ps.yaw - (yaw0 + turn), kTwoPi), 0.0, 1e-5);
+        }
+    }
+    // (c) has_attacker_end_home is the advance too: both sides reface=0, the defender alive. Only the attacker is
+    // forced: it turns and takes the turned slots; the defender keeps its start slots and every Reface keeps heading.
+    {
+        const CombatUnitFigures Dt = line(unit(63, 2, {tank("FOOT", 5)}), kDiagX, kDiagY, -1, 0);
+        CombatInput in = record(20, 50, kCombatDefenderRetaliates);
+        in.has_attacker_end_home = true;
+        in.attacker_end_x = kDiagX;
+        in.attacker_end_y = kDiagY;
+        const CombatResult r = choreograph(in, A0, Dt, clips, CombatParams());
+        CHECK(r.status.ok() && !r.at_limit);
+        bool att = false, def = false;
+        for (const HomeTurn& h : r.turns) {
+            if (h.player == 0) att = true;
+            if (h.player == 63) def = true;
+        }
+        CHECK(att);
+        CHECK(!def);   // a defender's reface=0 is never forced
+        const auto ra = refacesOf(r, 0), rd = refacesOf(r, 63);
+        CHECK(!ra.empty() && !rd.empty());
+        for (auto& kv : ra) CHECK(!kv.second.keep);
+        for (auto& kv : rd) CHECK(kv.second.keep);
+        const auto wa = walkMoves(r, 0), wd = walkMoves(r, 63);
+        CHECK(!wa.empty() && !wd.empty());
+        bool attTurnedOnly = false, defUnturnedOnly = false;
+        for (auto& w : wa) {   // the forced front
+            CHECK(onAnySlot(A0, turn, *w.second));
+            if (!onAnySlot(A0, 0.0, *w.second)) attTurnedOnly = true;
+        }
+        for (auto& w : wd) {   // the defender's current facing
+            CHECK(onAnySlot(Dt, 0.0, *w.second));
+            if (!onAnySlot(Dt, turn, *w.second)) defUnturnedOnly = true;
+        }
+        CHECK(attTurnedOnly && defUnturnedOnly);
+    }
+}
+
+// Mixed members: the home-slot bearing follows member[0]'s flag (one turn for the participant) while the Reface heading
+// follows each figure's own member flag (FigureStep::keep_heading). 4 figures, 2 + 2; 20 damage kills the last figure
+// (index 3), so both members keep survivors.
+C5R_TEST(q3_mixed_members_home_slots_follow_member0_and_headings_follow_each_member) {
+    Clips clips;
+    const double yaw0 = yawFacing(1, 0), turn = kPi / 3.0;
+    const CombatInput in = record(20, 50, kCombatDefenderRetaliates);
+    const CombatUnitFigures D = line(unit(63, 2, {soldier("FOOT", 4)}), kDiagX, kDiagY, -1, 0);
+    // (a) member[0] reface=0, member[1] reface=1: no turn for the participant and the home slots stay unturned;
+    // member[0]'s figures keep their own heading, member[1]'s Reface (-3, no homeTurn) takes the placement heading.
+    {
+        const CombatUnitFigures A = line(unit(0, 1, {tank("TANK", 2), soldier("FOOT", 2)}), 0, 0, 1, 0);
+        const CombatResult r = choreograph(in, A, D, clips, CombatParams());
+        CHECK(r.status.ok() && !r.at_limit);
+        bool att = false;
+        for (const HomeTurn& h : r.turns)
+            if (h.player == 0) att = true;
+        CHECK(!att);
+        const auto ra = refacesOf(r, 0);
+        size_t k0 = 0, k1 = 0;
+        for (auto& kv : ra) {
+            if (kv.first < 2) {
+                CHECK(kv.second.keep);
+                ++k0;
+            } else {
+                CHECK(!kv.second.keep);
+                ++k1;
+            }
+        }
+        CHECK(k0 >= 1u && k1 >= 1u);
+        bool unturnedOnly = false;
+        for (auto& w : walkMoves(r, 0)) {
+            CHECK(onAnySlot(A, 0.0, *w.second));
+            if (!onAnySlot(A, turn, *w.second)) unturnedOnly = true;
+        }
+        CHECK(unturnedOnly);
+        FightMotion fm;
+        CHECK(fm.build(r, A, D).ok());
+        for (auto& kv : ra) {
+            FigurePose ps;
+            CHECK(fm.pose(r.end, 0, 1, kv.first, ps));
+            if (kv.first < 2) {
+                CHECK(ps.yaw_known);
+                CHECK(std::fabs(std::remainder(ps.yaw - yaw0, kTwoPi)) > 0.05);   // not the placement heading
+            } else {
+                CHECK(!ps.yaw_known);   // -3 with no homeTurn: the placement (group's current) heading
+            }
+        }
+    }
+    // (b) member[0] reface=1, member[1] reface=0: the participant turns (turned home slots); member[0]'s figures face the
+    // turned heading, member[1]'s keep their own heading.
+    {
+        const CombatUnitFigures A = line(unit(0, 1, {soldier("FOOT", 2), tank("TANK", 2)}), 0, 0, 1, 0);
+        const CombatResult r = choreograph(in, A, D, clips, CombatParams());
+        CHECK(r.status.ok() && !r.at_limit);
+        bool att = false;
+        for (const HomeTurn& h : r.turns)
+            if (h.player == 0) {
+                att = true;
+                CHECK_NEAR(h.turn, turn, 1e-5);
+            }
+        CHECK(att);
+        const auto ra = refacesOf(r, 0);
+        size_t k0 = 0, k1 = 0;
+        for (auto& kv : ra) {
+            if (kv.first < 2) {
+                CHECK(!kv.second.keep);
+                ++k0;
+            } else {
+                CHECK(kv.second.keep);
+                ++k1;
+            }
+        }
+        CHECK(k0 >= 1u && k1 >= 1u);
+        bool turnedOnly = false;
+        for (auto& w : walkMoves(r, 0)) {
+            CHECK(onAnySlot(A, turn, *w.second));
+            if (!onAnySlot(A, 0.0, *w.second)) turnedOnly = true;
+        }
+        CHECK(turnedOnly);
+        FightMotion fm;
+        CHECK(fm.build(r, A, D).ok());
+        for (auto& kv : ra) {
+            FigurePose ps;
+            CHECK(fm.pose(r.end, 0, 1, kv.first, ps));
+            CHECK(ps.yaw_known);
+            if (kv.first < 2)
+                CHECK_NEAR(std::remainder(ps.yaw - (yaw0 + turn), kTwoPi), 0.0, 1e-5);   // the turned heading
+            else
+                CHECK(std::fabs(std::remainder(ps.yaw - (yaw0 + turn), kTwoPi)) > 0.05);   // kept its own heading
+        }
+    }
+}
+
+// A side that re-laid its formation before the fight (ReformBeforeCombat, 4745/5591) keeps the re-laid layout after the
+// fight even when its member[0] has HasRefaceAfterCombat clear: the DB's tanks, modern armour and other re-laying
+// armour are reface=0, and stock's walk home (5591: survivors take places of the RE-LAID layout, 24 of 24) puts them on
+// that line. In EXE terms the reform is the group's current facing (m_fAngle), so StartAll's member[0] test still lays
+// the slots turned; Prepare leaves the reface=0 figures' existing heading (they already face the opponent after the
+// re-lay). Per-figure keep_heading is set, the participant's turn stays, and the walkers end on the relay-turn slots.
+C5R_TEST(q4_a_relaid_reface_zero_side_keeps_the_relaid_home_bearing) {
+    Clips clips;
+    const CombatUnitFigures A = ranks12(0, 1, 0, 0, 1, 0);
+    CombatUnitFigures relay = ranks12(63, 2, 40, 0, 0.5f, 0.8660254f);
+    relay.members[0].motion.reform = 2;   // the defender's side re-lays (ReformBeforeCombat)
+    relay.members[0].reface_after_combat = false;
+    CombatUnitFigures plain = relay;      // the same side with the flag: the control
+    plain.members[0].reface_after_combat = true;
+    const CombatInput in = record(35, 45, kCombatDefenderRetaliates);
+    const CombatResult r = choreograph(in, A, relay, clips, CombatParams());
+    const CombatResult q = choreograph(in, A, plain, clips, CombatParams());
+    CHECK(r.status.ok() && q.status.ok());
+    CHECK(!r.at_limit && !q.at_limit);
+    CHECK(r.turns.size() == 1 && r.turns[0].player == 63);   // the re-laid layout is kept
+    CHECK(q.turns.size() == 1 && q.turns[0].player == 63);
+    if (r.turns.size() == 1 && q.turns.size() == 1) {
+        CHECK_NEAR(r.turns[0].turn, q.turns[0].turn, 1e-9);
+        const double turn = r.turns[0].turn;
+        const auto ra = refacesOf(r, 63), rq = refacesOf(q, 63);
+        CHECK(!ra.empty());
+        for (auto& kv : ra) CHECK(kv.second.keep);        // the reface=0 figures keep their own heading
+        for (auto& kv : rq) CHECK(!kv.second.keep);       // the reface=1 control faces the homeTurn heading
+        const auto wa = walkMoves(r, 63);
+        CHECK(!wa.empty());
+        bool turnedOnly = false;
+        for (auto& w : wa) {
+            CHECK(onAnySlot(relay, turn, *w.second));     // the re-laid (relay-turn) slots
+            if (!onAnySlot(relay, 0.0, *w.second)) turnedOnly = true;
+        }
+        CHECK(turnedOnly);
+        FightMotion fm;
+        CHECK(fm.build(r, A, relay).ok());
+        for (auto& kv : ra) {
+            FigurePose before, after;
+            CHECK(fm.pose(kv.second.time, 63, 2, kv.first, before));
+            CHECK(fm.pose(r.end, 63, 2, kv.first, after));
+            CHECK(after.yaw_known);
+            CHECK_NEAR(std::remainder(after.yaw - before.yaw, kTwoPi), 0.0, 1e-9);   // its Reface did not turn it
+        }
+    }
+}
+
 C5R_TEST_MAIN
