@@ -144,6 +144,15 @@ public:
 	bool cityEra = false;         // 5058 (with strikerWeapon)
 	bool plotTerrain = false;     // 5052 (T): only for the counters (the host's function does the lookup)
 	FightWeaponRoles roles;       // 5052 (W): the running fights (fightArt adds, the fights' OwnerEnds remove)
+	void addKills(uint32_t seq, const std::vector<c5r::unitanim::CombatHit>& hits)
+	{
+		for(const c5r::unitanim::CombatHit& h : hits)
+		{
+			if(h.result != c5r::unitanim::HitResult::Death || h.target_player < 0 || h.target_id < 0 || h.target_figure < 0)
+				continue;
+			roles.killed(seq, h.target_player, h.target_id, h.target_figure, h.weapon_sound, h.weapon_tag);
+		}
+	}
 	NameCounters n;
 	bool terrain(int32_t player, int32_t unit, std::string& out) override
 	{
@@ -220,10 +229,22 @@ public:
 	}
 	bool weapon(int32_t player, int32_t unit, int32_t figure, TrigType type, int32_t ec, std::string& out) override
 	{
-		(void)ec;
 		const c5r::unitanim::CombatUnitFigures* src = figuresOf(player, unit);
 		if(!src)
 			return false;
+		if(strikerWeapon && (type == TrigType::Sound || type == TrigType::Effect))
+		{
+			std::string snd, tag;
+			if(roles.killWeapon(player, unit, figure, snd, tag))
+			{
+				const std::string& v = type == TrigType::Sound ? snd : tag;
+				if(!v.empty())
+				{
+					out = v;
+					return true;
+				}
+			}
+		}
 		bool fromOpponent = false;
 		if(strikerWeapon && roles.size())   // 5052 (W)
 		{
@@ -380,13 +401,18 @@ bool TriggerStream::open(const TriggerStreamConfig& cfg, c5m::TableSource& db, s
 	// 4728: the fights' art, speeds, targets and poses; the ends drop them
 	tap_->onFightArt = [this](const srvunits::Fight& f, c5r::unitanim::Controller& c, c5r::unitanim::ArtSource& art,
 	                          c5r::unitanim::CombatArtTables& tables) { fightArt(f, c, art, tables); };
-	tap_->onFightRun = [geo](uint32_t seq, const c5r::unitanim::CombatResult& r,
-	                         const std::shared_ptr<const c5r::unitanim::FightMotion>& m, double elapsed) { geo->fightRun(seq, r, m, elapsed); };
+	tap_->onFightRun = [geo, subs](uint32_t seq, const c5r::unitanim::CombatResult& r,
+	                               const std::shared_ptr<const c5r::unitanim::FightMotion>& m, double elapsed) {
+		subs->addKills(seq, r.hits);   // 6xxx: the killing weapon row for death $(WEAPON)s
+		geo->fightRun(seq, r, m, elapsed);
+	};
 	tap_->afterFrame = [geo, subs](const std::vector<srvunits::OwnerEnd>& ends) {
 		geo->ownerEnds(ends);
 		for(const srvunits::OwnerEnd& e : ends)   // 5052 (W): the fight's own end drops its roles (after its records)
 			if(e.why != srvunits::FightEnd::ClipEnded)
+			{
 				subs->roles.ended(e.seq);
+			}
 	};
 	if(effects && (!cfg.files || !cfg.provider))
 	{

@@ -79,7 +79,7 @@
 | 优先级 | 缺口 | 影响 |
 |---|---|---|
 | **P1（暂缓）** | `RangedAttackRadius` 已读入但未消费 | 原版状态 5 的 `FindNear` 用它（对手组内最近 item）；但当前库常规远程成员默认仅 24 世界单位（相邻格约 64），硬套成开火门槛会卡死常规远程攻击，且状态 5 入口只在部分路径确认。需先做原版录像/反编译确认，再决定限制哪类攻击。详见 §4.2 |
-| **P2** | 武器 `ID` 选行已按目标类别与 Transfer 命中实现；Action 触发片段与 `$(WEAPON)` 仍按粗分 | 6xxx 已按 `0x00636340` 的 ID→`PROJECTILE`→SubIndex 0 选行：目标类别（Hover/Air 对地取火箭、攻城 Vs_City）+ 每个 Transfer 命中的 refid Effect 名（MECH 火箭/轨道炮可分）。Action 触发片段（Cobra/Apache 等）仍一次打击一行；触发流 `$(WEAPON)` 未按 refid。详见 §4.3 |
+| **P2** | 武器 `ID` 选行已按目标类别与 Transfer 命中实现；Action 触发片段与非死亡 `$(WEAPON)` 仍按粗分 | 6xxx 已按 `0x00636340` 的 ID→`PROJECTILE`→SubIndex 0 选行：目标类别（Hover/Air 对地取火箭、攻城 Vs_City）+ 每个 Transfer 命中的 refid Effect 名（MECH 火箭/轨道炮可分）；死亡 Sound/Effect 的 `$(WEAPON)` 取实际击杀行的 sound/tag。Action 触发片段（Cobra/Apache 等）仍一次打击一行；非死亡触发器的 `$(WEAPON)` 未按 refid。详见 §4.3 |
 | **P2** | `HasIndependentWeaponFacing` 没有对应"武器/上身瞄准"通道 | 原版状态 10 坦克车体不转、只有瞄准通道跟踪目标；SP64 没有单独的 weapon yaw，当前数据下保持 data-only 即可。详见 §4.4 |
 | **P2** | `HasOpponentTracking` 未消费 | 原版只在**对手编队含 Sea 成员**的 look 状态下生效；7 行中 6 行是陆战防空/机枪，普通陆战不触发；SP64 站立时默认朝目标已近似。详见 §4.5 |
 | **P2** | `HasStationaryMelee` 未消费（但**不需要**新规则） | 131 行中 92 行同时有短/远程标志（含坦克、火炮、防空、机枪、机械化/反坦克步兵），冗余；其余 39 行是纯近战骑乘，仍会被整队置 0xC 冲锋。**不要**把它折进 `can_answer`，也不要映射成"原地攻击"。详见 §4.6 |
@@ -376,6 +376,21 @@ reach 仍只用 `attack_radius`。
   （仍为原 9 个走行/喂送失败）；server 重建（MD5 `76AB56287B6E15DF7CEB7302405A73F9`，14,003,712 字节，
   19:32:34，**未部署**）。
 
+**6xxx 追加 2（死亡 Sound/Effect 的 `$(WEAPON)` 取实际击杀行）**：
+
+- `CombatHit` 增加 `weapon_sound` / `weapon_tag`（`Sim::land` 从该命中的 `l.w` 填入；VisKill 额外死亡记录清空
+  `sound`/`effect` 时仍携带），因此每条死亡记录都带击杀行的有效 sound 与原始 tag。
+- `FightWeaponRoles` 增加 `killed(seq, player, unit, figure, sound, tag)` / `killWeapon(...)` / `ended(seq)` 清理；
+  `TriggerStream` 的 `onFightRun` 把 `r.hits` 中 `HitResult::Death` 的记录登记（`target_player/id/figure`），
+  `TriggerStream::Subs::weapon()` 在 `strikerWeapon` 打开时对 Sound/Effect 的死亡触发优先返回该击杀行的
+  sound（Effect 用 tag）。这修正了 Hover 炮艇被击杀时其 `AS3D_UNIT_HELICOPTER_GUNSHIP_IMPACT_$(WEAPON)` 用
+  `BULLETHC` 而非火箭 `EXPLOSION20POUND`、MECH 被轨道炮击杀时用 `EXPLOSION20POUND` 而非 `RAILGUN` 的问题。
+- 测试：`test_trigger_emitter` 的 `FightWeaponRoles` 用例新增 `killed/killWeapon` 断言（含 fight 结束清理），
+  emitter **4737 passed**（原 4732，+5 checks）；`per_hit_transfer_effect_selects_the_weapon_row` 另断言死亡记录的
+  `weapon_sound`/`weapon_tag`；渲染 42 程序 **396 run case + 8,399 trigger 检查** 0 失败；routes **412** 全过；
+  `trigger_scene.exe` 重新编译；`test_scene_units` 103/112（原 9 个走行/喂送失败不变）；server 重建（MD5
+  `D69E70F9FA4ECC784BEADCD8AEAA33A2`，14,013,952 字节，19:43:21，**未部署**）。
+
 **仍遗留**：
 
 - 命中来自 **Action 触发**的片段（Cobra/Apache 等机枪+火箭同一片段）仍一律用 `weapon()` 的单一目标类别行，
@@ -383,8 +398,8 @@ reach 仍只用 `attack_radius`。
   `PROJECTILE` 行对 Action 触发片段的弹道时间未由该行速度控制。
 - Index 选择仍是启发式（空中目标/对地/攻城）；原版用 `figure+0x64`（由战斗状态/事件设定），尚未在 SP64 建模；
   Usage 位集因库缺列无法使用。
-- `ID` 已进战斗层，但触发流 `$(WEAPON)` 仍按 ec 粗分（1100 空战、1160 攻城、1180 对地）；没有把单条触发器的
-  refid Effect 名字传给 `memberWeapon`。
+- 非死亡的 `$(WEAPON)`（如攻击/命中 Sound）仍按 ec 粗分（1100 空战、1160 攻城、1180 对地）；没有把单条
+  触发器的 refid Effect 名字传给 `memberWeapon`。死亡 `$(WEAPON)` 已按实际击杀行（见上）。
 
 ### 4.4 P2：`HasIndependentWeaponFacing` 与武器瞄准通道
 

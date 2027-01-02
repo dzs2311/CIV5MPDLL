@@ -134,15 +134,18 @@
   取机枪行。新增 `test_combat_special::a_hover_gunship_ground_strike_takes_the_projectile_row`。随后又把
   `ActionTiming::hit_effects`（Transfer 命中按 refid Effect 的 `event` 名）接入 `Sim::weaponFor()`：MECH/
   SPMECH/JUFORTRESSHEAD 的同一攻击片段里，火箭命中取 Sub0（VisKill 5/12）、轨道炮命中取 Sub1（VisKill 0→1 图、
-  `RAILGUN`）；新增 `per_hit_transfer_effect_selects_the_weapon_row`。
+  `RAILGUN`）；新增 `per_hit_transfer_effect_selects_the_weapon_row`。同时 `CombatHit` 携带击杀行的
+  `weapon_sound`/`weapon_tag`，`FightWeaponRoles::killed/killWeapon` 记录每场战斗每个阵亡图的击杀行；
+  `TriggerStream` 对死亡 Sound/Effect 的 `$(WEAPON)` 返回该行（Hover 炮艇死亡用火箭的 `EXPLOSION20POUND`、
+  MECH 被轨道炮击杀用 `RAILGUN`），`onFightRun` 登记、fight 结束清理；`test_trigger_emitter` 增加断言。
 - 仍需修（P1）：`RangedAttackRadius` 的 state-5 再索敌规则未接入；命中来自 Action 触发的片段（Cobra/Apache
-  等）仍按单一目标类别行，触发流 `$(WEAPON)` 也未按 refid；`HasIndependentWeaponFacing` 的武器/上身瞄准通道尚无。
+  等）仍按单一目标类别行，非死亡 `$(WEAPON)` 未按 refid；`HasIndependentWeaponFacing` 的武器/上身瞄准通道尚无。
 - 对交接材料的纠正：`0x100` 位是"短程/长程或 AIR 参与方"，不是 Sea；`HasIndependentWeaponFacing` 不是
   横转门（横转门是 `+0x4a`，`+0x4d` 只写瞄准偏角/左右舷符号）；"HasStationaryMelee = 坦克原地攻击"不成立
   （当前库 `TANK` 同时 short=1、sm=1，原地来自短程分类；39 行纯近战骑乘仍整队 0xC 冲锋）；`ChargeRadius`
   全 EXE 无读者，`TurnFacingRate*` 不用于战斗转向。详见审计文档 §5。
-- 验证：干净构建通过，42 个测试程序全过（**396 run case** + 8,399 trigger_record 检查）；服务端 emitter 4732、
+- 验证：干净构建通过，42 个测试程序全过（**396 run case** + 8,399 trigger_record 检查）；服务端 emitter 4737、
   effect routes 412 全过；`trigger_scene.exe` 重新编译通过；`test_scene_units` 103/112（仍为原 9 个走行/喂送
-  失败）；新的 `BuildTemp/audit-server/bin/server.exe`（MD5 `76AB56287B6E15DF7CEB7302405A73F9`，14,003,712
-  字节，19:32:34）构建成功（含以上全部改动，**未部署**；当前安装的是并行流程的 19:07:45 构建
+  失败）；新的 `BuildTemp/audit-server/bin/server.exe`（MD5 `D69E70F9FA4ECC784BEADCD8AEAA33A2`，14,013,952
+  字节，19:43:21）构建成功（含以上全部改动，**未部署**；当前安装的是并行流程的 19:07:45 构建
   `B4424E3A1051486245ED6D17A4448A7B`，不含本次 e416ddfe 之后的改动）。

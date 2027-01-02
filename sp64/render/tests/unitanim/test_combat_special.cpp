@@ -3491,11 +3491,13 @@ C5R_TEST(per_hit_transfer_effect_selects_the_weapon_row) {
     rocket.projectile = true;
     rocket.speed = 5.3f;
     rocket.sound = "ROCKET";
+    rocket.tag = "EXPLOSIVE";
     rocket.vis_kill_min = rocket.vis_kill_max = 1.0f;
     m.weapons.push_back(rocket);
     CombatWeapon railgun = rocket;
     railgun.id = "RAILGUN";
     railgun.sound = "RAILGUN";
+    railgun.tag = "EXPLOSIVE";
     m.weapons.push_back(railgun);
     auto A = placed(unit(0, 1, {m}), 0, 0);
     auto D = placed(unit(63, 2, {soldier("W", 12)}), 128, 0);
@@ -3503,10 +3505,13 @@ C5R_TEST(per_hit_transfer_effect_selects_the_weapon_row) {
     CHECK(r.status.ok() && !r.at_limit);
     int rocketHits = 0, railHits = 0;
     for (auto& h : r.hits)
-        if (h.player == 0 && !h.sound.empty()) {
-            CHECK(h.sound == "ROCKET" || h.sound == "RAILGUN");
-            if (h.sound == "ROCKET") ++rocketHits;
-            if (h.sound == "RAILGUN") ++railHits;
+        if (h.player == 0 && !h.weapon_sound.empty()) {
+            // 6xxx: the row travels on every hit record (the VisKill extras with empty sound/effect too)
+            CHECK(h.weapon_sound == "ROCKET" || h.weapon_sound == "RAILGUN");
+            CHECK(h.weapon_tag == "EXPLOSIVE");
+            if (!h.sound.empty()) CHECK(h.weapon_sound == h.sound);
+            if (h.weapon_sound == "ROCKET") ++rocketHits;
+            if (h.weapon_sound == "RAILGUN") ++railHits;
         }
     CHECK(rocketHits > 0 && railHits > 0);
 }

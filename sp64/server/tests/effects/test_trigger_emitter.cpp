@@ -1197,7 +1197,16 @@ static void testStrikerWeaponAndPlotTags()
 	CHECK(roles.namer(63, 6, bomber, op, ou) == FightWeaponRoles::Namer::Opponent && ou == 8);
 	CHECK(roles.namer(63, 6, noAir, op, ou) == FightWeaponRoles::Namer::Own);   // not air: the flag
 	CHECK(roles.size() == 4);
+	// 6xxx: the killing weapon row travels with a figure; the death $(WEAPON) takes its sound/tag, and the fight's end
+	// drops it
+	std::string kSnd, kTag;
+	CHECK(!roles.killWeapon(63, 2, 5, kSnd, kTag));
+	roles.killed(1, 63, 2, 5, "RAILGUN", "EXPLOSIVE");
+	CHECK(roles.killWeapon(63, 2, 5, kSnd, kTag) && kSnd == "RAILGUN" && kTag == "EXPLOSIVE");
+	CHECK(!roles.killWeapon(63, 2, 6, kSnd, kTag));   // another figure
+	CHECK(roles.killWeapon(63, 2, 5, kSnd, kTag));     // still there before its fight's end
 	roles.ended(1);
+	CHECK(!roles.killWeapon(63, 2, 5, kSnd, kTag));    // dropped with its fight
 	CHECK(roles.namer(63, 2, noAir, op, ou) == FightWeaponRoles::Namer::Own);   // after its fight's end
 	roles.clear();
 	CHECK(roles.size() == 0);

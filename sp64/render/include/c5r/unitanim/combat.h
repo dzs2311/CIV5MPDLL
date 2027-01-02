@@ -1439,6 +1439,11 @@ struct CombatHit {
     // city's position, a nuke's blast, an area member's share. Names are the database's, read at run time ("" = none).
     std::string effect;              // the striker's weapon's HitEffect ($(TERRAIN) unresolved), or the city's
     std::string sound;               // the weapon's sound tag (WeaponTypeSoundOverrideTag, else WeaponTypeTag)
+    // 6xxx (SP64 gap audit): the striking weapon row behind this hit, kept for the VisKill extra records too (they
+    // clear `sound`/`effect` above): the server's trigger stream uses it for a death Sound's $(WEAPON) (the killing
+    // weapon's tag) instead of the unit's first row.
+    std::string weapon_sound;        // the row's effective sound tag
+    std::string weapon_tag;          // the row's raw WeaponTypeTag
     float scale = 0;                 // HitEffectScale; 0 = unset: the striker's member scale (the router fills it)
     bool area = false;               // an area hit: a nuke's blast on its members, a garrison's share of a city's hit
     bool city = false;               // the striker is a city (no figure: `figure` 0, `code` 0)

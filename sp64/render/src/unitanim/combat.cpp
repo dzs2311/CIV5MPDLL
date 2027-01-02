@@ -3951,6 +3951,8 @@ void Sim::land(const Landing& l) {
         h.sound = l.w->sound;
         h.scale = l.w->effect_scale;
     }
+    h.weapon_sound = l.w ? l.w->sound : std::string();
+    h.weapon_tag = l.w ? l.w->tag : std::string();
     h.has_origin = l.has_origin;
     h.origin[0] = l.ox;
     h.origin[1] = l.oy;

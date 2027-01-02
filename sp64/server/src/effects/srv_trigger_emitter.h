@@ -199,8 +199,35 @@ public:
 	};
 	enum class Namer : uint8_t { Own, Opponent, OpponentCity };
 	void started(const Fight& f) { fights_[f.seq] = f; }
-	void ended(uint32_t seq) { fights_.erase(seq); }
-	void clear() { fights_.clear(); }
+	// 6xxx (SP64 gap audit): the weapon row that killed a figure in a running fight, from CombatHit::weapon_sound /
+	// weapon_tag (the row is kept on the VisKill extra records too). A death Sound/Effect's $(WEAPON) takes this row's
+	// sound/tag; the entries go when the fight ends.
+	void killed(uint32_t seq, int32_t player, int32_t unit, int32_t figure, const std::string& sound, const std::string& tag)
+	{
+		if (sound.empty() && tag.empty()) return;
+		const auto key = std::make_tuple(player, unit, figure);
+		kills_[key] = std::make_pair(sound, tag);
+		killFights_[seq].push_back(key);
+	}
+	bool killWeapon(int32_t player, int32_t unit, int32_t figure, std::string& sound, std::string& tag) const
+	{
+		auto it = kills_.find(std::make_tuple(player, unit, figure));
+		if (it == kills_.end()) return false;
+		sound = it->second.first;
+		tag = it->second.second;
+		return true;
+	}
+	void ended(uint32_t seq)
+	{
+		auto it = killFights_.find(seq);
+		if (it != killFights_.end())
+		{
+			for (const auto& key : it->second) kills_.erase(key);
+			killFights_.erase(it);
+		}
+		fights_.erase(seq);
+	}
+	void clear() { fights_.clear(); kills_.clear(); killFights_.clear(); }
 	size_t size() const { return fights_.size(); }
 	// isAir(player, unit): the unit has an air member (the core's Part::air: a member whose domain is Air).
 	template <class IsAir>
@@ -250,6 +277,8 @@ public:
 
 private:
 	std::map<uint32_t, Fight> fights_;   // by the fight's seq
+	std::map<std::tuple<int32_t, int32_t, int32_t>, std::pair<std::string, std::string>> kills_;   // (player, unit, figure)
+	std::map<uint32_t, std::vector<std::tuple<int32_t, int32_t, int32_t>>> killFights_;   // fight seq -> its keys
 };
 
 // Ticket 5058 (unit-combat-server.md 18.34, stock's rule read on build 4390913, description only, D83): the weapon tag a
