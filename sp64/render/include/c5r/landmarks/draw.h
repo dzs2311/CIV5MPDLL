@@ -209,6 +209,7 @@ private:
     NormalPass normals_{NormalUV::Landmark};
     std::vector<std::vector<const NormalMap*>> details_;
     struct FileGpu {
+        uint32_t guardNegative = 0;
         std::vector<canal_fire::Fire> lights;
         std::vector<river_motion::Strip> flags;
         std::vector<uint8_t> spurRest, spurScratch;

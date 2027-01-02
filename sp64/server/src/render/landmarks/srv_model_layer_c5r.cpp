@@ -46,6 +46,7 @@
 #include "srv_model_tap.h"
 #include "c5r/landmarks/cpumesh.h"
 #include "c5r/landmarks/draw.h"
+#include "c5r/landmarks/river_guard.h"
 #include "c5r/landmarks/inputs.h"
 #include "c5r/landmarks/library.h"
 #include "c5r/landmarks/tap.h"
@@ -1268,7 +1269,8 @@ private:
 				const size_t r3 = (size_t)it.instRow + (size_t)k * 4 + 3;
 				if(r3 >= s.rows.size())
 					break;
-				fn(false, (uint32_t)i, k, KeepId(false, it.file, it.part, nullptr, it.material, s.rows[r3]), s.rows[r3]);
+				const auto id=KeepId(false, it.file, it.part, nullptr, it.material, s.rows[r3]);
+				fn(false, (uint32_t)i, k, it.guardBank>0 ? id ^ (uint64_t(1)<<63) : id, s.rows[r3]);
 			}
 		}
 		for(size_t i = 0; i < s.cpuItems.size(); ++i)
@@ -1992,11 +1994,45 @@ private:
 			      (unsigned long long)m_grGen, (unsigned long long)m_grMoved, (unsigned long long)m_grKept,
 			      (unsigned long long)m_grNoSection);
 		}
+		// Give each bank a private block. Shadow, reflection and history all use
+		// the same two records. Keep the original rows available for shared taps.
+		std::vector<DrawItem> otherBanks;
 		std::set<std::pair<uint32_t, uint32_t>> done;
 		for(DrawItem& it : s.items)
 		{
 			if(it.material != Material::Instanced) continue;
 			if(it.file >= m_lib.files().size() || !IsFacilityFile(m_lib.files()[it.file])) continue;
+			const auto& asset=m_lib.files()[it.file];
+			if(guard::model(asset.gr2) && asset.layout.form==VertexForm::Half20 && asset.layout.parts.size()==1)
+			{
+				const size_t block=size_t(it.instanceCount)*4, first=it.instRow;
+				if(!block || first+block>s.rows.size()) continue;
+				const size_t dst=s.rows.size();
+				s.rows.resize(dst+block*2);
+				for(size_t j=0;j<block;j+=4)
+				{
+					float input[16], neg[16], pos[16];
+					std::memcpy(input,&s.rows[first+j],sizeof(input));
+					const auto pose=pl->place(input);
+					if(pose.moved && pose.scaleX>0)
+					{
+						std::memcpy(neg,pose.rows,sizeof(neg));
+						guard::banks(neg,pos,pose.scaleX,pose.width);
+					}
+					else
+					{
+						std::memcpy(neg,input,sizeof(neg));
+						std::memcpy(pos,input,sizeof(pos));
+					}
+					std::memcpy(&s.rows[dst+j],neg,sizeof(neg));
+					std::memcpy(&s.rows[dst+block+j],pos,sizeof(pos));
+				}
+				it.instRow=uint32_t(dst); it.guardBank=-1;
+				otherBanks.push_back(it);
+				otherBanks.back().instRow=uint32_t(dst+block);
+				otherBanks.back().guardBank=1;
+				continue;
+			}
 			if(int(it.file)==m_canal[0] || damAnchor(it) || aqAnchor(it)>=0) continue;
 			if(!done.insert(std::make_pair(it.instRow, it.instanceCount)).second) continue;
 			for(uint32_t k = 0; k < it.instanceCount; ++k)
@@ -2075,6 +2111,7 @@ private:
 				}
 			}
 		}
+		s.items.insert(s.items.end(),otherBanks.begin(),otherBanks.end());
 	}
 	// ---- ticket 0789 ----
 	// The residual flash: tap P arrives after frame P was drawn (from tap P - 1 and the store). Its DROPPED instances on the

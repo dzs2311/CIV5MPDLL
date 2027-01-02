@@ -146,6 +146,7 @@ struct DrawItem {
     bool intakeSocket = false;
     float spurTurn = 0, spurAspect = 0, channelDirection = 1;
     uint8_t damMotion = 0; // 1: spill sheets, 2: foam
+    int8_t guardBank = 0; // -1/+1: halves of the same fort, 0: whole mesh
     float ferryTravel = 0, ferryPeriod = 0; // first instance only
 };
 

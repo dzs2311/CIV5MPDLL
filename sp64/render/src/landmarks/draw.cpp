@@ -2,6 +2,7 @@
 // the input layouts, the captures' states, the library's buffers and textures on the device, the draws of a scene.
 // Own code from the knowledge base's description (D83): city-renderer.md 3.1 and 5.4-5.6, landmark-renderer.md 2 and 7.
 #include "c5r/landmarks/draw.h"
+#include "c5r/landmarks/river_guard.h"
 
 #include <d3dcompiler.h>
 
@@ -686,6 +687,13 @@ void ModelRenderer::release() {
     rel(dev_);
 }
 
+static bool guardRange(int bank, UINT split, UINT& count, UINT& start) {
+    if (!split) return bank<0;
+    if (bank<0) count=split;
+    else { start+=split; count-=split; }
+    return true;
+}
+
 Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
     *out = nullptr;
     FileGpu& g = gpu_[file];
@@ -697,7 +705,14 @@ Status ModelRenderer::fileBuffers(uint32_t file, FileGpu** out) {
             g.failed = true;
             return s;
         }
-        s = makeBuffer(dev_, b->indices.data(), b->indices.size(), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, &g.ib);
+        const auto& asset=lib_->files()[file];
+        std::vector<uint8_t> ordered;
+        if (guard::model(asset.gr2) && asset.layout.form==VertexForm::Half20 && asset.layout.parts.size()==1) {
+            const auto& key=asset.layout.parts[0].key;
+            g.guardNegative=guard::partition(b->vertices,b->indices,asset.layout.indexBytes,
+                                             key.firstIndex,key.indexCount,key.baseVertex,ordered);
+        }
+        s = makeBuffer(dev_, g.guardNegative ? ordered.data() : b->indices.data(), b->indices.size(), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, &g.ib);
         if (s.ok() && lib_->files()[file].layout.form == VertexForm::Half20)
             g.flags = river_motion::animatedStrips(lib_->files()[file].gr2, b->vertices);
         const auto& model=lib_->files()[file];
@@ -1161,7 +1176,8 @@ Status ModelRenderer::drawItems(ID3D11DeviceContext* ctx, const ModelScene& scen
         }
         ID3D11Buffer* vb0 = part.skinned ? g->skinVb : g->vb;
         const UINT stride0 = vertexStride(part.skinned ? VertexForm::Skinned28 : mf.layout.form);
-        const UINT ic = part.key.indexCount, si = part.key.firstIndex;
+        UINT ic = part.key.indexCount, si = part.key.firstIndex;
+        if (it.guardBank && !guardRange(it.guardBank,g->guardNegative,ic,si)) continue;
         const INT bv = part.key.baseVertex;
         auto detail = [&](UINT count) {
             const auto* map = details_[it.file][it.part];
@@ -1612,7 +1628,9 @@ Status ModelRenderer::drawFacilityMask(ID3D11DeviceContext* ctx, const ModelScen
         const UINT offs[2] = {0, it.instRow * 16u};
         ctx->IASetVertexBuffers(0, 2, vbs, strides, offs);
         ctx->IASetIndexBuffer(g->ib, mf.layout.indexBytes == 4 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
-        ctx->DrawIndexedInstanced(part.key.indexCount, it.instanceCount, part.key.firstIndex, part.key.baseVertex, 0);
+        UINT ic=part.key.indexCount, si=part.key.firstIndex;
+        if (it.guardBank && !guardRange(it.guardBank,g->guardNegative,ic,si)) continue;
+        ctx->DrawIndexedInstanced(ic, it.instanceCount, si, part.key.baseVertex, 0);
         ++rep.drawn;
         rep.instances += it.instanceCount;
     }
