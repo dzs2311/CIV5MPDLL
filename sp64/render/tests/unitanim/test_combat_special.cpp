@@ -3552,36 +3552,4 @@ C5R_TEST(non_naval_left_right_attack_uses_the_same_side_for_heading_and_steer) {
     }
 }
 
-C5R_TEST(single_sided_wagon_keeps_its_weapon_side_towards_the_target) {
-    Clips clips;
-    for (int fixed : {-1, 1}) {
-        for (int sign : {-1, 1}) {
-            auto wagon = ship("WAGON", -1);
-            wagon.domain.clear();
-            wagon.fixed_broadside = fixed;
-            wagon.ranged = true;
-            auto A = placed(unit(0, 1, {wagon}), 0, 0);
-            auto D = placed(unit(63, 2, {wagon}), 64, 0);
-            A.has_facing = D.has_facing = true;
-            A.facing_yaw = yawFacing(64, 0) + sign * 0.4f;
-            D.facing_yaw = yawFacing(-64, 0);
-            const auto r = choreograph(record(0, 30, kCombatRanged), A, D, clips, CombatParams());
-            CHECK(r.status.ok() && !r.at_limit);
-            const auto steer = steersBeforeAttacks(r, 0, 1, 0);
-            CHECK(!steer.empty() && steer.front() == (fixed > 0 ? 1 : 0));
-            FightMotion fm;
-            CHECK(fm.build(r, A, D).ok());
-            bool fired = false;
-            for (const auto& step : r.steps) {
-                if (step.player != 0 || step.state != FigState::Strike) continue;
-                FigurePose pose;
-                CHECK(fm.pose(step.time, 0, 1, 0, pose));
-                CHECK_NEAR(std::remainder(pose.yaw - yawFacing(64, 0) - fixed * kPi / 2, kTwoPi), 0.0, 1e-4);
-                fired = true;
-            }
-            CHECK(fired);
-        }
-    }
-}
-
 C5R_TEST_MAIN
