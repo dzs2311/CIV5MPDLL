@@ -1293,6 +1293,21 @@ bool CvPlot::isGreatRiverSeaway(int minSize) const
 	return m_riverSeaSize >= GC.getMIN_WATER_SIZE_FOR_OCEAN() && m_riverSeaSize > 0 && m_riverSeaSize >= minSize;
 }
 
+// Trade units start on the city tile. Require an actual water edge without
+// changing coastal status, capital connections or military launch criteria.
+bool CvPlot::hasRiverTradeAccess(PlayerTypes player, bool checkEnemy) const
+{
+	if (!isGreatRiverBank()) return false;
+	for (int d = 0; d < NUM_DIRECTION_TYPES; ++d)
+	{
+		const CvPlot* p = plotDirection(getX(), getY(), (DirectionTypes)d);
+		if (!p || !p->isGreatRiverWater() || p->isImpassable() || !canalEdge(*p)) continue;
+		if (checkEnemy && p->IsActualEnemyUnit(player, false)) continue;
+		return true;
+	}
+	return false;
+}
+
 bool CvPlot::isGreatRiverPortBank(int minSize) const
 {
 	if(!isGreatRiverBank()) return false;
@@ -7535,6 +7550,16 @@ void CvPlot::setTerrainType(TerrainTypes eNewValue, bool bRecalculate, bool bReb
 }
 
 //	--------------------------------------------------------------------------------
+static void RefreshRiverCity(CvCity* city)
+{
+	if (!city) return;
+#ifdef MOD_GLOBAL_CORRUPTION
+	if (GET_PLAYER(city->getOwner()).GetPlayerTraits()->GetRiverCorruptionScoreChange())
+		city->UpdateCorruption();
+#endif
+	city->UpdateReligion(city->GetCityReligions()->GetReligiousMajority());
+}
+
 void CvPlot::setFeatureType(FeatureTypes eNewValue, int iVariety)
 {
 	++sm_uiYieldStamp;
@@ -7578,6 +7603,16 @@ void CvPlot::setFeatureType(FeatureTypes eNewValue, int iVariety)
 		}
 #endif
 
+		// A river feature changes bank eligibility on neighbouring plots.
+		const bool riverChanged = GC.getGame().isFinalInitialized() &&
+			(isGreatRiverWater() != (eNewValue != NO_FEATURE && GC.getFeatureInfo(eNewValue)->IsBigRiver()));
+		bool wasRiver[NUM_DIRECTION_TYPES] = {};
+		if (riverChanged)
+			for (int d = 0; d < NUM_DIRECTION_TYPES; ++d)
+			{
+				CvPlot* bank = WaterNeighbor(*this, d);
+				wasRiver[d] = bank && bank->isRiver();
+			}
 		if(eOldFeature != eNewValue) m_riverDownstream = 0;
 		m_eFeatureType = eNewValue;
 
@@ -7720,10 +7755,17 @@ void CvPlot::setFeatureType(FeatureTypes eNewValue, int iVariety)
 		}
 #endif
 
-		// A remote, even unowned, channel can connect ports on either side.
-		if(GC.getGame().isFinalInitialized() &&
-			((eOldFeature != NO_FEATURE && GC.getFeatureInfo(eOldFeature)->IsBigRiver()) != isGreatRiverWater()))
+		if (riverChanged)
 		{
+			for (int d = 0; d < NUM_DIRECTION_TYPES; ++d)
+			{
+				CvPlot* bank = WaterNeighbor(*this, d);
+				if (!bank || wasRiver[d] == bank->isRiver()) continue;
+				bank->updateYield();
+				RefreshRiverCity(bank->getPlotCity());
+			}
+
+			// A remote, even unowned, channel can connect ports on either side.
 			GC.GetWaterRouteFinder().ForceReset();
 			CvGameTrade* trade = GC.getGame().GetGameTrade();
 			if(trade) trade->InvalidateTradePathCache();
@@ -9801,6 +9843,7 @@ void CvPlot::changeRiverCrossingCount(int iChange)
 	if(bWasRiver != isRiver())
 	{
 		invalidateWaterFlags();
+		if (GC.getGame().isFinalInitialized()) RefreshRiverCity(getPlotCity());
 	}
 }
 
@@ -10373,7 +10416,9 @@ int CvPlot::calculateImprovementYieldChange(ImprovementTypes eImprovement, Yield
 		CvPlayerAI& kPlayer = GET_PLAYER(ePlayer);
 		CvTeam& kTeam = GET_TEAM(kPlayer.getTeam());
 
-		iYield += kPlayer.getImprovementYieldChange(eImprovement, eYield);
+		const int policyBonus = kPlayer.getImprovementYieldChange(eImprovement, eYield);
+		const int cap = pImprovement->GetPolicyProductionCap();
+		iYield += (eYield == YIELD_PRODUCTION && cap > 0) ? std::min(cap, policyBonus) : policyBonus;
 		iYield += kPlayer.GetPlayerTraits()->GetImprovementYieldChange(eImprovement, eYield);
 		iYield += kTeam.getImprovementYieldChange(eImprovement, eYield);
 

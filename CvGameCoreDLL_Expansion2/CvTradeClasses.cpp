@@ -371,8 +371,9 @@ bool CvGameTrade::CreateTradeRoute(CvCity* pOriginCity, CvCity* pDestCity, Domai
 	CvAStarNode* pPathfinderNode = NULL;
 	if (eDomain == DOMAIN_SEA)
 	{
-		// Both must be on the coast (a lake is ok)  A better check would be to see if they are adjacent to the same water body.
-		if(pOriginCity->isCoastal(0) && pDestCity->isCoastal(0))	
+		// Retain coastal and lake endpoints, then let the same finder validate inland river routes.
+		if ((pOriginCity->isCoastal(0) || pOriginCity->plot()->hasRiverTradeAccess(eOriginPlayer)) &&
+			(pDestCity->isCoastal(0) || pDestCity->plot()->hasRiverTradeAccess(eOriginPlayer)))
 		{
 			bSuccess = GC.GetInternationalTradeRouteWaterFinder().GeneratePath(iOriginX, iOriginY, iDestX, iDestY, eOriginPlayer, false);
 			pPathfinderNode = GC.GetInternationalTradeRouteWaterFinder().GetLastNode();
@@ -540,9 +541,10 @@ bool CvGameTrade::ComputeTradePathValid (CvCity* pOriginCity, CvCity* pDestCity,
 	CvAStarNode* pPathfinderNode = NULL;
 	if (eDomain == DOMAIN_SEA)
 	{
-		// Both must be on the coast (a lake is ok)  A better check would be to see if they are adjacent to the same water body.
+		// Retain coastal and lake endpoints, then let the same finder validate inland river routes.
 
-		if(pOriginCity->isCoastal(0) && pDestCity->isCoastal(0))	
+		if ((pOriginCity->isCoastal(0) || pOriginCity->plot()->hasRiverTradeAccess(eOriginPlayer)) &&
+			(pDestCity->isCoastal(0) || pDestCity->plot()->hasRiverTradeAccess(eOriginPlayer)))
 		{
 			bSuccess = GC.GetInternationalTradeRouteWaterFinder().GeneratePath(iOriginX, iOriginY, iDestX, iDestY, eOriginPlayer, false, MAX_INT, iMaxCost);
 			pPathfinderNode = GC.GetInternationalTradeRouteWaterFinder().GetLastNode();

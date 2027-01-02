@@ -159,6 +159,7 @@ public:
 	bool IsGreatRiverBridge() const;
 	bool IsLandPillageImmune() const;
 	bool IsSeaPillageImmune() const;
+	int GetPolicyProductionCap() const { return m_iPolicyProductionCap; }
 	int GetRiverWaterwork() const { return m_iRiverWaterwork; }
 	bool IsRiverBankBuild() const;
 	int GetRiverRoadCostPercent() const { return m_iRiverRoadCostPercent; }
@@ -408,6 +409,7 @@ protected:
 	bool m_bGreatRiverBridge;
 	bool m_bLandPillageImmune;
 	bool m_bSeaPillageImmune;
+	int m_iPolicyProductionCap;
 	int m_iRiverWaterwork;
 	bool m_bRiverBankBuild;
 	int m_iRiverRoadCostPercent;

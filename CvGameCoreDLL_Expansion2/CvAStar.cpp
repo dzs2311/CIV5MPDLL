@@ -4508,7 +4508,7 @@ int TradeRouteWaterValid(CvAStarNode* parent, CvAStarNode* node, int data, const
 	if (!pNewPlot->isCity())
 #endif
 	{
-		const bool river = pNewPlot->isGreatRiverSeaway() || pNewPlot->canalOpen();
+		const bool river = pNewPlot->isGreatRiverWater() || pNewPlot->canalOpen();
 		if (!river && !pNewPlot->isWater())
 		{
 			return FALSE;
@@ -4531,7 +4531,7 @@ int TradeRouteWaterValid(CvAStarNode* parent, CvAStarNode* node, int data, const
 		{
 			// The river is stored on a land area. Only its navigable edges
 			// may bypass the usual same-area check.
-			if(!river && !pParentPlot->canalOpen() && !pParentPlot->isGreatRiverSeaway() && pParentPlot->getArea() != pNewPlot->getArea())
+			if(!river && !pParentPlot->canalOpen() && !pParentPlot->isGreatRiverWater() && pParentPlot->getArea() != pNewPlot->getArea())
 			{
 				return FALSE;
 			}

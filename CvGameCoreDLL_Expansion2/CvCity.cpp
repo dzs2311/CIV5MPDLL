@@ -19725,7 +19725,8 @@ static bool RiverLaunchBlocked(const CvCity& city, UnitTypes unit)
 {
 	const CvUnitEntry* info = GC.getUnitInfo(unit);
 	return info && info->GetDomainType() == DOMAIN_SEA &&
-		city.plot()->isGreatRiverPortBank(info->GetMinAreaSize()) &&
+		(city.plot()->isGreatRiverPortBank(info->GetMinAreaSize()) ||
+		 (info->IsTrade() && city.plot()->hasRiverTradeAccess(city.getOwner()))) &&
 		!city.GetUnitProductionPlot(unit);
 }
 
@@ -21028,8 +21029,12 @@ CvPlot* CvCity::GetUnitProductionPlot(UnitTypes eUnit, bool bCheckSpace) const
 		return NULL;
 	}
 
+	// Cargo ships issue trade missions from the city, never from an adjacent tile.
+	if (pUnit->IsTrade())
+		return pCity->hasRiverTradeAccess(getOwner(), bCheckSpace) ? pCity : NULL;
+
 	// Naval ports extend military shipbuilding only, never trade routes or civilian units.
-	if(pUnit->IsTrade() || (pUnit->GetCombat() <= 0 && pUnit->GetRangedCombat() <= 0))
+	if(pUnit->GetCombat() <= 0 && pUnit->GetRangedCombat() <= 0)
 		return NULL;
 
 	return FindNavalFort(pUnit->GetMinAreaSize(), bCheckSpace ? eUnit : NO_UNIT);
@@ -22328,7 +22333,8 @@ void CvCity::doProduction(bool bAllowNoProduction)
 		// A completed ship waiting for a berth must not bank extra overflow.
 		const bool riverShip = isProductionUnit() &&
 			GC.getUnitInfo(getProductionUnit())->GetDomainType() == DOMAIN_SEA &&
-			plot()->isGreatRiverPortBank(GC.getUnitInfo(getProductionUnit())->GetMinAreaSize());
+			(plot()->isGreatRiverPortBank(GC.getUnitInfo(getProductionUnit())->GetMinAreaSize()) ||
+			 (GC.getUnitInfo(getProductionUnit())->IsTrade() && plot()->hasRiverTradeAccess(getOwner())));
 		if(!riverShip || getProduction() < getProductionNeeded())
 		{
 			// notice: To avoid product duplicated, we only count the difference production once.

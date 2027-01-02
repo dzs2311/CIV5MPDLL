@@ -547,6 +547,7 @@ public:
 	int waterworksBonus(ImprovementTypes imp, YieldTypes yield, PlayerTypes player, bool city, int projected = 0) const;
 	bool isGreatRiverSeaway(int minSize = -1) const;
 	bool isGreatRiverPortBank(int minSize) const;
+	bool hasRiverTradeAccess(PlayerTypes player, bool checkEnemy = false) const;
 	// Movement only. Great River plots retain their land biome and area.
 	bool isEmbarkationWater() const { return (isWater() || isBigRiver()) && !IsAllowsWalkWater(); }
 	bool hasGreatRiverFerry() const;
