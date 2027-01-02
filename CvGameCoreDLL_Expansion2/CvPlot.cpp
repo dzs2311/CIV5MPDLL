@@ -4354,18 +4354,34 @@ int CvPlot::bridgeHP() const
 	return cap ? std::max(0, cap - fortDamage(*this, m_bridgeState.get(), cap)) : -1;
 }
 
-// Occupation can activate an unclaimed military span, never transfer title.
-const CvUnit* CvPlot::neutralBridgeGuard() const
+// A land combat unit activates a military span. Owned spans need the owner's
+// unit; unclaimed spans accept any land combat unit.
+const CvUnit* CvPlot::bridgeGuard() const
 {
-	if (getOwner() != NO_PLAYER || !isMilitaryRiverBridge()) return NULL;
+	if (!isMilitaryRiverBridge()) return NULL;
+	const PlayerTypes owner = getOwner();
 	for (int i = 0; i < getNumUnits(); ++i)
 	{
 		const CvUnit* guard = getUnitByIndex(i);
-		if (guard && guard->getDomainType() == DOMAIN_LAND && guard->IsCombatUnit() &&
-			!guard->isEmbarked() && !guard->isCargo() && !guard->isTrade() &&
-			!guard->isDelayedDeath() && !guard->IsDead()) return guard;
+		if (!guard || guard->getDomainType() != DOMAIN_LAND || !guard->IsCombatUnit() ||
+			guard->isEmbarked() || guard->isCargo() || guard->isTrade() ||
+			guard->isDelayedDeath() || guard->IsDead()) continue;
+		if (owner != NO_PLAYER && guard->getOwner() != owner) continue;
+		return guard;
 	}
 	return NULL;
+}
+
+bool CvPlot::hasBridgeGuard(TeamTypes viewer) const
+{
+	const CvUnit* guard = bridgeGuard();
+	return guard && !guard->isInvisible(viewer, false);
+}
+
+// Occupation can activate an unclaimed military span, never transfer title.
+const CvUnit* CvPlot::neutralBridgeGuard() const
+{
+	return getOwner() == NO_PLAYER ? bridgeGuard() : NULL;
 }
 
 bool CvPlot::blocksBridgeAttack(const CvUnit& unit, bool ranged) const
@@ -4384,6 +4400,8 @@ bool CvPlot::blocksBridgeAttack(const CvUnit& unit, bool ranged) const
 			!(ranged && unit.getDomainType() == DOMAIN_LAND && !unit.isEmbarked())) return false;
 		return isVisible(unit.getTeam()) && hasRiverGarrison(unit.getTeam()) && bridgeHP() > 0;
 	}
+	if (isMilitaryRiverBridge())
+		return unit.getDomainType() == DOMAIN_LAND && bridgeHP() > 0 && hasBridgeGuard(unit.getTeam());
 	return unit.getDomainType() == DOMAIN_LAND && bridgeHP() > 0;
 }
 
@@ -4432,6 +4450,7 @@ int CvPlot::riverDefenseBonus(TeamTypes defender) const
 		const CvUnit* guard = neutralBridgeGuard();
 		if (!guard || guard->getTeam() != defender) return 0;
 	}
+	else if (isMilitaryRiverBridge() && !hasBridgeGuard(defender)) return 0;
 	if(isGreatRiverWater())
 	{
 		if(!hasGreatRiverBridge() && !hasGreatRiverFerry()) return 0;
@@ -4446,6 +4465,7 @@ int CvPlot::riverDefenseBonus(TeamTypes defender) const
 		if(!span || span->getTeam() != defender || !span->isGreatRiverWater()) continue;
 		if(!span->hasGreatRiverBridge() && !span->hasGreatRiverFerry()) continue;
 		if (span->bridgeHP() == 0) continue;
+		if (span->isMilitaryRiverBridge() && !span->hasBridgeGuard(defender)) continue;
 		best = std::max(best, GC.getImprovementInfo(span->getImprovementType())->GetRiverBankDefense());
 	}
 	return best;

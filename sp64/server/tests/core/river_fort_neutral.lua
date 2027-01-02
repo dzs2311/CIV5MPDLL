@@ -18,6 +18,26 @@ for i=0,Map.GetNumPlots()-1 do
     end
     if site then break end
 end
+if not site then
+    -- Headless checks may run a map without the Great River generator. Use a
+    -- pair of ordinary land plots as an equivalent river crossing.
+    for i=0,Map.GetNumPlots()-1 do
+        local p=Map.GetPlotByIndex(i)
+        if p and not p:IsWater() and not p:IsMountain() and p:GetNumUnits()==0
+            and p:GetFeatureType()~=GameInfoTypes.FEATURE_SP_GREAT_RIVER then
+            for d=0,5 do
+                local q=Map.PlotDirection(p:GetX(),p:GetY(),d)
+                if q and not q:IsWater() and not q:IsMountain() and q:GetNumUnits()==0
+                    and q:GetFeatureType()~=GameInfoTypes.FEATURE_SP_GREAT_RIVER then
+                    p:SetFeatureType(GameInfoTypes.FEATURE_SP_GREAT_RIVER,-1)
+                    site,bank=p,q
+                    break
+                end
+            end
+        end
+        if site then break end
+    end
+end
 assert(site)
 local function spawn(kind,p)
     local u=player:InitUnit(GameInfoTypes[kind],p:GetX(),p:GetY())

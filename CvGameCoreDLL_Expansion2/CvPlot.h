@@ -558,6 +558,8 @@ public:
 	int bridgeMaxHP() const;
 	int bridgeDefense() const;
 	const CvUnit* neutralBridgeGuard() const;
+	const CvUnit* bridgeGuard() const;
+	bool hasBridgeGuard(TeamTypes viewer) const;
 	bool blocksBridgeAttack(const CvUnit& unit, bool ranged = false) const;
 	bool isRiverGuard() const;
 	bool hasRiverGarrison(TeamTypes viewer) const;

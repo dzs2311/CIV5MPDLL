@@ -838,11 +838,10 @@ int CvLuaPlot::lGetBridgeHitPoints(lua_State* L)
 	lua_pushinteger(L, hp);
 	lua_pushinteger(L, plot->bridgeMaxHP());
 	lua_pushinteger(L, plot->bridgeDefense());
-	if (plot->getOwner() == NO_PLAYER && plot->isMilitaryRiverBridge())
+	if (plot->isMilitaryRiverBridge())
 	{
-		const CvUnit* guard = plot->neutralBridgeGuard();
 		lua_pushnil(L); // Fourth result is reserved for naval forts.
-		lua_pushboolean(L, guard && !guard->isInvisible(GET_PLAYER(player).getTeam(), false));
+		lua_pushboolean(L, plot->hasBridgeGuard(GET_PLAYER(player).getTeam()));
 		return 5;
 	}
 	if (plot->isRiverGuard())
