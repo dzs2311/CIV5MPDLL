@@ -3552,4 +3552,42 @@ C5R_TEST(non_naval_left_right_attack_uses_the_same_side_for_heading_and_steer) {
     }
 }
 
+// A member that re-lays its slots before the fight (ReformBeforeCombat, stock's phase 1) skips the ordinary turn to
+// face the opponent: the reform already faces the formation. A HasLeftRightAttack member still takes its quarter turn
+// (the Tabor: HasLeftRightAttack + ReformBeforeCombat; before this fix the reform's f.turned = true also hid the
+// broadside turn, leaving the hull facing the target while its machine fired to the side).
+C5R_TEST(a_reforming_left_right_attack_member_still_turns_broadside) {
+    Clips clips;
+    const CombatParams p;
+    for (const std::string domain : {"", "Land", "Hover"}) {
+        for (bool enabled : {false, true}) {
+            for (int sign : {-1, 1}) {
+                auto cart = ship("WAGON", -1);
+                cart.domain = domain;
+                cart.left_right = enabled;
+                cart.ranged = true;
+                cart = reformer(cart, 1);   // ReformBeforeCombat: the attacker's side
+                auto target = ship("WAGON", -1);
+                target.domain = domain;
+                target.ranged = true;
+                auto A = placed(unit(0, 1, {cart}), 0, 0);
+                auto D = placed(unit(63, 2, {target}), 64, 0);
+                A.has_facing = D.has_facing = true;
+                A.facing_yaw = yawFacing(64, 0) + sign * 0.4f;
+                D.facing_yaw = yawFacing(-64, 0);
+                const auto r = choreograph(record(5, 30, kCombatRanged | kCombatDefenderRetaliates), A, D, clips, p);
+                CHECK(r.status.ok() && !r.at_limit);
+                CHECK(countSteps(r, 0, FigState::Strike) > 0u);
+                bool turned = false;
+                for (const auto& mv : r.moves) {
+                    if (mv.player != 0 || !mv.turn || !mv.keep_yaw) continue;
+                    turned = true;
+                    CHECK_NEAR(std::remainder(mv.yaw1 - yawFacing(64, 0) - sign * kPi / 2, kTwoPi), 0.0, 1e-4);
+                }
+                CHECK(turned == enabled);
+            }
+        }
+    }
+}
+
 C5R_TEST_MAIN

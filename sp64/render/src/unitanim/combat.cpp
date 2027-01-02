@@ -1772,7 +1772,10 @@ void Sim::reformFirst(double t) {
         bool cityRan = false;
         for (size_t i = 0; i < n; ++i) {
             Fig& f = P.figs[i];
-            f.turned = true;   // it faces the opponent after the reform: no turn_first turn
+            // it faces the opponent after the reform: no turn_first turn. A broadside member (HasLeftRightAttack) still
+            // takes its quarter turn off the target (Groups::Turn): the reform only turns the formation to the opponent,
+            // so turnFirst must stay available for it (the Tabor, HasLeftRightAttack + ReformBeforeCombat).
+            f.turned = f.broadside == 0;
             if (f.flyer) continue;
             if (cityReform) f.reform_at = t + std::max(0.0, p_.reform_start_s);   // stock's formula at distance 0
             const CombatMemberArt& m = mem(pi, f);
