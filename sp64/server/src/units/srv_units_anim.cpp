@@ -3566,6 +3566,11 @@ public:
 			                                          in.attacker_end_x, in.attacker_end_y).ok();
 		if(in.has_attacker_end_home && r_.m_fightAcrossSeam && run->att.has_centre)   // ticket 5978: that plot over the seam
 			in.attacker_end_x += SeamShift(in.attacker_end_x, run->att.centre_x, SeamPeriod(*r_.m_grid), r_.m_grid->wrapX);
+		// 6xxx (HasRefaceAfterCombat, EXE Prepare 0x64189c..0x6418b3): the advance/wipe-out flag 0x10 is the attacker's
+		// when it advances (kCombatAttackerAdvances and the defender is killed, or its move holds it in the combat plot) -
+		// the same condition as Sim::refaceForced; Prepare then turns every survivor to the opponent-facing front.
+		run->forcedAdvance = in.has_attacker_end_home ||
+			(((in.flags & ca::kCombatAttackerAdvances) != 0) && in.defender.final_damage >= in.defender.max_hp);
 		AnimRunner& r = r_;
 		run->clips = r_.m_ctl.combatClips([&r](const std::string& clip) -> float {
 			const std::string k = c5m::basename_lower(clip);
@@ -3871,6 +3876,7 @@ private:
 		std::shared_ptr<const ca::FightMotion> motion;
 		bool released = false;                                // ticket 0796: an attacker's Transfer trigger seen (rate)
 		std::string noPositions;                              // ticket 5063 (W190): why a fight started without positions
+		bool forcedAdvance = false;                           // 6xxx: stock Prepare's flag 0x10 (the attacker advances/advance home): its survivors are turned to the front
 	};
 
 	// Ticket 5063 (W190, research 18.51.3): the centres a city's answer needs when the fight has no start positions: the
@@ -4183,19 +4189,14 @@ private:
 					r_.m_walkFacings.keepTurned(UnitKeyOf(u->player, u->id), yaw);
 				else if(final)
 				{
-					// 6xxx (HasRefaceAfterCombat, EXE Prepare 0x641a7f): a participant whose Reface steps kept their own
-					// headings (members with the flag clear, not the attacker's advance) ends the fight at its last
-					// heading. Without this the placement snaps back to the unit record's facing at End (a broadside ship
-					// turned bow-on, a tank's hull turned to face); stock leaves a reface=0 member's item heading as it
-					// was. Keep the end heading until the unit's next move turns it, as the 5508 turns above do.
-					bool kept = false;
-					for(const ca::FigureStep& st : res.steps)
-						if(st.player == u->player && st.id == u->id && st.state == ca::FigState::Reface && st.keep_heading)
-						{
-							kept = true;
-							break;
-						}
-					if(kept)
+					// 6xxx (HasRefaceAfterCombat, EXE Prepare 0x6417e0): a participant ends the fight at its last heading
+					// when its Reface steps kept it, and also when the survivor ended in place (Done) or was cut at the
+					// limit: the Sim's finish writes Done, not Reface, for those, but stock's Prepare writes the heading
+					// of every live item (0x641a5e, 0x641a6d..0x641a9d: a reface=0 member keeps its item heading). The
+					// member/advance rule is in keepsEndHeading. Without the in-place case the placement snapped back
+					// to the unit record's facing at End (a broadside ship or the Tabor turned bow-on). Keep the end
+					// heading until the unit's next move turns it, as the 5508 turns above do.
+					if(ca::keepsEndHeading(res, *u, u == &run.att && run.forcedAdvance))
 					{
 						float endYaw = 0;
 						bool known = false;

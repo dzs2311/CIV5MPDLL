@@ -58,6 +58,31 @@ float yawFacing(float dx, float dy) {
     return static_cast<float>(std::atan2(static_cast<double>(dx), -static_cast<double>(dy)));
 }
 
+bool keepsEndHeading(const CombatResult& r, const CombatUnitFigures& u, bool forcedAdvance) {
+    if (forcedAdvance) return false;   // stock Prepare's flag 0x10: the advance turns every survivor to the front
+    for (const FigureStep& st : r.steps)
+        if (st.player == u.player && st.id == u.id && st.state == FigState::Reface && st.keep_heading) return true;
+    // no Reface step: the figure ended in place (Done) or the limit cut it; the members decide, as stock's per-item
+    // Kind+0x4f does. A figure outside every member's count (should not happen) or any reface=1 member: no keep (the
+    // unit-level kept heading is one yaw for the whole unit; a mixed unit keeps the old turn to the unit's facing).
+    bool any = false;
+    for (uint16_t fig : u.standing) {
+        uint32_t first = 0;
+        const CombatMemberArt* m = nullptr;
+        for (const CombatMemberArt& c : u.members) {
+            const uint32_t n = static_cast<uint32_t>(std::max(0, c.count));
+            if (fig < first + n) {
+                m = &c;
+                break;
+            }
+            first += n;
+        }
+        if (!m || m->reface_after_combat) return false;
+        any = true;
+    }
+    return any;
+}
+
 Status FightMotion::build(const CombatResult& r, const CombatUnitFigures& attacker, const CombatUnitFigures& defender) {
     return build(r, attacker, defender, std::vector<CombatUnitFigures>());
 }

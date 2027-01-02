@@ -3590,4 +3590,56 @@ C5R_TEST(a_reforming_left_right_attack_member_still_turns_broadside) {
     }
 }
 
+// 6xxx (HasRefaceAfterCombat, stock's Prepare 0x6417e0): a survivor that ends the fight in place (Done) has no Reface
+// step, so the server's post-fight heading keep cannot find one; stock still writes every live item's heading and a
+// reface=0 member keeps it (the broadside ships / the Tabor), while a reface=1 member and the attacker's advance turn
+// to the opponent's front. keepsEndHeading is the server's decision; the Sim itself still ends these with Done.
+C5R_TEST(an_in_place_end_keeps_a_reface_zero_members_end_heading) {
+    Clips clips;
+    const CombatParams p;
+    auto cart = ship("WAGON", -1);
+    cart.ranged = true;
+    cart.left_right = true;
+    cart.reface_after_combat = false;   // HasRefaceAfterCombat = 0 (all ships, the Tabor)
+    auto target = ship("WAGON", -1);
+    target.ranged = true;
+    target.reface_after_combat = true;
+    auto A = placed(unit(0, 1, {cart}), 0, 0);
+    auto D = placed(unit(63, 2, {target}), 64, 0);
+    A.has_facing = D.has_facing = true;
+    A.facing_yaw = yawFacing(64, 0) + 0.4f;
+    D.facing_yaw = yawFacing(-64, 0);
+    const auto r = choreograph(record(5, 30, kCombatRanged | kCombatDefenderRetaliates), A, D, clips, p);
+    CHECK(r.status.ok() && !r.at_limit);
+    CHECK(countSteps(r, 0, FigState::Reface) == 0u);   // the in-place end: Done, no Reface step
+    CHECK(keepsEndHeading(r, A, false));               // reface=0, no advance: keep the end heading
+    CHECK(!keepsEndHeading(r, A, true));               // the attacker's forced advance turns it to the front
+    CHECK(!keepsEndHeading(r, D, false));              // reface=1 defender: turn to the front, no keep
+
+    auto cart1 = cart;
+    cart1.reface_after_combat = true;
+    auto A1 = placed(unit(0, 1, {cart1}), 0, 0);
+    auto D1 = placed(unit(63, 2, {target}), 64, 0);
+    A1.has_facing = D1.has_facing = true;
+    A1.facing_yaw = yawFacing(64, 0) + 0.4f;
+    D1.facing_yaw = yawFacing(-64, 0);
+    const auto r1 = choreograph(record(5, 30, kCombatRanged | kCombatDefenderRetaliates), A1, D1, clips, p);
+    CHECK(r1.status.ok() && !r1.at_limit);
+    CHECK(countSteps(r1, 0, FigState::Reface) == 0u);
+    CHECK(!keepsEndHeading(r1, A1, false));            // reface=1 in place: no keep (the unit's facing)
+
+    // a Reface step with keep_heading (the walk-home arrival path that already worked) still keeps
+    CombatResult walked = r1;
+    FigureStep rf;
+    rf.player = 0;
+    rf.id = 1;
+    rf.figure = 0;
+    rf.state = FigState::Reface;
+    rf.code = 1000;
+    rf.time = r1.end;
+    rf.keep_heading = true;
+    walked.steps.push_back(rf);
+    CHECK(keepsEndHeading(walked, A1, false));
+}
+
 C5R_TEST_MAIN

@@ -44,6 +44,16 @@ Status combatPositions(const units::FormationTable& table, const heightfield::He
 // (dx, dy). (0, 0) gives 0.
 float yawFacing(float dx, float dy);
 
+// 6xxx (HasRefaceAfterCombat, stock's Prepare 0x6417e0 at the battle's end): whether participant `u` keeps the heading
+// it ended the fight with. Stock gives every live item state 7 and writes its heading (0x641a5e, 0x641a6d..0x641a9d): a
+// member whose own Kind+0x4f is clear keeps its existing heading, a reface=1 member is turned to the opponent-facing
+// front, and the attacker's advance (Prepare flag 0x10, `forcedAdvance`) forces the front for its survivors.
+// - a Reface step with keep_heading (a walk-home arrival) already records the kept heading: true;
+// - a survivor that ended in place (Done/Wait) or was cut at the limit has no such step (the Sim's finish ends it with
+//   Done, not Reface), so the answer is the standing figures' members: every one must have reface_after_combat clear,
+//   and the participant must not be the forced advance. Without this the placement snaps to the unit's facing at End.
+bool keepsEndHeading(const CombatResult& r, const CombatUnitFigures& u, bool forcedAdvance);
+
 struct FigurePose {
     float x = 0, y = 0;              // world units
     float yaw = 0;                   // radians, as FigurePlacement::yaw
