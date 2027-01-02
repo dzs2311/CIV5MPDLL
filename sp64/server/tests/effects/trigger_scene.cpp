@@ -291,18 +291,12 @@ bool readFile(const std::wstring& p, std::string& out)
 	return true;
 }
 
-// The weapons of a member type: (WeaponTypeTag, WeaponTypeSoundOverrideTag) of Index 0.
-struct Weapon
-{
-	std::string tag, sound;
-};
-
 class SceneSubs : public Substitutions
 {
 public:
 	std::string terrainTag = "DIRT";
 	bool deathOpponent = false;
-	std::map<std::string, Weapon> weapons;                       // member type -> Index 0 weapon
+	const CombatArtTables* tables = nullptr;   // 6xxx: the choreography's (Index, SubIndex) weapon rows
 	std::map<std::pair<int32_t, int32_t>, const CombatUnitFigures*> units;
 	std::map<std::pair<int32_t, int32_t>, std::pair<int32_t, int32_t>> opponent;
 	uint64_t noWeapon = 0;
@@ -378,7 +372,7 @@ public:
 				break;
 			}
 		}
-		const int r = memberWeapon(p, u, fig, type, out);
+		const int r = memberWeapon(p, u, fig, type, ec, out);
 		if(r < 0)
 			++noWeapon;
 		if(r > 0 && fromOpponent)
@@ -399,7 +393,7 @@ public:
 		const bool city = cityEra && nm == FightWeaponRoles::Namer::OpponentCity && era >= 0;   // 5058
 		if(!striker && !city)
 			return false;
-		if(memberWeapon(player, unit, figure, type, out) <= 0)
+		if(memberWeapon(player, unit, figure, type, ec, out) <= 0)
 			return false;
 		++strikerFallback;
 		return true;
@@ -415,8 +409,11 @@ private:
 					return true;
 		return false;
 	}
-	// 1: out set; -1: the figure's member has no weapon row; 0: no such unit or figure
-	int memberWeapon(int32_t p, int32_t u, int32_t fig, TrigType type, std::string& out) const
+	// 1: out set; -1: the figure's member has no weapon row; 0: no such unit or figure. 6xxx: the product's row choice
+	// (TriggerStream::Subs::memberWeapon): the acting CombatWeapon row of the (Index, SubIndex) tables - an Air member
+	// over the ground (ec 1180) its dropped bomb/rocket, a city attack (ec 1160) its Vs_City row, else the first
+	// non-Vs_City row.
+	int memberWeapon(int32_t p, int32_t u, int32_t fig, TrigType type, int32_t ec, std::string& out) const
 	{
 		auto it = units.find(std::make_pair(p, u));
 		if(it == units.end())
@@ -426,10 +423,23 @@ private:
 		{
 			if(fig >= at && fig < at + m.count)
 			{
-				auto w = weapons.find(m.member);
-				if(w == weapons.end())
+				if(!tables)
 					return -1;
-				out = type == TrigType::Sound && !w->second.sound.empty() ? w->second.sound : w->second.tag;
+				auto t = tables->find(m.member);
+				if(t == tables->end() || t->second.weapons.empty())
+					return -1;
+				const CombatWeapon* w = nullptr;
+				if(m.domain == "Air" && ec == 1180)
+					for(auto& x : t->second.weapons)
+						if(x.dropped) { w = &x; break; }
+				if(!w && ec == 1160)
+					for(auto& x : t->second.weapons)
+						if(x.vs_city) { w = &x; break; }
+				if(!w)
+					for(auto& x : t->second.weapons)
+						if(!x.vs_city) { w = &x; break; }
+				if(!w) w = &t->second.weapons.front();
+				out = type == TrigType::Sound && !w->sound.empty() ? w->sound : w->tag;
 				return 1;
 			}
 			at += m.count;
@@ -1020,15 +1030,7 @@ int main(int argc, char** argv)
 	SceneSubs subs;
 	subs.terrainTag = terrainTag;
 	subs.deathOpponent = deathWeapon == "opponent";
-	{
-		std::vector<c5m::DbRow> rows;
-		if(!tables.rows("ArtDefine_UnitMemberCombatWeapons", {"UnitMemberType", "Index", "WeaponTypeTag", "WeaponTypeSoundOverrideTag"},
-		                rows, &e))
-			return fail(4, "ArtDefine_UnitMemberCombatWeapons: " + e.what);
-		for(auto& r : rows)
-			if(!r[0].null && !r[1].null && r[1].text == "0")
-				subs.weapons[r[0].text] = Weapon{r[2].null ? "" : r[2].text, r[3].null ? "" : r[3].text};
-	}
+	subs.tables = &ct;
 
 	// the start scene: the two units at their plots, damage before the fight, facing each other (4776's set-up)
 	units::UnitScene scene;
@@ -1776,10 +1778,15 @@ int main(int argc, char** argv)
 			for(const CombatMemberArt& m : f.members)
 				if(m.count > 0)
 				{
-					auto w = subs.weapons.find(m.member);
-					if(w == subs.weapons.end())
+					if(!subs.tables)
 						return "-";
-					return !w->second.sound.empty() ? w->second.sound : w->second.tag.empty() ? "-" : w->second.tag;
+					auto t = subs.tables->find(m.member);
+					if(t == subs.tables->end() || t->second.weapons.empty())
+						return "-";
+					for(const CombatWeapon& w : t->second.weapons)   // 6xxx: the first non-Vs_City row (Index 0 SubIndex 0)
+						if(!w.vs_city)
+							return !w.sound.empty() ? w.sound : w.tag.empty() ? "-" : w.tag;
+					return "-";
 				}
 			return "-";
 		};

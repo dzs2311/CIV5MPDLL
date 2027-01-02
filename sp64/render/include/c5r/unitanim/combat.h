@@ -107,6 +107,9 @@ struct CombatWeapon {
     float effect_scale = 0;          // HitEffectScale; 0 when NULL, 0 or below: the striking member's own scale applies
                                      // (effects-server.md 1.1 item 1; never 1.0: effects-formats.md 15.7.8)
     std::string sound;               // WeaponTypeSoundOverrideTag, else WeaponTypeTag ("" = none)
+    // 6xxx (SP64): the raw WeaponTypeTag. `sound` is the effective Sound tag (override when set); an Effect's
+    // $(WEAPON) uses this tag instead (unit-combat-server.md 11.3; the trigger stream's memberWeapon).
+    std::string tag;
     // 4783 (W33, additive): VisKillStrengthMin / Max, percent. A landing strikes max(1, ceil(U(min, max) / 100 x the
     // target's figures)) figures; one figure when max is 0 (NULL). combat-choreography.md 5.4 [C].
     float vis_kill_min = 0;

@@ -36,13 +36,17 @@
    音效与命中时机。SubIndex 列可选：旧 TSV/手写表没有该列时回退旧的 Index-only 行为。新增 SubIndex 加载测试。
 6. **`RangedAttackRadius` 读入**：`CombatMotion::ranged_attack_radius` 按 `3×AttackRadius` 设默认、正值行覆盖
    （9 行 72/265）。**尚未消费**，等待状态 5 再索敌规则与实机校准（见 §4.2）。
+7. **`$(WEAPON)` 触发流改用与战斗编排相同的武器行**：`srv_trigger_stream.cpp` 不再自建 Index 0 单行表，
+   改为从 `CombatArtTables` 选行（Air 对地 1180 → dropped 炸弹/火箭；攻城 1160 → `Vs_City` 行；否则第一条
+   非 `Vs_City` 行，即 Index 0 SubIndex 0）；`CombatWeapon` 增加 `tag` 保存原始 `WeaponTypeTag`（Effect 的
+   `$(WEAPON)` 用它，Sound 用有效 `sound`）。`trigger_scene.cpp` 的 SceneSubs 同步。已重新构建 server.exe
+   （`BuildTemp/audit-server/bin/server.exe`，24 s，含以上全部改动，**未部署**）。
 
 ### 仍需修（按优先级）
 
 | 优先级 | 缺口 | 影响 |
 |---|---|---|
 | **P1** | `RangedAttackRadius` 已读入但未消费 | 原版战斗动画用它（状态 5 的重新索敌半径，`SetItemState`/`Continue`），不是纯 AI；默认 `3×AttackRadius`，另有 9 行显式 72/265。SP64 的 `pickTarget` 尚无这个半径，消费前需实机校准。详见 §4.2 |
-| **P1** | `$(WEAPON)` 触发流的武器行仍只取 Index 0 的最后一行 | `srv_trigger_stream.cpp` 自建 `weapons[member]` 表，未按 SubIndex/行动选择；空战/对地触发的音效/效果标签可能仍用错行。详见 §4.3 末尾 |
 | **P2** | 武器 `SubIndex=1` 的次要用途（火箭/轨道炮等）尚未按行动区分 | 现有选择仅覆盖空中目标（首行机枪 vs dropped 炸弹）与 MECH/Hover（Sub0）；Apache 火箭、MECH 轨道炮等 Sub1 是否在特定行动使用仍未证实 |
 | **P2** | `HasIndependentWeaponFacing` 没有对应"武器/上身瞄准"通道 | 原版状态 10 坦克车体不转、只有瞄准通道跟踪目标；SP64 没有单独的 weapon yaw，当前数据下保持 data-only 即可。详见 §4.4 |
 | **P2** | `HasOpponentTracking` 未消费 | 原版只在**对手编队含 Sea 成员**的 look 状态下生效；7 行中 6 行是陆战防空/机枪，普通陆战不触发；SP64 站立时默认朝目标已近似。详见 §4.5 |
@@ -192,7 +196,7 @@ reach 仍只用 `attack_radius`。
 的 9 行单位（MECH、ATGM、SPMECH、XCOM、UJV 等）做原版/SP64 的开火时刻对比，再决定是否用它截断
 `pickTarget`。风险中等：可能改变部分单位首次开火时间。
 
-### 4.3 P1：武器 `SubIndex` 丢失（空战 / 直升机 / MECH）——已修表加载，触发流仍有遗留
+### 4.3 P1：武器 `SubIndex` 丢失（空战 / 直升机 / MECH）——已修（表加载 + 触发流）
 
 **原版证据**：`f_00500730.cpp:470-482` 按 `(Index, SubIndex)` 逐行读入 `m_aakWeapons[6][2]`；
 `LoadWeapon`（`f_004fd4a0.cpp:211-225`）把 `ID`（字符串 CRC/数值）存进 `m_iId`。当前 DB 有 **28 组**
@@ -214,11 +218,14 @@ reach 仍只用 `attack_radius`。
 - 新增 `test_combat_flags::each_subindex_of_one_weapon_index_is_kept_in_order`（两行同 Index 都保留、字段各自
   正确），并调整 `NoTables`/`FlagTables` 按列名回值。
 
+**本轮已改（触发流）**：`srv_trigger_stream.cpp` 的 `Subs::memberWeapon` 改为从 `CombatArtTables` 取成员武器
+（删除自建 Index-0 表）：`domain == "Air" && ec == 1180` 取第一条 `dropped`；`ec == 1160` 取 `vs_city`；
+否则第一条非 `vs_city`（Index 0 SubIndex 0）；`CombatWeapon::tag` 存原始 `WeaponTypeTag`，Sound 用有效
+`sound`、Effect 用 `tag`。`trigger_scene.cpp`（测试替身）同步同一规则；`trigger_scene.exe` 重新编译通过，
+`BuildTemp/audit-server/bin/server.exe` 重新构建成功（24 s）。
+
 **仍遗留**：
 
-- `srv_trigger_stream.cpp` 自建 `weapons[member]` 表（Index 0 一行，`weapons[r[0].text] = ...` 覆盖），
-  未按 `SubIndex`/行动选取；`$(WEAPON)` 的 Sound/Effect 标签在空战/对地触发时仍可能取错行。应改用
-  `CombatWeapon` 的当前行动行或按 `(Index, SubIndex)` 保存后按目标选取。
 - `weapon()` 目前只区分 "目标在空中 / 不在地面" 与 "ground → dropped"；`SubIndex 1` 的火箭/轨道炮
   （Apache、MECH、SPMECH 等）在特定行动是否使用尚未证实，需继续反编译或实机确认。
 - `ID` 未读入战斗层（effects 层已读）；触发流的 `$(WEAPON)` 需要它来按 `PROJECTILE` 区分行。

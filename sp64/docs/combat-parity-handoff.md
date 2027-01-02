@@ -108,12 +108,15 @@
 - 已修（第二段，工作区）：`HasRefaceAfterCombat` 消费——参与者 `member[0]` 门控归位槽与 `CombatResult::turns`，
   `Reface` 逐图按自己的成员标志保持朝向（`FigureStep::keep_heading`），进占强制攻击方、不强制防守方；
   武器表按 `(Index, SubIndex)` 保留全部行（同一 Index 的机枪/炸弹行不再互相覆盖）；`RangedAttackRadius`
-  读入 `CombatMotion`（默认 3×AttackRadius，9 行 72/265 覆盖，尚未消费）。
-- 仍需修（P1）：`$(WEAPON)` 触发流仍自建 Index-0 单行表，空战/对地触发的音效/效果标签可能取错行；
-  `RangedAttackRadius` 的 state-5 再索敌规则未接入；`SubIndex=1` 火箭/轨道炮等次要弹种的行动选择未证实。
+  读入 `CombatMotion`（默认 3×AttackRadius，9 行 72/265 覆盖，尚未消费）；`$(WEAPON)` 触发流改用
+  `CombatArtTables` 的同一武器行选择（Air 对地取 dropped、攻城取 Vs_City、否则 Index 0 SubIndex 0），
+  `CombatWeapon` 增加原始 `tag`。
+- 仍需修（P1）：`RangedAttackRadius` 的 state-5 再索敌规则未接入；`SubIndex=1` 火箭/轨道炮等次要弹种的
+  行动选择未证实；`HasIndependentWeaponFacing` 的武器/上身瞄准通道尚无。
 - 对交接材料的纠正：`0x100` 位是"短程/长程或 AIR 参与方"，不是 Sea；`HasIndependentWeaponFacing` 不是
   横转门（横转门是 `+0x4a`，`+0x4d` 只写瞄准偏角/左右舷符号）；"HasStationaryMelee = 坦克原地攻击"不成立
   （当前库 `TANK` 同时 short=1、sm=1，原地来自短程分类；39 行纯近战骑乘仍整队 0xC 冲锋）；`ChargeRadius`
   全 EXE 无读者，`TurnFacingRate*` 不用于战斗转向。详见审计文档 §5。
-- 验证：干净构建通过，42 个测试程序全过（393 run case + 8,399 trigger_record 检查）。已安装的 15:03
-  server 只含已提交移植，不含本轮未提交改动。
+- 验证：干净构建通过，42 个测试程序全过（393 run case + 8,399 trigger_record 检查）；`trigger_scene.exe`
+  重新编译通过；新的 `BuildTemp/audit-server/bin/server.exe` 构建成功（含以上全部改动，**未部署**）。
+  已安装的 15:03 server 只含已提交移植，不含本轮改动。

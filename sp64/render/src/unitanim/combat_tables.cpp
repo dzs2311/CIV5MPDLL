@@ -259,6 +259,7 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
                 cw.vis_kill_max = e4.vis_kill_max;
                 if (cw.dropped) cw.projectile = true;   // a bomb is a projectile (0321 13.5)
             }
+            cw.tag = w.second;                            // 6xxx: the raw WeaponTypeTag (an Effect's $(WEAPON))
             if (cw.sound.empty()) cw.sound = w.second;   // WeaponTypeTag when no override
             cw.one_shot = row.collision;                 // M6: the member's HasCollisionAttack
             row.weapons.push_back(cw);

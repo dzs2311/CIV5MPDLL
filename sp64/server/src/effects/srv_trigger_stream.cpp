@@ -123,7 +123,9 @@ bool loadPlotTags(c5m::TableSource& db, PlotTags& out, std::string& why)
 	return true;
 }
 
-// $(WEAPON) from the member's Index-0 weapon row (unit-combat-server.md 11.3), the figure's member from the controller;
+// $(WEAPON) from the member's acting weapon row (unit-combat-server.md 11.3; 6xxx: the choreography's CombatWeapon rows,
+// air-to-ground takes its dropped bomb, a city attack its Vs_City row, else Index 0 SubIndex 0), the figure's member from
+// the controller;
 // 5052 (W, strikerWeapon): a unit that does not strike in its running fight takes its opponent's figure 0 instead;
 // 5055 (strikerMelee): for a Sound every unit struck in its running fight does, and its own is the emitter's second try.
 // 5058 (cityEra): a Sound whose striker is a city takes the city's weapon by its owner's era (CityWeaponTag), its own the
@@ -132,11 +134,6 @@ bool loadPlotTags(c5m::TableSource& db, PlotTags& out, std::string& why)
 class TriggerStream::Subs : public Substitutions
 {
 public:
-	struct Weapon
-	{
-		std::string tag, sound;
-	};
-	std::map<std::string, Weapon> weapons;
 	c5r::unitanim::CombatArtTables tables;
 	const c5r::unitanim::Controller* ctl = nullptr;
 	std::map<std::pair<int32_t, int32_t>, c5r::unitanim::CombatUnitFigures> cache;   // this frame's
@@ -182,19 +179,35 @@ public:
 					return true;
 		return false;
 	}
-	// The figure's member's weapon row: the sound tag for a Sound (else the weapon tag), the weapon tag for an Effect.
+	// The figure's member's weapon row: the effective sound tag for a Sound, the raw WeaponTypeTag for an Effect.
+	// 6xxx (SP64 gap audit): the row is chosen as the choreography's weapon() chooses it, from the (Index, SubIndex)
+	// rows loadCombatTables now keeps: an Air member over the ground (ec 1180, Bombard) fires its dropped bomb/rocket
+	// when it has one; a city attack (ec 1160, AttackCity) takes the Vs_City row (FLAMING_ARROW); else the first
+	// non-Vs_City row (Index 0, SubIndex 0: the machine gun of an air member, the rocket of MECH, the gun of a ship).
 	// 0: no such figure; -1: its member has no weapon row; 1: out set.
-	int memberWeapon(const c5r::unitanim::CombatUnitFigures& src, int32_t figure, TrigType type, std::string& out) const
+	int memberWeapon(const c5r::unitanim::CombatUnitFigures& src, int32_t figure, TrigType type, int32_t ec,
+	                 std::string& out) const
 	{
 		int32_t at = 0;
 		for(const c5r::unitanim::CombatMemberArt& m : src.members)
 		{
 			if(figure >= at && figure < at + m.count)
 			{
-				auto w = weapons.find(m.member);
-				if(w == weapons.end())
+				auto t = tables.find(m.member);
+				if(t == tables.end() || t->second.weapons.empty())
 					return -1;
-				out = type == TrigType::Sound && !w->second.sound.empty() ? w->second.sound : w->second.tag;
+				const c5r::unitanim::CombatWeapon* w = nullptr;
+				if(m.domain == "Air" && ec == 1180)
+					for(auto& x : t->second.weapons)
+						if(x.dropped) { w = &x; break; }
+				if(!w && ec == 1160)
+					for(auto& x : t->second.weapons)
+						if(x.vs_city) { w = &x; break; }
+				if(!w)
+					for(auto& x : t->second.weapons)
+						if(!x.vs_city) { w = &x; break; }
+				if(!w) w = &t->second.weapons.front();
+				out = type == TrigType::Sound && !w->sound.empty() ? w->sound : w->tag;
 				return 1;
 			}
 			at += m.count;
@@ -235,7 +248,7 @@ public:
 				break;
 			}
 		}
-		const int r = memberWeapon(*src, figure, type, out);
+		const int r = memberWeapon(*src, figure, type, ec, out);
 		if(r < 0 && fromOpponent)
 			++n.strikerNoWeapon;
 		if(r > 0 && fromOpponent)
@@ -257,7 +270,7 @@ public:
 		if(!striker && !city)
 			return false;
 		const c5r::unitanim::CombatUnitFigures* src = figuresOf(player, unit);
-		if(!src || memberWeapon(*src, figure, type, out) <= 0)
+		if(!src || memberWeapon(*src, figure, type, ec, out) <= 0)
 			return false;
 		++n.strikerFallback;
 		return true;
@@ -295,19 +308,6 @@ bool TriggerStream::open(const TriggerStreamConfig& cfg, c5m::TableSource& db, s
 	plotTagsWhy_.clear();
 	if(cfg.plotTerrain && !loadPlotTags(db, plotTags_, plotTagsWhy_))
 		plotTags_ = PlotTags();   // every plot DIRT (counted plotDirt); the host says plotTagsWhy() LOUD
-	{
-		std::vector<c5m::DbRow> rows;
-		c5m::Error e;
-		if(!db.rows("ArtDefine_UnitMemberCombatWeapons", {"UnitMemberType", "Index", "WeaponTypeTag", "WeaponTypeSoundOverrideTag"},
-		            rows, &e))
-		{
-			why = "ArtDefine_UnitMemberCombatWeapons: " + e.what;
-			return false;
-		}
-		for(auto& r : rows)
-			if(!r[0].null && !r[1].null && r[1].text == "0")
-				subs_->weapons[r[0].text] = Subs::Weapon{r[2].null ? "" : r[2].text, r[3].null ? "" : r[3].text};
-	}
 	if(!c5r::unitanim::loadCombatTables(db, subs_->tables, why))
 		return false;
 	subs_->terrainFn = &terrain_;
