@@ -1407,7 +1407,7 @@ int PathValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* poin
 				kToNodeCacheData.bContainsOtherFriendlyTeamCity = true;
 		}
 		kToNodeCacheData.bContainsEnemyCity = pToPlot->isEnemyCity(*pUnit);
-		kToNodeCacheData.bContainsVisibleEnemy = pToPlot->isVisibleEnemyUnit(pUnit) || pToPlot->blocksBridgeAttack(*pUnit);
+		kToNodeCacheData.bContainsVisibleEnemy = (pToPlot->isVisibleEnemyUnit(pUnit) && !pUnit->hasHostileBridgeGuard(*pToPlot)) || pToPlot->blocksBridgeAttack(*pUnit);
 		// Only read for plots with an enemy, but ask for every plot. Comparing stacked defenders also refreshes the cached resource
 		// counts of their owner (CvPlayer::getNumResourceAvailable), and yields and happiness are read from that cache.
 		kToNodeCacheData.bContainsVisibleEnemyDefender = pToPlot->getBestDefender(NO_PLAYER, unit_owner, pUnit).pointer() != NULL;
@@ -1727,7 +1727,10 @@ int PathValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* poin
 	{
 		if(!kExpansion.bPassageKnown)
 		{
-			if(iFinderInfo & MOVE_UNITS_THROUGH_ENEMY)
+			if (pUnit->hasHostileBridgeGuard(*pFromPlot))
+				kExpansion.bCanPass = pUnit->canEnterTerrain(*pFromPlot) &&
+					pUnit->canEnterTerritory(pFromPlot->getTeam(), false, false, false, pFromPlot->getOwner());
+			else if(iFinderInfo & MOVE_UNITS_THROUGH_ENEMY)
 				kExpansion.bCanPass = pUnit->canMoveOrAttackInto(*pFromPlot, CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE);
 			else
 				kExpansion.bCanPass = pUnit->canMoveThrough(*pFromPlot, CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE);

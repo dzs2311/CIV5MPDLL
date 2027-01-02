@@ -4167,8 +4167,23 @@ bool CvUnit::willRevealByMove(const CvPlot& plot) const
 }
 
 //	--------------------------------------------------------------------------------
+bool CvUnit::hasHostileBridgeGuard(const CvPlot& site) const
+{
+	if (getDomainType() != DOMAIN_SEA || !site.isFortBridge() || !site.isVisible(getTeam())) return false;
+	bool guarded = false;
+	for (int i = 0; i < site.getNumUnits(); ++i)
+	{
+		const CvUnit* other = site.getUnitByIndex(i);
+		if (!other || !other->isEnemy(getTeam(), &site) || other->isInvisible(getTeam(), false)) continue;
+		if (other->getDomainType() != DOMAIN_LAND || other->isEmbarked()) return false;
+		guarded = true;
+	}
+	return guarded;
+}
+
 bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 {
+	if (hasHostileBridgeGuard(plot)) return false;
 	const bool hostileBridge = plot.blocksBridgeAttack(*this);
 	if (hostileBridge && (!(bMoveFlags & MOVEFLAG_ATTACK) || isEmbarked() || !IsCanAttackWithMove() ||
 		(!(bMoveFlags & MOVEFLAG_NOT_ATTACKING_THIS_TURN) && !IsCanAttackWithMoveNow()))) return false;
@@ -4686,6 +4701,11 @@ void CvUnit::fightInterceptor(const CvPlot& pPlot)
 //	--------------------------------------------------------------------------------
 void CvUnit::move(CvPlot& targetPlot, bool bShow)
 {
+	moveWithCost(targetPlot, bShow, targetPlot.movementCost(this, plot()));
+}
+
+void CvUnit::moveWithCost(CvPlot& targetPlot, bool bShow, int iMoveCost)
+{
 	VALIDATE_OBJECT
 	CvAssert(canMoveOrAttackInto(targetPlot, MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE) || isOutOfAttacks());
 
@@ -4693,7 +4713,6 @@ void CvUnit::move(CvPlot& targetPlot, bool bShow)
 	CvAssertMsg(pOldPlot, "pOldPlot needs to have a value");
 
 	bool bShouldDeductCost = true;
-	int iMoveCost = targetPlot.movementCost(this, plot());
 #if defined(MOD_GLOBAL_UNIT_MOVES_AFTER_DISEMBARK)
 	bool bIsDisembark = false;
 #endif
@@ -31918,6 +31937,8 @@ bool CvUnit::UnitAttack(int iX, int iY, int iFlags, int iSteps)
 	bool bAttack = false;
 	bool bAdjacent = false;
 
+	if (hasHostileBridgeGuard(*pDestPlot)) return false;
+
 	// No path or air unit?
 	if(kPathNodeArray.size() == 0 || getDomainType() == DOMAIN_AIR)
 	{
@@ -32223,7 +32244,27 @@ int CvUnit::UnitPathTo(int iX, int iY, int iFlags, int iPrevETA, bool bBuildingR
 	// end slewis'd
 
 	bool bEndMove = (pPathPlot == pDestPlot);
-	bool bMoved = UnitMove(pPathPlot, iFlags & MOVE_UNITS_THROUGH_ENEMY, NULL, bEndMove);
+	bool bMoved = false;
+	if (pPathPlot && hasHostileBridgeGuard(*pPathPlot))
+	{
+		// Consume two edges without ever placing the ship on the garrison.
+		if (bEndMove || m_kLastPath.size() < 3) return 0;
+		const CvPathNode& next = m_kLastPath[m_kLastPath.size() - 3];
+		CvPlot* exitPlot = GC.getMap().plotCheckInvalid(next.m_iX, next.m_iY);
+		if (!exitPlot || !plot()->isAdjacent(pPathPlot) || !pPathPlot->isAdjacent(exitPlot) ||
+			!plot()->canalEdge(*pPathPlot, plot()) || !pPathPlot->canalEdge(*exitPlot, plot()) ||
+			!canEnterTerrain(*pPathPlot) || !canEnterTerritory(pPathPlot->getTeam(), false, false, false, pPathPlot->getOwner()) ||
+			!canMoveInto(*exitPlot, MOVEFLAG_DESTINATION) || exitPlot->isVisibleEnemyUnit(this)) return 0;
+		const int entry = pPathPlot->movementCost(this, plot(), getMoves());
+		if (entry >= getMoves()) return 0;
+		const int departure = exitPlot->movementCost(this, pPathPlot, getMoves() - entry);
+		if (departure > getMoves() - entry) return 0;
+		m_kLastPath.pop_back();
+		moveWithCost(*exitPlot, true, entry + departure);
+		bMoved = true;
+	}
+	else
+		bMoved = UnitMove(pPathPlot, iFlags & MOVE_UNITS_THROUGH_ENEMY, NULL, bEndMove);
 
 	int iETA = 1;
 	uint uiCachedPathSize = m_kLastPath.size();
