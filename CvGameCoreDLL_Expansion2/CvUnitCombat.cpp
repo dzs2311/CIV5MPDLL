@@ -3869,21 +3869,44 @@ static void StrikeFortBridge(CvUnit& attacker, CvPlot& target, bool ranged)
 		attacker.plot() && attacker.plot()->isActiveVisible(false) &&
 		!attacker.isInvisible(GC.getGame().getActiveTeam(), false))
 	{
-		CvCombatInfo visual;
-		visual.setFortVisualAttacker(&attacker);
-		visual.setPlot(&target);
-		visual.setVisualizeCombat(true);
-		visual.setAttackIsRanged(ranged);
-		visual.setDefenderRetaliates(!ranged && retaliation > 0);
 		const int loss = std::min(damage, target.bridgeHP());
-		visual.setDamageInflicted(BATTLE_UNIT_ATTACKER, loss);
-		visual.setFinalDamage(BATTLE_UNIT_DEFENDER, target.bridgeMaxHP() - target.bridgeHP() + loss);
-		visual.setDamageInflicted(BATTLE_UNIT_DEFENDER, retaliation);
-		visual.setFinalDamage(BATTLE_UNIT_ATTACKER, std::min(attacker.GetMaxHitPoints(), attacker.getDamage() + retaliation));
-		visual.setAttackerAdvances(!ranged && loss == target.bridgeHP() && !target.getNumUnits() &&
-			attacker.getDamage() + retaliation < attacker.GetMaxHitPoints() && attacker.canMoveInto(target));
-		auto_ptr<ICvCombatInfo1> event(new CvDllCombatInfo(&visual, owner));
-		gDLL->GameplayCityCombat(event.get());
+		const CvUnit* guard = target.isRiverGuard() ? NULL : target.bridgeGuard();
+		if (guard)
+		{
+			// A garrisoned military bridge uses the normal unit-combat animation;
+			// only the fortification loses durability. The guard is the animation partner.
+			CvCombatInfo visual;
+			visual.setUnit(BATTLE_UNIT_ATTACKER, &attacker);
+			visual.setUnit(BATTLE_UNIT_DEFENDER, const_cast<CvUnit*>(guard));
+			visual.setPlot(&target);
+			visual.setBattleType(ranged ? BATTLE_TYPE_RANGED : BATTLE_TYPE_MELEE);
+			visual.setVisualizeCombat(true);
+			visual.setAttackIsRanged(ranged);
+			visual.setDefenderRetaliates(!ranged && retaliation > 0);
+			visual.setDamageInflicted(BATTLE_UNIT_ATTACKER, loss);
+			visual.setFinalDamage(BATTLE_UNIT_DEFENDER, guard->getDamage());
+			visual.setDamageInflicted(BATTLE_UNIT_DEFENDER, ranged ? 0 : retaliation);
+			visual.setFinalDamage(BATTLE_UNIT_ATTACKER, std::min(attacker.GetMaxHitPoints(), attacker.getDamage() + (ranged ? 0 : retaliation)));
+			auto_ptr<ICvCombatInfo1> event(new CvDllCombatInfo(&visual));
+			gDLL->GameplayUnitCombat(event.get());
+		}
+		else
+		{
+			CvCombatInfo visual;
+			visual.setFortVisualAttacker(&attacker);
+			visual.setPlot(&target);
+			visual.setVisualizeCombat(true);
+			visual.setAttackIsRanged(ranged);
+			visual.setDefenderRetaliates(!ranged && retaliation > 0);
+			visual.setDamageInflicted(BATTLE_UNIT_ATTACKER, loss);
+			visual.setFinalDamage(BATTLE_UNIT_DEFENDER, target.bridgeMaxHP() - target.bridgeHP() + loss);
+			visual.setDamageInflicted(BATTLE_UNIT_DEFENDER, retaliation);
+			visual.setFinalDamage(BATTLE_UNIT_ATTACKER, std::min(attacker.GetMaxHitPoints(), attacker.getDamage() + retaliation));
+			visual.setAttackerAdvances(!ranged && loss == target.bridgeHP() && !target.getNumUnits() &&
+				attacker.getDamage() + retaliation < attacker.GetMaxHitPoints() && attacker.canMoveInto(target));
+			auto_ptr<ICvCombatInfo1> event(new CvDllCombatInfo(&visual, owner));
+			gDLL->GameplayCityCombat(event.get());
+		}
 	}
 	target.damageBridge(damage);
 	if (!ranged)
