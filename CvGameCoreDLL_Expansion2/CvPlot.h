@@ -537,6 +537,9 @@ public:
 	void setGreatRiverDownstream(int direction);
 	bool flowsInto(const CvPlot& other) const;
 	bool isGreatRiverBank() const;
+	bool waterworkSupplied() const;
+	void refreshWaterworks();
+	int waterworksBonus(ImprovementTypes imp, YieldTypes yield, PlayerTypes player, bool city) const;
 	bool isGreatRiverSeaway(int minSize = -1) const;
 	bool isGreatRiverPortBank(int minSize) const;
 	// Movement only. Great River plots retain their land biome and area.
@@ -1160,6 +1163,9 @@ protected:
 	mutable int m_riverSeaSize;
 	mutable int m_riverOutletPlot;
 	mutable int m_riverBank;
+	mutable bool m_waterSupplyKnown:1;
+	mutable bool m_waterSupplied:1;
+	mutable unsigned m_adjacentWaterworks:2;
 	mutable bool m_bWaterFlagsValid:1;		// Cached value, do not serialize
 
 	CvArchaeologyData m_kArchaeologyData;

@@ -14,6 +14,8 @@ alter table Improvements add SeaPillageImmune boolean default 0;
 -- Facility classification and construction from an adjacent land tile.
 alter table Improvements add GreatRiverFerry boolean default 0;
 alter table Improvements add GreatRiverBridge boolean default 0;
+-- 0 ordinary, 1 river wheel, 2 aqueduct. Connectivity is derived, never saved.
+alter table Improvements add RiverWaterwork integer not null default 0;
 alter table Improvements add RiverBankBuild boolean default 0;
 -- River crossing rules. The add-on owns the rows, including permitted rebuilds.
 alter table Improvements add RiverBridgeTier integer not null default 1;

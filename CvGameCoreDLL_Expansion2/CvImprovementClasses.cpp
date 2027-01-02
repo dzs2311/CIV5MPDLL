@@ -174,6 +174,7 @@ CvImprovementEntry::CvImprovementEntry(void):
 	m_bGreatRiverBridge(false),
 	m_bLandPillageImmune(false),
 	m_bSeaPillageImmune(false),
+	m_iRiverWaterwork(0),
 	m_bRiverBankBuild(false),
 	m_iRiverRoadCostPercent(100),
 	m_bRiverEndsMovement(false),
@@ -482,6 +483,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 	m_bGreatRiverBridge = kResults.GetBool("GreatRiverBridge");
 	m_bLandPillageImmune = kResults.GetBool("LandPillageImmune");
 	m_bSeaPillageImmune = kResults.GetBool("SeaPillageImmune");
+	m_iRiverWaterwork = kResults.GetInt("RiverWaterwork");
 	m_bRiverBankBuild = kResults.GetBool("RiverBankBuild");
 	m_iRiverRoadCostPercent = std::max(1, std::min(100, kResults.GetInt("RiverRoadCostPercent")));
 	m_bRiverEndsMovement = kResults.GetBool("RiverEndsMovement");

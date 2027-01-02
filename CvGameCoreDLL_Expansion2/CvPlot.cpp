@@ -294,6 +294,9 @@ void CvPlot::reset(int iX, int iY, bool bConstructorCall)
 	m_riverSeaSize = 0;
 	m_riverOutletPlot = -1;
 	m_riverBank = -1;
+	m_waterSupplyKnown = false;
+	m_waterSupplied = false;
+	m_adjacentWaterworks = 0;
 	m_bWaterFlagsValid = false;
 
 	m_eOwner = NO_PLAYER;
@@ -1480,6 +1483,159 @@ bool CvPlot::isLake(bool bUseCachedValue) const
 
 
 //	--------------------------------------------------------------------------------
+// Waterworks roles come from Improvements.RiverWaterwork (1 wheel, 2 conduit).
+namespace
+{
+	enum { WATER_WHEEL = 1, WATER_CHANNEL = 2 };
+
+	int WaterRole(ImprovementTypes type)
+	{
+		const CvImprovementEntry* info = type == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(type);
+		return info ? info->GetRiverWaterwork() : 0;
+	}
+
+	CvPlot* WaterNeighbor(const CvPlot& p, int i)
+	{
+		return plotDirection(p.getX(), p.getY(), (DirectionTypes)i);
+	}
+
+	int ReservedWaterworks(const CvPlot& p)
+	{
+		int roles = WaterRole(p.getImprovementType());
+		if (p.getAnyBuildProgress())
+			for (int i = 0; i < GC.getNumBuildInfos(); ++i)
+				if (p.getBuildProgress((BuildTypes)i) > 0)
+				{
+					const CvBuildInfo* build = GC.getBuildInfo((BuildTypes)i);
+					if (build) roles |= WaterRole((ImprovementTypes)build->getImprovement());
+				}
+		return roles;
+	}
+
+	bool WaterSiteValid(const CvPlot& site, int role)
+	{
+		if (role == WATER_WHEEL && !site.isGreatRiverWater()) return false;
+		if (role == WATER_CHANNEL && (!site.isFlatlands() || site.isGreatRiverWater() || site.isWater())) return false;
+		bool bank = false, supplied = false;
+		unsigned occupied = 0;
+		for (int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+		{
+			CvPlot* p = WaterNeighbor(site, i);
+			if (!p) continue;
+			const int reserved = ReservedWaterworks(*p);
+			if (reserved) occupied |= 1u << i;
+			if (role == WATER_CHANNEL)
+			{
+				if (p->waterworkSupplied()) supplied = true;
+				continue;
+			}
+			if (!p->isGreatRiverWater())
+			{
+				if (!p->isWater() && !p->isMountain() && !p->isImpassable()) bank = true;
+				continue;
+			}
+			if (reserved & WATER_WHEEL) return false;
+			// Follow the river, not a straight line through intervening land.
+			for (int j = 0; j < NUM_DIRECTION_TYPES; ++j)
+			{
+				CvPlot* q = WaterNeighbor(*p, j);
+				if (q && q != &site && q->isGreatRiverWater() && (ReservedWaterworks(*q) & WATER_WHEEL))
+					return false;
+			}
+		}
+		// Consecutive occupied directions close a triangle, including 5 -> 0.
+		if (occupied & ((occupied << 1) | (occupied >> (NUM_DIRECTION_TYPES - 1)))) return false;
+		return role == WATER_WHEEL ? bank : supplied;
+	}
+
+	bool WaterTech(PlayerTypes player, const char* name)
+	{
+		if (player == NO_PLAYER) return false;
+		const TechTypes tech = (TechTypes)GC.getInfoTypeForString(name, true);
+		return tech != NO_TECH && GET_TEAM(GET_PLAYER(player).getTeam()).GetTeamTechs()->HasTech(tech);
+	}
+}
+
+bool CvPlot::waterworkSupplied() const
+{
+	const int role = WaterRole(getImprovementType());
+	if (!role || IsImprovementPillaged()) return false;
+	if (role == WATER_WHEEL) return isGreatRiverWater();
+	if (m_waterSupplyKnown) return m_waterSupplied;
+
+	// Mark on discovery so loops and multiple sources require one traversal.
+	std::vector<const CvPlot*> channels(1, this);
+	m_waterSupplyKnown = true;
+	bool supplied = false;
+	for (size_t n = 0; n < channels.size(); ++n)
+		for (int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+		{
+			const CvPlot* p = WaterNeighbor(*channels[n], i);
+			if (!p || p->IsImprovementPillaged()) continue;
+			const int neighbor = WaterRole(p->getImprovementType());
+			if (neighbor == WATER_WHEEL && p->isGreatRiverWater()) supplied = true;
+			if (neighbor == WATER_CHANNEL && !p->m_waterSupplyKnown)
+			{
+				p->m_waterSupplyKnown = true;
+				channels.push_back(p);
+			}
+		}
+	for (size_t n = 0; n < channels.size(); ++n) channels[n]->m_waterSupplied = supplied;
+	return supplied;
+}
+
+void CvPlot::refreshWaterworks()
+{
+	// Start on the changed tile even after removal. Reach both sides of a cut
+	// and invalidate the whole footprint before any yield is recalculated.
+	std::vector<CvPlot*> nodes(1, this), affected(1, this);
+	std::set<CvPlot*> seen;
+	seen.insert(this);
+	for (size_t n = 0; n < nodes.size(); ++n)
+		for (int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+		{
+			CvPlot* p = WaterNeighbor(*nodes[n], i);
+			if (!p || !seen.insert(p).second) continue;
+			affected.push_back(p);
+			if (WaterRole(p->getImprovementType())) nodes.push_back(p);
+		}
+	for (size_t i = 0; i < affected.size(); ++i)
+	{
+		affected[i]->m_waterSupplyKnown = false;
+		affected[i]->dirtyWaterFlags();
+	}
+	for (size_t i = 0; i < affected.size(); ++i) affected[i]->updateYield();
+}
+
+int CvPlot::waterworksBonus(ImprovementTypes imp, YieldTypes yield, PlayerTypes player, bool city) const
+{
+	if (yield != YIELD_FOOD && yield != YIELD_PRODUCTION && yield != YIELD_GOLD) return 0;
+	if (!m_bWaterFlagsValid) updateWaterFlags();
+	if (!m_adjacentWaterworks) return 0;
+	const bool wheel = (m_adjacentWaterworks & WATER_WHEEL) != 0;
+	const bool channel = (m_adjacentWaterworks & WATER_CHANNEL) != 0;
+	if (city)
+	{
+		if (yield == YIELD_FOOD) return channel ? 1 : 0;
+		if (yield == YIELD_PRODUCTION)
+			return (channel ? 1 : 0) + (wheel && WaterTech(player, "TECH_MACHINERY") ? 2 : 0);
+		return 0;
+	}
+	if (imp == NO_IMPROVEMENT) return 0;
+	const char* type = GC.getImprovementInfo(imp)->GetType();
+	if (yield == YIELD_FOOD)
+	{
+		if (!strcmp(type, "IMPROVEMENT_FARM")) return 1;
+		if (channel && !strcmp(type, "IMPROVEMENT_PLANTATION")) return 1;
+		if (channel && !strcmp(type, "IMPROVEMENT_PASTURE") && WaterTech(player, "TECH_CIVIL_SERVICE")) return 1;
+	}
+	if (yield == YIELD_PRODUCTION && wheel && (!strcmp(type, "IMPROVEMENT_MINE") || !strcmp(type, "IMPROVEMENT_LUMBERMILL"))
+		&& WaterTech(player, "TECH_MACHINERY")) return 1;
+	if (yield == YIELD_GOLD && channel && !strcmp(type, "IMPROVEMENT_TRADING_POST") && WaterTech(player, "TECH_ECONOMICS")) return 1;
+	return 0;
+}
+
+
 bool CvPlot::isFreshWater(bool bUseCachedValue) const
 {
 	if(!bUseCachedValue || !m_bWaterFlagsValid)
@@ -1499,15 +1655,14 @@ void CvPlot::updateWaterFlags() const
 
 	// Adjacent to water (6 plot directions)
 	bool bAdjacentToWater = false;
+	m_adjacentWaterworks = 0;
 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
 	{
-		CvPlot* pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
-
-		if(pAdjacentPlot != NULL && pAdjacentPlot->isWater())
-		{
-			bAdjacentToWater = true;
-			break;
-		}
+		CvPlot* pAdjacentPlot = WaterNeighbor(*this, iI);
+		if (!pAdjacentPlot) continue;
+		if (pAdjacentPlot->isWater()) bAdjacentToWater = true;
+		if (pAdjacentPlot->getImprovementType() != NO_IMPROVEMENT && pAdjacentPlot->waterworkSupplied())
+			m_adjacentWaterworks |= WaterRole(pAdjacentPlot->getImprovementType());
 	}
 	m_bIsAdjacentToWater = bAdjacentToWater;
 
@@ -1522,7 +1677,7 @@ void CvPlot::updateWaterFlags() const
 	{
 		bFreshWater = false;
 	}
-	else if(isRiver())
+	else if(isRiver() || m_adjacentWaterworks || waterworkSupplied())
 	{
 		bFreshWater = true;
 	}
@@ -2658,6 +2813,8 @@ bool CvPlot::canHaveImprovement(ImprovementTypes eImprovement, TeamTypes eTeam, 
 	{
 		return false;
 	}
+
+	if (pkImprovementInfo->GetRiverWaterwork() && !WaterSiteValid(*this, pkImprovementInfo->GetRiverWaterwork())) return false;
 
 	if((pkImprovementInfo->IsGreatRiverBridge() || pkImprovementInfo->IsGreatRiverFerry()) &&
 		riverCrossingBlock(eImprovement) != NULL) return false;
@@ -7302,6 +7459,7 @@ void CvPlot::setFeatureType(FeatureTypes eNewValue, int iVariety)
 		m_eFeatureType = eNewValue;
 
 		invalidateWaterFlags();
+		if (WaterRole(getImprovementType()) == WATER_WHEEL) refreshWaterworks();
 
 #if defined(MOD_ROG_CORE)
 		CvCity* pOwningCity = getWorkingCity();
@@ -8263,6 +8421,7 @@ void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder
 		m_eImprovementType = eNewValue;
 
 		invalidateWaterFlags();
+		if (WaterRole(eOldImprovement) || WaterRole(eNewValue)) refreshWaterworks();
 
 		// Barbarian camps are potential explorer targets, so flag the goody hut/exploration plot
 		// lists for a rebuild when a camp is created or removed. Garrison changes on an existing
@@ -8639,6 +8798,7 @@ void CvPlot::SetImprovementPillaged(bool bPillaged)
 	if(bPillaged != bWasPillaged)
 	{
 		m_bImprovementPillaged = bPillaged;
+		if (WaterRole(getImprovementType())) refreshWaterworks();
 		if(isGreatRiverWater() && getImprovementType() != NO_IMPROVEMENT &&
 			GC.getImprovementInfo(getImprovementType())->IsGreatRiverBridge())
 			refreshBridgeRoutes(*this);
@@ -9861,7 +10021,11 @@ int CvPlot::calculateImprovementYieldChange(ImprovementTypes eImprovement, Yield
 	if (!pImprovement)
 		return 0;
 
+	// An intact dry channel retains culture, but not its production.
+	if (eYield == YIELD_PRODUCTION && pImprovement->GetRiverWaterwork() == WATER_CHANNEL &&
+		eImprovement == getImprovementType() && !waterworkSupplied()) return 0;
 	iYield = pImprovement->GetYieldChange(eYield);
+	iYield += waterworksBonus(eImprovement, eYield, ePlayer, false);
 
 	int iYieldChangePerEra = pImprovement->GetYieldChangePerEra(eYield);
 	if (ePlayer != NO_PLAYER && iYieldChangePerEra > 0)
@@ -10487,6 +10651,7 @@ int CvPlot::calculateYield(YieldTypes eYield, bool bDisplay)
 		iYield += (iTemp / 100);
 	}
 
+	if (bCity) iYield += waterworksBonus(NO_IMPROVEMENT, eYield, ePlayer, true);
 	iYield += GC.getGame().getPlotExtraYield(m_iX, m_iY, eYield);
 
 	if(ePlayer != NO_PLAYER)
@@ -13830,6 +13995,7 @@ int CvPlot::getYieldWithBuild(BuildTypes eBuild, YieldTypes eYield, bool bWithUp
 		iYield += (iTemp / 100);
 	}
 
+	if (bCity) iYield += waterworksBonus(NO_IMPROVEMENT, eYield, ePlayer, true);
 	iYield += GC.getGame().getPlotExtraYield(m_iX, m_iY, eYield);
 
 	if(ePlayer != NO_PLAYER)

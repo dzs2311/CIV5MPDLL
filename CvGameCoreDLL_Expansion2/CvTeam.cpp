@@ -7476,9 +7476,16 @@ void CvTeam::processTech(TechTypes eTech, int iChange)
 		}
 	}
 
+	// These technologies unlock adjacency on the receiving tile, independent
+	// of the standard Improvement_TechYieldChanges on the waterworks.
+	const bool waterTech = !strcmp(pTech->GetType(), "TECH_CIVIL_SERVICE") ||
+		!strcmp(pTech->GetType(), "TECH_MACHINERY") || !strcmp(pTech->GetType(), "TECH_ECONOMICS");
 	for(iI = 0; iI < GC.getMap().numPlots(); iI++)
 	{
 		pLoopPlot = GC.getMap().plotByIndexUnchecked(iI);
+		if (waterTech && pLoopPlot->getTeam() == GetID() &&
+			(pLoopPlot->isCity() || pLoopPlot->getImprovementType() != NO_IMPROVEMENT))
+			pLoopPlot->updateYield();
 
 		eResource = pLoopPlot->getResourceType();
 
