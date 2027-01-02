@@ -599,6 +599,7 @@ public:
 			   // Private variants need GPU buffers but have no EXE tap key.
 			   && !(m_greatriverFacilities && (std::find(m_canal.begin(),m_canal.end(),int(f))!=m_canal.end()
 			       || std::find(m_aq.begin(),m_aq.end(),int(f))!=m_aq.end()
+                   || m_forts.count(m_lib.files()[f].gr2) != 0
                    || std::find(m_dam.begin(),m_dam.end(),int(f))!=m_dam.end())))
 				continue;
 			// [Renderer] ServerGreatRiverFacilities: the facility switch owns the SPGR_* files. With ServerLandmarks = 1
@@ -617,6 +618,11 @@ public:
 			if(QpcToMs(Qpc() - q0) >= budgetMs)
 				break;
 		}
+        if(m_next==m_prepared.size() && !m_forts.empty()) {
+            size_t ready=0;
+            for(const auto& fort:m_forts) if(m_prepared[fort.second]) ++ready;
+            RNote("SPGR guard: GPU ready %u/%u registered layouts",unsigned(ready),unsigned(m_forts.size()));
+        }
 		return changed;
 	}
 	void drawableKeys(std::vector<KeyInfo>& out) const override
