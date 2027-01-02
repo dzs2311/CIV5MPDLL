@@ -190,6 +190,7 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 	Method(CanNukeAt);
 
 	Method(CanRangeStrike);
+	Method(GetBridgePassage);
 	Method(GetBridgeCombatPreview);
 	Method(CanRangeStrikeAt);
 
@@ -1620,6 +1621,36 @@ int CvLuaUnit::lCanRangeStrike(lua_State* L)
 }
 //------------------------------------------------------------------------------
 // Visible, currently legal land strikes only. Never roll the game RNG for UI.
+int CvLuaUnit::lGetBridgePassage(lua_State* L)
+{
+	CvUnit* unit = GetInstance(L);
+	CvPlot* site = CvLuaPlot::GetInstance(L, 2);
+	if (!unit || !site || unit->getOwner() != GC.getGame().getActivePlayer() ||
+		unit->getDomainType() != DOMAIN_SEA || !site->isVisible(unit->getTeam()) || !site->isFortBridge())
+		return 0;
+
+	const char* status = "OPEN";
+	if (unit->hasHostileBridgeGuard(*site))
+	{
+		status = "GUARD";
+		if (unit->plot() && unit->plot()->isAdjacent(site))
+		{
+			status = "NO_EXIT";
+			for (int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+			{
+				CvPlot* dest = plotDirection(site->getX(), site->getY(), (DirectionTypes)i);
+				if (!dest || dest == unit->plot() || !dest->isVisible(unit->getTeam())) continue;
+				const int cost = unit->fortTransitCost(*site, *dest);
+				if (cost >= 0) { status = "GUARD"; break; }
+				if (cost == -2) status = "WAIT";
+			}
+		}
+	}
+	else if (site->isVisibleEnemyUnit(unit)) status = "BLOCKED";
+	lua_pushstring(L, status);
+	return 1;
+}
+
 int CvLuaUnit::lGetBridgeCombatPreview(lua_State* L)
 {
 	CvUnit* unit = GetInstance(L);

@@ -4167,6 +4167,20 @@ bool CvUnit::willRevealByMove(const CvPlot& plot) const
 }
 
 //	--------------------------------------------------------------------------------
+// Called for a guarded span only. Negative results distinguish blocked exits from waiting.
+int CvUnit::fortTransitCost(const CvPlot& site, const CvPlot& exitPlot) const
+{
+	const CvPlot* start = plot();
+	if (!start || start == &exitPlot || !start->isAdjacent(&site) || !site.isAdjacent(&exitPlot) ||
+		!start->canalEdge(site, start) || !site.canalEdge(exitPlot, start) ||
+		!canEnterTerrain(site) || !canEnterTerritory(site.getTeam(), false, false, false, site.getOwner()) ||
+		!canMoveInto(exitPlot, MOVEFLAG_DESTINATION) || exitPlot.isVisibleEnemyUnit(this)) return -1;
+	const int entry = site.movementCost(this, start, getMoves());
+	if (entry >= getMoves()) return -2;
+	const int departure = exitPlot.movementCost(this, &site, getMoves() - entry);
+	return departure > getMoves() - entry ? -2 : entry + departure;
+}
+
 bool CvUnit::hasHostileBridgeGuard(const CvPlot& site) const
 {
 	if (getDomainType() != DOMAIN_SEA || !site.isFortBridge() || !site.isVisible(getTeam())) return false;
@@ -32251,16 +32265,10 @@ int CvUnit::UnitPathTo(int iX, int iY, int iFlags, int iPrevETA, bool bBuildingR
 		if (bEndMove || m_kLastPath.size() < 3) return 0;
 		const CvPathNode& next = m_kLastPath[m_kLastPath.size() - 3];
 		CvPlot* exitPlot = GC.getMap().plotCheckInvalid(next.m_iX, next.m_iY);
-		if (!exitPlot || !plot()->isAdjacent(pPathPlot) || !pPathPlot->isAdjacent(exitPlot) ||
-			!plot()->canalEdge(*pPathPlot, plot()) || !pPathPlot->canalEdge(*exitPlot, plot()) ||
-			!canEnterTerrain(*pPathPlot) || !canEnterTerritory(pPathPlot->getTeam(), false, false, false, pPathPlot->getOwner()) ||
-			!canMoveInto(*exitPlot, MOVEFLAG_DESTINATION) || exitPlot->isVisibleEnemyUnit(this)) return 0;
-		const int entry = pPathPlot->movementCost(this, plot(), getMoves());
-		if (entry >= getMoves()) return 0;
-		const int departure = exitPlot->movementCost(this, pPathPlot, getMoves() - entry);
-		if (departure > getMoves() - entry) return 0;
+		const int cost = exitPlot ? fortTransitCost(*pPathPlot, *exitPlot) : -1;
+		if (cost < 0) return 0;
 		m_kLastPath.pop_back();
-		moveWithCost(*exitPlot, true, entry + departure);
+		moveWithCost(*exitPlot, true, cost);
 		bMoved = true;
 	}
 	else
