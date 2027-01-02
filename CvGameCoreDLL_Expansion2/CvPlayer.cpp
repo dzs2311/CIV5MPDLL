@@ -5915,6 +5915,16 @@ void CvPlayer::doTurn()
 	AI_PERF_FORMAT("AI-perf.csv", ("CvPlayer::doTurn(), Turn %d, %s", GC.getGame().getGameTurn(), getCivilizationShortDescription()));
 
 	CvTurnProfile::Scope _turnProfilePlayerTurn("player.doTurn", GC.getGame().getGameTurn(), GetID());
+	if (GC.getGame().isOption("GAMEOPTION_SP_GREAT_RIVER"))
+	{
+		const CvPlotsVector& owned = GetPlots();
+		for (size_t i = 0; i < owned.size(); ++i)
+		{
+			if (owned[i] < 0) continue;
+			CvPlot* p = GC.getMap().plotByIndex(owned[i]);
+			if (p && p->getOwner() == GetID()) p->recoverBridge();
+		}
+	}
 
 	CvAssertMsg(isAlive(), "isAlive is expected to be true");
 

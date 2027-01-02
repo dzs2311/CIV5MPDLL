@@ -106,6 +106,7 @@ protected:
 	static int lGetBuildTime(lua_State* L);
 	static int lGetSuppliedWaterworkYields(lua_State* L);
 	static int lGetWaterworkAdjacency(lua_State* L);
+	static int lGetBridgeHitPoints(lua_State* L);
 	static int lGetRiverBuildPreview(lua_State* L);
 	static int lGetBuildTurnsLeft(lua_State* L);
 	static int lGetBuildTurnsTotal(lua_State* L);

@@ -3843,6 +3843,33 @@ void CvUnitCombat::ResolveCombat(const CvCombatInfo& kInfo, uint uiParentEventID
 }
 
 //	----------------------------------------------------------------------------
+// Fortifications take the entire strike. Never enter unit kill/XP processing.
+static void StrikeFortBridge(CvUnit& attacker, CvPlot& target, bool ranged)
+{
+	const int defense = 2200; // unit strengths are in hundredths
+	const int strength = std::max(1, ranged ? attacker.GetMaxRangedCombatStrength(NULL, NULL, true, true) :
+		attacker.GetMaxAttackStrength(attacker.plot(), &target, NULL));
+	int damage = attacker.getCombatDamage(strength, defense, attacker.getDamage(), true, false, false);
+	if (ranged)
+	{
+		const int siege = GC.getInfoTypeForString("UNITCOMBAT_SIEGE", true);
+		damage = damage * ((siege >= 0 && attacker.getUnitCombatType() == siege) ? 125 : 60) / 100;
+	}
+	target.damageBridge(std::max(1, damage));
+	if (!ranged)
+	{
+		const int retaliation = std::min(12, attacker.getCombatDamage(defense, strength, 0, true, false, false) * 40 / 100);
+		attacker.setMadeAttack(true);
+		if (retaliation > 0) attacker.changeDamage(retaliation, target.getOwner());
+		if (attacker.isDelayedDeath() || attacker.IsDead()) return;
+		if (target.bridgeHP() == 0 && !target.getNumUnits() && attacker.canMoveInto(target))
+			attacker.UnitMove(&target, false, NULL, true);
+		else
+			attacker.changeMoves(-GC.getMOVE_DENOMINATOR());
+	}
+	if (!attacker.canMoveAfterAttacking() && attacker.isOutOfAttacks()) attacker.finishMoves();
+}
+
 CvUnitCombat::ATTACK_RESULT CvUnitCombat::Attack(CvUnit& kAttacker, CvPlot& targetPlot, ATTACK_OPTION eOption)
 {
 	CvString strBuffer;
@@ -3861,6 +3888,13 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::Attack(CvUnit& kAttacker, CvPlot& targ
 	kAttacker.setFortifyTurns(0);
 
 	UnitHandle pDefender;
+	if (targetPlot.blocksBridgeAttack(kAttacker))
+	{
+		if (!kAttacker.canMove() || !kAttacker.plot()->isAdjacent(&targetPlot) ||
+			!kAttacker.canMoveInto(targetPlot, CvUnit::MOVEFLAG_ATTACK)) return ATTACK_ABORTED;
+		StrikeFortBridge(kAttacker, targetPlot, false);
+		return ATTACK_COMPLETED;
+	}
 	pDefender = targetPlot.getBestDefender(NO_PLAYER, kAttacker.getOwner(), &kAttacker, true);
 
 	// JAR - without pDefender, nothing in here is going to work, just crash
@@ -4108,6 +4142,11 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackRanged(CvUnit& kAttacker, int iX
 		}
 		int iMoveCost = GC.getMOVE_DENOMINATOR() * kAttacker.GetRangeAttackCostModifier() / 100;
 		kAttacker.changeMoves(-iMoveCost);
+		if (pPlot->blocksBridgeAttack(kAttacker))
+		{
+			StrikeFortBridge(kAttacker, *pPlot, true);
+			return ATTACK_COMPLETED;
+		}
 	}
 
 	// Unit that attacks loses his Fort bonus

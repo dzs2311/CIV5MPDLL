@@ -4169,6 +4169,9 @@ bool CvUnit::willRevealByMove(const CvPlot& plot) const
 //	--------------------------------------------------------------------------------
 bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 {
+	const bool hostileBridge = plot.blocksBridgeAttack(*this);
+	if (hostileBridge && (!(bMoveFlags & MOVEFLAG_ATTACK) || isEmbarked() || !IsCanAttackWithMove() ||
+		(!(bMoveFlags & MOVEFLAG_NOT_ATTACKING_THIS_TURN) && !IsCanAttackWithMoveNow()))) return false;
 	if(getDomainType()==DOMAIN_SEA && this->plot() && (plot.isCanal() || this->plot()->isCanal()) &&
 		this->plot()->isAdjacent(&plot) && !this->plot()->canalEdge(plot,this->plot())) return false;
 
@@ -4380,7 +4383,7 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 
 				if(!bCanAdvanceOnDeadUnit)
 				{
-					if(plot.isVisibleEnemyUnit(this) != (bMoveFlags & MOVEFLAG_ATTACK))
+					if(!hostileBridge && plot.isVisibleEnemyUnit(this) != (bMoveFlags & MOVEFLAG_ATTACK))
 					{
 						// Prevent an attack from failing if a city is empty but still an "enemy" capable of being attacked (this wouldn't happen before in Civ 4)
 						if(!(bMoveFlags & MOVEFLAG_ATTACK) || !plot.isEnemyCity(*this))
@@ -30629,6 +30632,8 @@ bool CvUnit::canRangeStrikeAt(int iX, int iY, bool bNeedWar, bool bNoncombatAllo
 	}
 
 	CvPlot* pTargetPlot = GC.getMap().plot(iX, iY);
+	if (pTargetPlot && !isEmbarked() && pTargetPlot->isVisible(getTeam()) && pTargetPlot->blocksBridgeAttack(*this))
+		return true;
 	if (pTargetPlot && !pTargetPlot->isCity() && UnitPromotionEffects::CanRangeAttackAt(*this, iX, iY)) {
 		return true;
 	}
@@ -31989,7 +31994,7 @@ bool CvUnit::UnitAttack(int iX, int iY, int iFlags, int iSteps)
 			{
 				// if there are no defenders, do not attack
 				UnitHandle pBestDefender = pDestPlot->getBestDefender(NO_PLAYER, getOwner(), this, true);
-				if(!pBestDefender)
+				if(!pBestDefender && !pDestPlot->blocksBridgeAttack(*this))
 				{
 					return false;
 				}
@@ -32000,8 +32005,7 @@ bool CvUnit::UnitAttack(int iX, int iY, int iFlags, int iSteps)
 					return false;
 				}
 
-				bAttack = true;
-				CvUnitCombat::Attack(*this, *pDestPlot, (iFlags &  MISSION_MODIFIER_NO_DEFENSIVE_SUPPORT)?CvUnitCombat::ATTACK_OPTION_NO_DEFENSIVE_SUPPORT:CvUnitCombat::ATTACK_OPTION_NONE);
+				bAttack = CvUnitCombat::ATTACK_ABORTED != CvUnitCombat::Attack(*this, *pDestPlot, (iFlags &  MISSION_MODIFIER_NO_DEFENSIVE_SUPPORT)?CvUnitCombat::ATTACK_OPTION_NO_DEFENSIVE_SUPPORT:CvUnitCombat::ATTACK_OPTION_NONE);
 			}
 
 			// Barb camp here that was attacked?
@@ -32019,6 +32023,7 @@ bool CvUnit::UnitAttack(int iX, int iY, int iFlags, int iSteps)
 bool CvUnit::UnitMove(CvPlot* pPlot, bool bCombat, CvUnit* pCombatUnit, bool bEndMove)
 {
 	VALIDATE_OBJECT
+	if (pPlot && pPlot->blocksBridgeAttack(*this)) return false;
 	bool bCanMoveIntoPlot = false;
 	if(canMove() && pPlot)
 	{
@@ -32192,7 +32197,7 @@ int CvUnit::UnitPathTo(int iX, int iY, int iFlags, int iPrevETA, bool bBuildingR
 			// We can't move into tiles with enemy combat units, so getBestDefender should return null on the tile
 			// If there is no defender but we can attack move into the tile, then we know that it is a civilian unit and we should be able to move into it
 			const UnitHandle pDefender = pDestPlot->getBestDefender(NO_PLAYER, getOwner(), this, true);
-			if(!pDefender && !pDestPlot->isEnemyCity(*this) && canMoveInto(*pDestPlot, MOVEFLAG_ATTACK | MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE))
+			if(!pDefender && !pDestPlot->blocksBridgeAttack(*this) && !pDestPlot->isEnemyCity(*this) && canMoveInto(*pDestPlot, MOVEFLAG_ATTACK | MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE))
 			{
 				// Turn on ability to move into enemy units in this case so we can capture civilians
 				iFlags |= MOVE_UNITS_THROUGH_ENEMY;

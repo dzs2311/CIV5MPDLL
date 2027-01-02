@@ -1,0 +1,79 @@
+-- Disposable --check on a fresh Great River map, e.g. standard Continents 30021.
+local player=Players[0]
+local team=Teams[player:GetTeam()]
+local enemy=Players[1]:GetTeam()
+if not team:IsAtWar(enemy) then team:DeclareWar(enemy) end
+assert(team:IsAtWar(enemy))
+local site,bank
+for i=0,Map.GetNumPlots()-1 do
+    local p=Map.GetPlotByIndex(i)
+    if p:GetFeatureType()==GameInfoTypes.FEATURE_SP_GREAT_RIVER and p:GetNumUnits()==0 then
+        for d=0,5 do
+            local q=Map.PlotDirection(p:GetX(),p:GetY(),d)
+            if q and not q:IsWater() and not q:IsMountain() and q:GetFeatureType()~=p:GetFeatureType() and q:GetNumUnits()==0 then
+                site,bank=p,q
+                break
+            end
+        end
+    end
+    if site then break end
+end
+assert(site)
+site:SetOwner(1,-1)
+bank:SetOwner(1,-1)
+bank:SetImprovementType(GameInfoTypes.IMPROVEMENT_FARM)
+local function spawn(kind,p)
+    local u=player:InitUnit(GameInfoTypes[kind],p:GetX(),p:GetY())
+    assert(u and u:GetPlot()==p,kind)
+    u:SetMoves(240)
+    return u
+end
+local fort=assert(GameInfoTypes.IMPROVEMENT_SPGR_FORT)
+local x,y=site:GetX(),site:GetY()
+site:SetImprovementType(fort)
+local bow=spawn("UNIT_ARCHER",bank)
+local hp,cap,strength=site:GetBridgeHitPoints()
+print("FORT fresh",hp,cap,strength)
+assert(hp==80 and cap==80 and strength==22,"fresh")
+assert(bow:CanRangeStrikeAt(x,y),"target empty bridge")
+bow:RangeStrike(x,y)
+local hurt=site:GetBridgeHitPoints()
+print("FORT ranged",hurt)
+assert(hurt<80 and hurt>0,"ranged")
+bow:Kill(false,-1)
+local army=spawn("UNIT_SWORDSMAN",bank)
+assert(army:CanMoveOrAttackInto(site,0,1),"attack move")
+army:PushMission(MissionTypes.MISSION_MOVE_TO,x,y,0,0,1)
+print("FORT melee",site:GetBridgeHitPoints(),army:GetDamage(),army:GetMoves())
+assert(site:GetBridgeHitPoints()<hurt and army:GetDamage()>0 and army:GetDamage()<=12,"melee")
+assert(army:GetPlot()==bank,"held")
+army:Kill(false,-1)
+local guard=Players[1]:InitUnit(GameInfoTypes.UNIT_WARRIOR,x,y)
+assert(guard:GetPlot()==site,"guard")
+local observer
+for i=1,16 do
+ local archer=spawn("UNIT_CROSSBOWMAN",bank)
+ archer:RangeStrike(x,y)
+ local left=site:GetBridgeHitPoints()
+ assert(guard:GetDamage()==0,"spill")
+ if left==0 then observer=archer; break end
+ archer:Kill(false,-1)
+end
+assert(site:GetBridgeHitPoints()==0 and site:GetOwner()==1 and not site:IsImprovementPillaged(),"breach")
+site:SetImprovementPillaged(true)
+assert(not site:GetBridgeHitPoints(),"pillaged")
+site:SetImprovementPillaged(false)
+assert(site:GetBridgeHitPoints()==10,"repair")
+guard:Kill(false,-1)
+local ship=spawn("UNIT_TRIREME",site)
+assert(ship:GetPlot()==site and site:GetBridgeHitPoints()==10,"ship on empty bridge")
+ship:Kill(false,-1)
+observer:Kill(false,-1)
+local assault=spawn("UNIT_INFANTRY",bank)
+assault:PushMission(MissionTypes.MISSION_MOVE_TO,x,y,0,0,1)
+print("FORT assault",site:GetBridgeHitPoints(),assault:GetPlot()==site)
+assert(site:GetBridgeHitPoints()==0 and assault:GetPlot()==site,"breach advance")
+assert(site:GetOwner()==1,"bridge ownership")
+site:SetImprovementType(GameInfoTypes.IMPROVEMENT_SPGR_STOCKADE)
+assert(not site:GetBridgeHitPoints(),"other")
+print("CHECK fort bridge passed")

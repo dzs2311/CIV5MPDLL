@@ -59,7 +59,7 @@
 // Version 7
 //   * Added m_eImprovementTypeUnderConstruction variable to be serialized
 //------------------------------------------------------------------------------
-const int g_CurrentCvPlotVersion = 8;
+const int g_CurrentCvPlotVersion = 9;
 
 //	--------------------------------------------------------------------------------
 namespace FSerialization
@@ -187,6 +187,7 @@ unsigned CvPlot::sm_uiYieldStamp = 0;
 CvPlot::CvPlot() :
 	m_syncArchive(*this)
 	, m_eFeatureType("CvPlot::m_eFeatureType", m_syncArchive, true)
+	, m_bridgeState("CvPlot::m_bridgeState", m_syncArchive, true)
 	, m_riverDownstream("CvPlot::m_riverDownstream", m_syncArchive, true)
 {
 	FSerialization::plotsToCheck.insert(this);
@@ -257,6 +258,7 @@ void CvPlot::reset(int iX, int iY, bool bConstructorCall)
 	m_iArea = FFreeList::INVALID_INDEX;
 	m_iLandmass = FFreeList::INVALID_INDEX;
 	m_iFeatureVariety = 0;
+	m_bridgeState = 0;
 	m_riverDownstream = 0;
 	m_iOwnershipDuration = 0;
 	m_iImprovementDuration = 0;
@@ -4264,12 +4266,66 @@ bool CvPlot::isMilitaryRiverBridge() const
 	return isGreatRiverWater() && hasGreatRiverBridge() && GC.getImprovementInfo(getImprovementType())->IsRiverBridgeMilitary();
 }
 
+namespace
+{
+	// Zero-initialized and pre-v9 plots have no damage.
+	enum { BridgeMax = 80, BridgeDamageMask = 127, BridgeHit = 128, BridgeHeld = 256 };
+}
+
+bool CvPlot::isFortBridge() const
+{
+	return getImprovementType() != NO_IMPROVEMENT && isMilitaryRiverBridge() &&
+		!strcmp(GC.getImprovementInfo(getImprovementType())->GetType(), "IMPROVEMENT_SPGR_FORT");
+}
+
+int CvPlot::bridgeHP() const
+{
+	return isFortBridge() ? std::max(0, int(BridgeMax) - (m_bridgeState.get() & BridgeDamageMask)) : -1;
+}
+
+bool CvPlot::blocksBridgeAttack(const CvUnit& unit) const
+{
+	return unit.getDomainType() == DOMAIN_LAND && getTeam() != NO_TEAM &&
+		GET_TEAM(unit.getTeam()).isAtWar(getTeam()) && bridgeHP() > 0;
+}
+
+void CvPlot::damageBridge(int damage)
+{
+	const int hp = bridgeHP();
+	if (hp <= 0 || damage <= 0) return;
+	m_bridgeState = (BridgeMax - std::max(0, hp - damage)) | BridgeHit;
+}
+
+void CvPlot::recoverBridge()
+{
+	if (!m_bridgeState.get() || !isFortBridge() || getOwner() == NO_PLAYER) return;
+	bool guarded = false, contested = false;
+	for (int d = -1; d < NUM_DIRECTION_TYPES; ++d)
+	{
+		CvPlot* p = d < 0 ? this : plotDirection(getX(), getY(), (DirectionTypes)d);
+		if (!p) continue;
+		for (int i = 0; i < p->getNumUnits(); ++i)
+		{
+			CvUnit* u = p->getUnitByIndex(i);
+			if (!u || u->getDomainType() != DOMAIN_LAND || u->isEmbarked() || u->isDelayedDeath()) continue;
+			if (GET_TEAM(getTeam()).isAtWar(u->getTeam())) contested = true;
+			if (p == this && u->getOwner() == getOwner() && u->IsCombatUnit()) guarded = true;
+		}
+	}
+	const int state = m_bridgeState.get();
+	int damage = state & BridgeDamageMask;
+	if (!contested && !(state & BridgeHit) && (damage < BridgeMax || (guarded && (state & BridgeHeld))))
+		damage = std::max(0, damage - 10);
+	m_bridgeState = damage | ((damage == BridgeMax && guarded) ? BridgeHeld : 0);
+}
+
 int CvPlot::riverDefenseBonus(TeamTypes defender) const
 {
 	if(defender == NO_TEAM || getTeam() != defender) return 0;
 	if(isGreatRiverWater())
 	{
 		if(!hasGreatRiverBridge() && !hasGreatRiverFerry()) return 0;
+		if (bridgeHP() == 0) return 0;
 		return GC.getImprovementInfo(getImprovementType())->GetRiverCrossingDefense();
 	}
 	if(!isGreatRiverBank()) return 0;
@@ -4279,6 +4335,7 @@ int CvPlot::riverDefenseBonus(TeamTypes defender) const
 		const CvPlot* span = plotDirection(getX(), getY(), (DirectionTypes)d);
 		if(!span || span->getTeam() != defender || !span->isGreatRiverWater()) continue;
 		if(!span->hasGreatRiverBridge() && !span->hasGreatRiverFerry()) continue;
+		if (span->bridgeHP() == 0) continue;
 		best = std::max(best, GC.getImprovementInfo(span->getImprovementType())->GetRiverBankDefense());
 	}
 	return best;
@@ -6696,6 +6753,7 @@ void CvPlot::setOwner(PlayerTypes eNewValue, int iAcquiringCityID, bool bCheckUn
 			pUnitNode = headUnitNode();
 
 			// ACTUALLY CHANGE OWNERSHIP HERE
+			if (m_bridgeState.get()) m_bridgeState = m_bridgeState.get() & ~BridgeHeld;
 			m_eOwner = eNewValue;
 
 			setWorkingCityOverride(NULL);
@@ -8604,6 +8662,7 @@ void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder
 		const bool bridgeChanged = isGreatRiverWater() && !IsImprovementPillaged() &&
 			(hasGreatRiverBridge() || (eNewValue != NO_IMPROVEMENT && GC.getImprovementInfo(eNewValue)->IsGreatRiverBridge()));
 		m_eImprovementType = eNewValue;
+		m_bridgeState = 0;
 
 		invalidateWaterFlags();
 		if (WaterRole(eOldImprovement) || WaterRole(eNewValue)) refreshWaterworks();
@@ -8984,6 +9043,7 @@ void CvPlot::SetImprovementPillaged(bool bPillaged)
 	if(bPillaged != bWasPillaged)
 	{
 		m_bImprovementPillaged = bPillaged;
+		if (!bPillaged && isFortBridge()) m_bridgeState = BridgeMax - 10;
 		if (WaterRole(getImprovementType())) refreshWaterworks();
 		if (isCanal()) { ++sm_riverRevision; refreshCanalRoutes(*this); }
 		if(isGreatRiverWater() && getImprovementType() != NO_IMPROVEMENT &&
@@ -13055,6 +13115,8 @@ void CvPlot::addUnit(CvUnit* pUnit, bool bUpdate)
 //	--------------------------------------------------------------------------------
 void CvPlot::removeUnit(CvUnit* pUnit, bool bUpdate)
 {
+	if ((m_bridgeState.get() & BridgeHeld) && pUnit && pUnit->getOwner() == getOwner() && pUnit->IsCombatUnit() && pUnit->getDomainType() == DOMAIN_LAND)
+		m_bridgeState = m_bridgeState.get() & ~BridgeHeld;
 	IDInfo* pUnitNode;
 
 	pUnitNode = headUnitNode();
@@ -13296,6 +13358,9 @@ void CvPlot::read(FDataStream& kStream)
 	char downstream = 0;
 	if(uiVersion >= 8) kStream >> downstream;
 	m_riverDownstream = downstream;
+	unsigned short bridge = 0;
+	if(uiVersion >= 9) kStream >> bridge;
+	m_bridgeState = bridge;
 	kStream >> m_iOwnershipDuration;
 	kStream >> m_iImprovementDuration;
 	kStream >> m_iUpgradeProgress;
@@ -13518,6 +13583,7 @@ void CvPlot::write(FDataStream& kStream) const
 	kStream << m_iArea;
 	kStream << m_iFeatureVariety;
 	kStream << m_riverDownstream.get();
+	kStream << (unsigned short)m_bridgeState.get();
 	kStream << m_iOwnershipDuration;
 	kStream << m_iImprovementDuration;
 	kStream << m_iUpgradeProgress;

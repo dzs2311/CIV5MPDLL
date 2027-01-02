@@ -124,6 +124,7 @@ void CvLuaPlot::PushMethods(lua_State* L, int t)
 	Method(GetBuildTime);
 	Method(GetSuppliedWaterworkYields);
 	Method(GetWaterworkAdjacency);
+	Method(GetBridgeHitPoints);
 	Method(GetRiverBuildPreview);
 	Method(GetBuildTurnsLeft);
 	Method(GetBuildTurnsTotal);
@@ -824,6 +825,19 @@ int CvLuaPlot::lGetWaterworkAdjacency(lua_State* L)
 		const int base = plot->waterworksBonus(imp, yields[i], owner, plot->isCity());
 		lua_pushinteger(L, plot->waterworksBonus(imp, yields[i], owner, plot->isCity(), info->GetRiverWaterwork()) - base);
 	}
+	return 3;
+}
+
+int CvLuaPlot::lGetBridgeHitPoints(lua_State* L)
+{
+	CvPlot* plot = GetInstance(L);
+	const PlayerTypes player = GC.getGame().getActivePlayer();
+	if (!plot || player == NO_PLAYER || !plot->isVisible(GET_PLAYER(player).getTeam())) return 0;
+	const int hp = plot->bridgeHP();
+	if (hp < 0) return 0;
+	lua_pushinteger(L, hp);
+	lua_pushinteger(L, 80);
+	lua_pushinteger(L, 22);
 	return 3;
 }
 

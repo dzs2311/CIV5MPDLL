@@ -1407,7 +1407,7 @@ int PathValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* poin
 				kToNodeCacheData.bContainsOtherFriendlyTeamCity = true;
 		}
 		kToNodeCacheData.bContainsEnemyCity = pToPlot->isEnemyCity(*pUnit);
-		kToNodeCacheData.bContainsVisibleEnemy = pToPlot->isVisibleEnemyUnit(pUnit);
+		kToNodeCacheData.bContainsVisibleEnemy = pToPlot->isVisibleEnemyUnit(pUnit) || pToPlot->blocksBridgeAttack(*pUnit);
 		// Only read for plots with an enemy, but ask for every plot. Comparing stacked defenders also refreshes the cached resource
 		// counts of their owner (CvPlayer::getNumResourceAvailable), and yields and happiness are read from that cache.
 		kToNodeCacheData.bContainsVisibleEnemyDefender = pToPlot->getBestDefender(NO_PLAYER, unit_owner, pUnit).pointer() != NULL;

@@ -555,6 +555,11 @@ public:
 	int riverBridgeLevel() const;
 	const char* riverCrossingBlock(ImprovementTypes target) const;
 	bool isMilitaryRiverBridge() const;
+	bool isFortBridge() const;
+	bool blocksBridgeAttack(const CvUnit& unit) const;
+	int bridgeHP() const;
+	void damageBridge(int damage);
+	void recoverBridge();
 	int riverDefenseBonus(TeamTypes defender) const;
 	bool hasRiverRoadAccess() const;
 	BuildTypes plannedRiverCrossing(PlayerTypes owner, bool bridge, const CvUnit* worker = NULL) const;
@@ -1118,6 +1123,7 @@ protected:
 
 	FAutoArchiveClassContainer<CvPlot> m_syncArchive; // this must appear before the first auto variable in the class
 	FAutoVariable<char, CvPlot> /*FeatureTypes*/ m_eFeatureType;
+	FAutoVariable<int, CvPlot> m_bridgeState;
 	FAutoVariable<char, CvPlot> m_riverDownstream; // direction + 1, zero for unspecified
 	char /*ResourceTypes*/ m_eResourceType;
 	char /*ImprovementTypes*/ m_eImprovementType;
