@@ -60,6 +60,22 @@ go(a,600)
 assert(ship:GetPlot()==a,"return")
 local reverse=600-ship:GetMoves()
 assert(forward>1 and reverse>1)
+-- Queue without executing, then preview with just under the two-edge budget.
+ship:SetMoves(0)
+ship:PushMission(MissionTypes.MISSION_MOVE_TO,b:GetX(),b:GetY(),0,1,0)
+for _,moves in ipairs({forward-1,1,forward,forward+1}) do
+    ship:SetMoves(moves)
+    local path=ship:GetActivePath()
+    assert(#path==3,"crossing path "..#path)
+    local wait=moves<forward
+    local turn=wait and 2 or 1
+    print("FORT preview",moves,path[2].Turn,path[3].Turn,path[3].RemainingMovement)
+    assert(ship:GetPathEndTurnPlot()==(wait and a or b),"wrong turn endpoint")
+    assert(path[2].Turn==turn and path[3].Turn==turn,"split crossing")
+    assert(path[3].RemainingMovement==(wait and ship:MaxMoves() or moves)-forward,"exit budget")
+    assert(ship:GetMoves()==moves and ship:GetPlot()==a,"preview side effect")
+end
+ship:PopMission()
 go(b,forward-1)
 assert(ship:GetPlot()==a,"one short")
 go(b,forward)

@@ -33006,6 +33006,23 @@ bool CvUnit::GeneratePath(const CvPlot* pToPlot, int iFlags, bool bReuse, int* p
 
 	CvAStar::CopyPath(kPathFinder.GetLastNode(), m_kLastPath);
 
+	// Only adjust the selected path. Other exits can share the same A* parent.
+	if (getDomainType() == DOMAIN_SEA)
+	{
+		for (uint i = 1; i + 1 < m_kLastPath.size(); ++i)
+		{
+			CvPathNode& span = m_kLastPath[i];
+			const CvPathNode& exitNode = m_kLastPath[i - 1];
+			if (span.m_iData2 == exitNode.m_iData2) continue;
+			CvPlot* site = GC.getMap().plotUnchecked(span.m_iX, span.m_iY);
+			if (!hasHostileBridgeGuard(*site)) continue;
+			const CvPathNode& before = m_kLastPath[i + 1];
+			CvPlot* origin = GC.getMap().plotUnchecked(before.m_iX, before.m_iY);
+			span.m_iData2 = exitNode.m_iData2;
+			span.m_iData1 = std::max(0, maxMoves() - site->movementCost(this, origin, maxMoves()));
+		}
+	}
+
 	if(m_kLastPath.size() != 0)
 	{
 		CvMap& kMap = GC.getMap();

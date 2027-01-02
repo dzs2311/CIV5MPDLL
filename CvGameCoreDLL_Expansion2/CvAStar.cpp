@@ -1780,6 +1780,20 @@ int PathAdd(CvAStarNode* parent, CvAStarNode* node, int data, const void* pointe
 
 		// We can't use maxMoves, because that checks where the unit is currently, and we're plotting a path so we have to see
 		// what the max moves would be like if the unit was already at the desired location.
+		// A guarded span cannot be a turn boundary. If the exit would
+		// overdraw movement, restart both edges with next turn's budget.
+		if (parent->m_pParent && pUnit->hasHostileBridgeGuard(*pFromPlot))
+		{
+			const CvAStarNode* approach = parent->m_pParent;
+			const CvPlot* origin = kMap.plotUnchecked(approach->m_iX, approach->m_iY);
+			const int left = parent->m_iData1;
+			if (left == 0 || pToPlot->movementCost(pUnit, pFromPlot, left) > left)
+			{
+				iTurns = parent->m_iData2 + 1;
+				const int budget = pCacheData->maxMoves();
+				iStartMoves = std::max(0, budget - pFromPlot->movementCost(pUnit, origin, budget));
+			}
+		}
 		const UnitPathStep& kStep = GetUnitPathStep(pUnit, pFromPlot, pToPlot, true /*bZOC*/, finder);
 		if (kStep.m_bEndsTurn)
 		{
@@ -3088,7 +3102,11 @@ CvPlot* CvTwoLayerPathFinder::GetPathEndTurnPlot() const
 		{
 			if(pNode->m_pParent->m_iData2 == 1)
 			{
-				return GC.getMap().plotUnchecked(pNode->m_pParent->m_iX, pNode->m_pParent->m_iY);
+				const CvAStarNode* stop = pNode->m_pParent;
+				CvPlot* tile = GC.getMap().plotUnchecked(stop->m_iX, stop->m_iY);
+				if (stop->m_pParent && m_pData && static_cast<const CvUnit*>(m_pData)->hasHostileBridgeGuard(*tile))
+					return GC.getMap().plotUnchecked(stop->m_pParent->m_iX, stop->m_pParent->m_iY);
+				return tile;
 			}
 
 			pNode = pNode->m_pParent;
