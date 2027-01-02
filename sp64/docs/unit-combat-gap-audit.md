@@ -66,6 +66,13 @@
    新增 `testFightParticipantUnits`（拦截者/伤害成员的 held/effect 走战斗路线）与 `testFightGeometryParticipants`
    （`FightGeometry` 对拦截者给出 `figure()` 位姿、`unitArt` 后 `figureScale` 取成员倍率、OwnerEnd 后移除）；
    `run_effect_routes_test.py` 的源码列表加入 `srv_fight_geometry.cpp`。
+10. **`HasRefaceAfterCombat=0` 的战后朝向保持（本次）**：`srv_units_anim.cpp` 的 `motion(..., final=true)` 里，除
+    原有的 5508 `homeTurn` 转向保持外，对 Reface 步骤带 `keep_heading`（成员 reface=0 且非进占）的参与者，用
+    `FightMotion::pose(res.end, …)` 取首个存活图的末朝向调用 `WalkFacings::keepTurned`，使战斗结束后单位仍
+    保持末姿态朝向（横转中的舰船不再在 End 瞬间弹回船头对敌，坦克车体也保持其朝向），直到下一次移动再转向，
+    对应原版 `Prepare` 对 reface=0 成员不写朝向。附带兼容修正：`combat_tables.cpp` 中**表缺少新增标志列**
+    （旧模组、手写测试 TSV）时 `reface_after_combat` 按 **true** 处理，保持旧“全员战后转向”行为；只有列存在
+    时才按 DB 值（NULL 视为 0）；测试 `test_combat_flags` 相应断言。
 
 ### 仍需修（按优先级）
 
@@ -84,13 +91,13 @@
 
 ## 1. 当前状态与验证
 
-- 已提交（截至本次）：`08392697`（`HasLeftRightAttack` 门控、ranged/`can_answer`、7 标志读取、审计文档）、
+- 已提交：`08392697`（`HasLeftRightAttack` 门控、ranged/`can_answer`、7 标志读取、审计文档）、
   `99d8593b`（`HasRefaceAfterCombat`、`(Index,SubIndex)` 武器、`$(WEAPON)` 触发流、`RangedAttackRadius`
-  读入、选舷/Steer/远程舰横转，含 `p8e`/q1-q4 测试）、`43707de5`（审计文档）。本次（未提交）：拦截者/伤害
-  成员的 Art/`FightGeometry`/触发流/效果路线注册（见 §0 第 9 条）。
-- 本次改动文件：`sp64/server/src/units/srv_units_fights.h`、`sp64/server/src/effects/{srv_fight_geometry.h,
-  srv_fight_geometry.cpp,srv_trigger_stream.cpp,srv_trigger_emitter.cpp,srv_effect_routes.cpp}`、
-  `sp64/server/tests/effects/{test_trigger_emitter.cpp,test_effect_routes.cpp,run_effect_routes_test.py}`。
+  读入、选舷/Steer/远程舰横转，含 `p8e`/q1-q4 测试）、`43707de5`（审计文档）、`83c7a19e`（拦截者/伤害成员
+  Art/`FightGeometry`/触发流/效果路线注册，见 §0 第 9 条）、`c2bd6a73`（`RangedAttackRadius` 暂缓说明）。
+- 本次（未提交）：`HasRefaceAfterCombat=0` 战后朝向保持（`sp64/server/src/units/srv_units_anim.cpp`）、
+  缺列旧表 `reface_after_combat` 兼容回退（`sp64/render/src/unitanim/combat_tables.cpp`）、
+  `sp64/render/tests/unitanim/test_combat_flags.cpp` 断言更新、审计文档。
 - 构建：干净构建在 `BuildTemp/audit-build`（Ninja + clang-cl 19.1.7 + lld-link，Release `/W4 /WX`）**通过，0 警告**。
   命令：`C5_EXE_TABLES=D:\Civ5Projects\SP\MPDLL\exe-tables`，PATH 加 VS2022 的 CMake/Ninja 与 `C:\Program Files\LLVM\bin`，
   `python -I sp64\render\build.py --build-dir D:/Civ5Projects/SP/MPDLL/BuildTemp/audit-build --config Release`。
@@ -102,12 +109,19 @@
 - 服务端效果测试（本次改动后）：`run_trigger_emitter_test.py` **4732 passed, 0 failed**；
   `run_effect_routes_test.py`（本次源码列表加入 `srv_fight_geometry.cpp`）**412 passed, 0 failed**（含新增
   `testFightParticipantUnits` 与 `testFightGeometryParticipants`）。`trigger_scene.exe` 重新编译通过。
+- 服务端场景测试 `test_scene_units.exe`（`build_units_tests.py --out BuildTemp/audit-units --c5render
+  BuildTemp/audit-build`）：**103 of 112 cases passed**；9 个失败为走行/移动喂送类
+  （`anim_file`、`positions_walk`、`positions_quiet_rule`、`positions_f7`、`walk_heading_bent`、
+  `walk_heading_negative`、`merge_walk_held_fight`、`walkopen_feed`、`afterwalk_feed`），断言均为
+  `Kinds(f) == "move:…"` 等行走事件，与战斗朝向无关；本次改动前的同一构建为 102/112（`motion_melee` 因
+  缺列回退修正而恢复通过）。这 9 项是否为更早移植/并行改动遗留未单独对比基线。
 - 已安装的 `server.exe`（`MODS\(1) CIV5MPDLL (v 72)\DLL\SP64\server.exe`，MD5 `F7D485ED32E57A1082043358A57502EC`）
   是 15:03 的 `guard-server` 构建，**包含已提交的 unitanim 移植（95c53c78），不包含本轮全部改动**；
   本轮未重新部署，避免与并行的大河改动/安装流程冲突。游戏/服务器当前未运行。
-- 本轮完整构建的新 server：`BuildTemp/audit-server/bin/server.exe`（13,932,544 字节，18:08:55，
-  MD5 `C00437665FA1F71FCCE3840EE0F9032E`），含 `HasLeftRightAttack`/`can_answer`/reface/SubIndex/
-  `$(WEAPON)`/Steer/横转/拦截者与伤害成员注册全部改动；**未部署**（modinfo 哈希与并行安装流程需一并更新）。
+- 本轮完整构建的新 server：`BuildTemp/audit-server/bin/server.exe`（13,949,440 字节，18:28:23，
+  MD5 `65BD0E0EBCD374B63D0DE50AD22C0BD1`），含 `HasLeftRightAttack`/`can_answer`/reface/SubIndex/
+  `$(WEAPON)`/Steer/横转/拦截者与伤害成员注册/战后朝向保持全部改动；**未部署**（modinfo 哈希与并行安装
+  流程需一并更新）。
 
 ---
 

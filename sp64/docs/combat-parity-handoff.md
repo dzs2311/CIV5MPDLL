@@ -121,6 +121,10 @@
   `TriggerEmitter::fightStarted`、`EffectRoutes::fightStarted`。原来只注册攻守双方，导致拦截机的
   `figureScale` 回退 1.0、`figure()`/骨位回退到单位根、其触发器按"非战斗"处理。新增服务端测试
   `testFightParticipantUnits`（emitter/routes）与 `testFightGeometryParticipants`，emitter 4732、routes 412 全过。
+- 已修（第五段，工作区）：`HasRefaceAfterCombat=0` 的战后朝向保持——`srv_units_anim.cpp` 在战斗 final 时对
+  Reface 带 `keep_heading` 的参与者按 `FightMotion` 末姿态调用 `WalkFacings::keepTurned`，舰船横转后的末朝向
+  在 End 后不再弹回船头（直到下一次移动）；缺新增标志列的旧表在 `combat_tables.cpp` 按 `reface_after_combat=true`
+  兼容旧行为。服务端 `test_scene_units` 103/112（9 个走行/喂送类失败，与战斗朝向无关，待单独核对基线）。
 - 仍需修（P1）：`RangedAttackRadius` 的 state-5 再索敌规则未接入；`SubIndex=1` 火箭/轨道炮等次要弹种的
   行动选择未证实；`HasIndependentWeaponFacing` 的武器/上身瞄准通道尚无。
 - 对交接材料的纠正：`0x100` 位是"短程/长程或 AIR 参与方"，不是 Sea；`HasIndependentWeaponFacing` 不是

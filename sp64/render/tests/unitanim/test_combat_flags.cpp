@@ -1,6 +1,7 @@
 // render/tests/unitanim/test_combat_flags.cpp - 6xxx (SP64 gap audit): the ArtDefine_UnitMemberCombats flags the loader
 // used to leave unread. Positive: a database with the columns gives each CombatArtRow its value. Negative: a database
-// without them (a hand-made table, an older mod) still loads, with the EXE's construction defaults (false).
+// without them (a hand-made table, an older mod) still loads with the rule before the flags: every member refaces
+// (HasRefaceAfterCombat treated as set), the other flags false.
 #include <map>
 #include <string>
 
@@ -142,7 +143,7 @@ C5R_TEST(a_database_without_the_flag_columns_keeps_the_defaults) {
     CHECK(!m.stationary_melee);
     CHECK(!m.stationary_ranged);
     CHECK(!m.independent_weapon_facing);
-    CHECK(!m.reface_after_combat);
+    CHECK(m.reface_after_combat);   // 6xxx: a table without the column keeps the old reface-everyone rule
     CHECK(!m.opponent_tracking);
     CHECK(!m.only_turn_in_movement);
 }

@@ -159,17 +159,23 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
         m.turn_facing_rate_min = num(r[1], m.turn_facing_rate_min);
         m.turn_facing_rate_max = std::max(num(r[2], m.turn_facing_rate_max), m.turn_facing_rate_min);
     }
-    // 6xxx (SP64 gap audit): the remaining combats-table flags. A database without the columns (a hand-made test
-    // table, an older mod) keeps the defaults: false, which is also the EXE's construction value. The EXE reads them
-    // at 0x00500730 (HasLeftRightAttack..OnlyTurnInMovementActions); left_right is the one the choreography consumes
-    // here (the naval broadside turn, 0x006371d0).
+    // 6xxx (SP64 gap audit): the remaining combats-table flags. The EXE reads them at 0x00500730
+    // (HasLeftRightAttack..OnlyTurnInMovementActions); left_right is the one the choreography consumes here (the naval
+    // broadside turn, 0x006371d0) and reface_after_combat gates the post-fight heading/home slots. A database that
+    // lacks the columns (an older mod, the tests' hand-made TSV) keeps the old SP64 behaviour: every member refaces
+    // (HasRefaceAfterCombat treated as set) and the other flags stay false, the EXE's construction value. Only a
+    // present column's value (1/0, NULL as 0) is read as the EXE does.
     rows.clear();
+    bool flag_columns_absent = false;
     if (!db.rows("ArtDefine_UnitMemberCombats",
                  {"UnitMemberType", "HasLeftRightAttack", "HasStationaryMelee", "HasStationaryRangedAttack",
                   "HasIndependentWeaponFacing", "HasRefaceAfterCombat", "HasOpponentTracking",
                   "OnlyTurnInMovementActions"},
                  rows, &e))
+    {
         rows.clear();
+        flag_columns_absent = true;
+    }
     for (auto& r : rows) {
         if (r.size() != 8 || r[0].null) continue;
         CombatArtRow& row = out[r[0].text];
@@ -265,6 +271,10 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
             row.weapons.push_back(cw);
         }
     }
+    // 6xxx: a table written before the flag columns keeps the rule before HasRefaceAfterCombat (every member refaces);
+    // this runs after the weapon loop so that members known only from their weapons rows get it too.
+    if (flag_columns_absent)
+        for (auto& kv : out) kv.second.reface_after_combat = true;
     return true;
 }
 

@@ -4181,6 +4181,38 @@ private:
 				float yaw = 0, turn = 0;
 				if(final && run.motion->homeTurn(u->player, u->id, yaw, turn))
 					r_.m_walkFacings.keepTurned(UnitKeyOf(u->player, u->id), yaw);
+				else if(final)
+				{
+					// 6xxx (HasRefaceAfterCombat, EXE Prepare 0x641a7f): a participant whose Reface steps kept their own
+					// headings (members with the flag clear, not the attacker's advance) ends the fight at its last
+					// heading. Without this the placement snaps back to the unit record's facing at End (a broadside ship
+					// turned bow-on, a tank's hull turned to face); stock leaves a reface=0 member's item heading as it
+					// was. Keep the end heading until the unit's next move turns it, as the 5508 turns above do.
+					bool kept = false;
+					for(const ca::FigureStep& st : res.steps)
+						if(st.player == u->player && st.id == u->id && st.state == ca::FigState::Reface && st.keep_heading)
+						{
+							kept = true;
+							break;
+						}
+					if(kept)
+					{
+						float endYaw = 0;
+						bool known = false;
+						for(uint16_t fig : u->standing)
+						{
+							ca::FigurePose ps;
+							if(run.motion->pose(res.end, u->player, u->id, fig, ps) && ps.yaw_known)
+							{
+								endYaw = ps.yaw;
+								known = true;
+								break;
+							}
+						}
+						if(known)
+							r_.m_walkFacings.keepTurned(UnitKeyOf(u->player, u->id), endYaw);
+					}
+				}
 			}
 	}
 	// Issue 4726: every participant with figures (the two sides, then the interceptor and the unit members)
