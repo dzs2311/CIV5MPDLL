@@ -243,6 +243,23 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
             w.vis_kill_max = num(r[k + 1]);
         }
     }
+    // 6xxx (SP64 gap audit): ID, the projectile/effect asset name of the row (the EXE's m_iId is the CRC of this
+    // string, or the SubIndex when empty). Read on its own so that the hand-made tables without the column keep
+    // loading; the EXE's row pick (0x00636340: exact ID, else "PROJECTILE", else SubIndex 0) uses it.
+    rows.clear();
+    const std::vector<std::string> id_cols =
+        has_sub_index ? std::vector<std::string>{"UnitMemberType", "Index", "SubIndex", "ID"}
+                      : std::vector<std::string>{"UnitMemberType", "Index", "ID"};
+    if (db.rows("ArtDefine_UnitMemberCombatWeapons", id_cols, rows, &e)) {
+        for (auto& r : rows) {
+            if (r.size() != id_cols.size() || r[0].null || r[1].null) continue;
+            const size_t k = has_sub_index ? 3 : 2;
+            const WeaponKey key(std::atoi(r[1].text.c_str()),
+                                has_sub_index && !r[2].null ? std::atoi(r[2].text.c_str()) : 0);
+            CombatWeapon& w = extra[std::make_pair(r[0].text, key)];
+            w.id = r[k].null ? std::string() : r[k].text;
+        }
+    }
     for (auto& kv : weapons) {
         CombatArtRow& row = out[kv.first];
         for (auto& w : kv.second) {
@@ -263,6 +280,7 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
                 cw.sound = e4.sound;
                 cw.vis_kill_min = e4.vis_kill_min;
                 cw.vis_kill_max = e4.vis_kill_max;
+                cw.id = e4.id;
                 if (cw.dropped) cw.projectile = true;   // a bomb is a projectile (0321 13.5)
             }
             cw.tag = w.second;                            // 6xxx: the raw WeaponTypeTag (an Effect's $(WEAPON))

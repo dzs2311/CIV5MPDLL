@@ -1047,13 +1047,29 @@ bool Sim::defenderAnswers() const { return def_answers_; }
 
 const CombatWeapon* Sim::weapon(int pi, const Fig& f, bool city) const {
     const CombatMemberArt& m = mem(pi, f);
-    // 4777: an aircraft over a target that is not in the air drops its bomb when it has one (0321 13.5) [I for the choice]
-    if (f.flyer && f.tpart >= 0 && !parts_[f.tpart].air)
+    const bool hasTarget = f.tpart >= 0;
+    const bool airTarget = hasTarget && parts_[f.tpart].air;
+    // A city attack's dedicated Vs_City row (the FLAMING_ARROW rows; 6xxx: index >= 1) wins first, as before.
+    if (city)
+        for (auto& w : m.weapons)
+            if (w.vs_city) return &w;
+    // 6xxx (SP64 gap audit; EXE 0x00636340): for a target that is not in the air, the row with ID "PROJECTILE" is
+    // the bomb/rocket the attack fires. The EXE tries the firing effect's ID, then the "PROJECTILE" row, then
+    // SubIndex 0 of the Index; the choreography has no request ID, so it takes that fallback row directly. This
+    // covers the aircraft whose rocket is not dropped (JETFIGHTER, CARRIER_FIGHTER_*, ...) and the Hover gunships
+    // (Apache, Cobra, Helicopter Gunship: SubIndex 0 is the machine gun with VisKill 1/1, SubIndex 1 the rocket
+    // with VisKill 10/15 and ID "PROJECTILE"). Before 6xxx only a dropped bomb was found, so those units'
+    // ground attacks used the gun row (or an empty first row) instead of the damaging projectile.
+    if (hasTarget && !airTarget)
+        for (auto& w : m.weapons)
+            if (w.id == "PROJECTILE") return &w;
+    // 4777: an aircraft over a target that is not in the air drops its bomb when it has one (0321 13.5) [I for the
+    // choice]; BOMBER's bomb row has an empty ID, so it is still selected here.
+    if (f.flyer && airTarget == false && hasTarget)
         for (auto& w : m.weapons)
             if (w.dropped) return &w;
     const CombatWeapon* first = nullptr;
     for (auto& w : m.weapons) {
-        if (city && w.vs_city) return &w;
         if (!w.vs_city && !first) first = &w;
     }
     return first ? first : (m.weapons.empty() ? nullptr : &m.weapons[0]);

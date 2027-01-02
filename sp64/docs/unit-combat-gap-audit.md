@@ -79,7 +79,7 @@
 | 优先级 | 缺口 | 影响 |
 |---|---|---|
 | **P1（暂缓）** | `RangedAttackRadius` 已读入但未消费 | 原版状态 5 的 `FindNear` 用它（对手组内最近 item）；但当前库常规远程成员默认仅 24 世界单位（相邻格约 64），硬套成开火门槛会卡死常规远程攻击，且状态 5 入口只在部分路径确认。需先做原版录像/反编译确认，再决定限制哪类攻击。详见 §4.2 |
-| **P2** | 武器 `SubIndex=1` 的次要用途（火箭/轨道炮等）尚未按行动区分 | 现有选择仅覆盖空中目标（首行机枪 vs dropped 炸弹）与 MECH/Hover（Sub0）；Apache 火箭、MECH 轨道炮等 Sub1 是否在特定行动使用仍未证实 |
+| **P2** | 武器 `SubIndex`/`ID` 选择只按目标类别选一行 | 6xxx 已按原版 `0x00636340` 的 ID→`PROJECTILE`→SubIndex 0 规则选行（Hover/Air 对地取火箭、攻城取 Vs_City）；仍不是逐投射物/逐触发选择（MECH 轨道炮、触发流按 refid 未知）。详见 §4.3 |
 | **P2** | `HasIndependentWeaponFacing` 没有对应"武器/上身瞄准"通道 | 原版状态 10 坦克车体不转、只有瞄准通道跟踪目标；SP64 没有单独的 weapon yaw，当前数据下保持 data-only 即可。详见 §4.4 |
 | **P2** | `HasOpponentTracking` 未消费 | 原版只在**对手编队含 Sea 成员**的 look 状态下生效；7 行中 6 行是陆战防空/机枪，普通陆战不触发；SP64 站立时默认朝目标已近似。详见 §4.5 |
 | **P2** | `HasStationaryMelee` 未消费（但**不需要**新规则） | 131 行中 92 行同时有短/远程标志（含坦克、火炮、防空、机枪、机械化/反坦克步兵），冗余；其余 39 行是纯近战骑乘，仍会被整队置 0xC 冲锋。**不要**把它折进 `can_answer`，也不要映射成"原地攻击"。详见 §4.6 |
@@ -289,7 +289,7 @@ reach 仍只用 `attack_radius`。
   `item+0x10` 与对手图距离、以及 72/265 行（MECH/ATGM/SPMECH/XCOM 等）的开火时刻，再决定它约束的是
   哪一类攻击（可能只是状态 5 的再索敌，而非普攻距离）。风险高，暂不改行为。
 
-### 4.3 P1：武器 `SubIndex` 丢失（空战 / 直升机 / MECH）——已修（表加载 + 触发流）
+### 4.3 P1：武器 `SubIndex` 丢失（空战 / 直升机 / MECH）——已修（表加载 + 触发流 + 6xxx 投射物 ID 选择）
 
 **原版证据**：`f_00500730.cpp:470-482` 按 `(Index, SubIndex)` 逐行读入 `m_aakWeapons[6][2]`；
 `LoadWeapon`（`f_004fd4a0.cpp:211-225`）把 `ID`（字符串 CRC/数值）存进 `m_iId`。当前 DB 有 **28 组**
@@ -317,11 +317,55 @@ reach 仍只用 `attack_radius`。
 `sound`、Effect 用 `tag`。`trigger_scene.cpp`（测试替身）同步同一规则；`trigger_scene.exe` 重新编译通过，
 `BuildTemp/audit-server/bin/server.exe` 重新构建成功（24 s）。
 
+**6xxx 续查（2027-01-02，反编译 `0x00636340` / `0x00636380` / `0x004fc720`）**：
+
+- 原版按图选行：`figure+0x5c` 是成员 Kind 基址（= `member+0x150`；`SetItemState` 的 `0x63d939`
+  从 `kind+0x10` 读 RangedAttackRadius），`figure+0x64` 是该图当前武器 Index。武器行在 `member+0x1bc`
+  （= `kind+0x6c`），每个 Index 有 2 个 SubIndex 行、每行 0x40：
+  `+0x00` Usage 位集、`+0x04` ID（m_iId）、`+0x08/+0x0c` VisKill、`+0x10` ProjectileSpeed、`+0x14/+0x18` turn、
+  `+0x1c` HitEffect、`+0x20` HitEffectScale、`+0x24` HitRadius、`+0x28` MissSlop、`+0x2c` ChildEffectScale、
+  `+0x30` AreaDamageDelay、`+0x34` ContinuousFire、`+0x35` WaitForEffectCompletion、`+0x36` TargetGround、
+  `+0x37` IsDropped、`+0x38` tag、`+0x3c` sound。
+- `0x00636340(figure, id)`：先用 `0x004fc720(kind, Index, id)` 在该 Index 的 2 个 SubIndex 行里找
+  `m_iId == id`；未命中再找 `m_iId == 0xc89ba0ad`（按 `0x47e030` 的 CRC32（init 0xffffffff、无 final xor）
+  算得 = **CRC32("PROJECTILE")**）；仍未命中取该 Index 的 SubIndex 0。`0x00636380(figure)` 直接取 SubIndex 0。
+- `ID` 的语义是**投射物/效果资源名**：`LoadWeapon` 对字符串取 CRC、整数取原值、空串取 SubIndex。故
+  `ID=PROJECTILE` 行是"未点名具体效果时的通用炸弹/火箭"，`MECH` 的 `ART_DEF_VEFFECT_MECH_ROCKET_PROJECTILE` /
+  `ART_DEF_VEFFECT_TRAIL_RAILGUN_PROJ` 则对应点名效果。`effects/projectile.cpp::pickWeapon`（168-177）已实现
+  同样规则（精确 ID → PROJECTILE → index 首行），并有 `test_projectile` 覆盖。
+- 实机触发脚本（模组 `fx_triggers_cobra.ftsxml`、`fx_triggers_mech_juf.ftsxml`）：Cobra 的 ec 1100/1180/1160 中
+  `FTimedTriggerTransfer`（命中/投射物交接）的 `refid` 指向 `GUNSHIP_ROCKET_PROJECTILE`；机枪
+  `GUNSHIP_MACHINE_GUN_MUZZLE` 没有 Transfer；所以机枪只是枪口特效，造成伤害的是火箭。MECH/Jufortress 的
+  ec 1100 同时有指向 `MECH_ROCKET_PROJECTILE` 与 `TRAIL_RAILGUN_PROJ` 的 Transfer。
+- Usage 位集：`0xa2a258` 的 14 项实际是 `ShortRange, LongRange, VS_City, VS_Air, VS_Land, VS_Sea, "1"...`；
+  `LoadWeapon` 解析 `Usage` 到 `m_uiActions`。但当前库表没有 `Usage` 列（`ArtDefine_UnitMemberCombatWeapons`
+  21 列，核心/调试库均无），SQLite 读到的为空、位集为 0，所以原版当前数据下真正起作用的是 **Index + ID** 规则。
+
+**6xxx 改动（投射物 ID 选择）**：
+
+- `CombatWeapon` 增加 `id`；`combat_tables.cpp` 以可缺列查询读 `ID`（手写测试表缺列仍可载入）。
+- `Sim::weapon()` 对非空中目标先取 `id=="PROJECTILE"` 行（再 `dropped`、再首个非 vs_city）；攻城仍先取
+  `vs_city` 行。`srv_trigger_stream.cpp::memberWeapon` 与 `trigger_scene.cpp` 同步：ec 1160 先 `vs_city`；
+  ec 1180/1160 再 `PROJECTILE`；再 `dropped`；否则首个非 `vs_city`。
+- 影响：`JETFIGHTER`/`CARRIER_FIGHTER_*`/`INTERCEPTER` 等非 dropped 火箭的对地攻击、Apache/Cobra/
+  Helicopter Gunship 等 Hover 对地攻击现在使用火箭行（VisKill 25/50 或 10/15、EXPLOSIVE），不再落到机枪/空行；
+  `BOMBER` 的炸弹行 ID 为空，仍由 dropped 兜底；FLAMING_ARROW 攻城行不变；`MECH`/`SPMECH` 仍取 Sub0 火箭
+  （其行没有字面 PROJECTILE，回退首个非 vs_city）。
+- 测试：`test_combat_flags` 校验 ID 读入；`test_combat_special` 新增
+  `a_hover_gunship_ground_strike_takes_the_projectile_row`（Hover 炮艇对地：瞄准命中 sound=EXPLOSION20POUND，
+  VisKill 10/15 一次打掉多图；不再是 BULLETHC 机枪）；渲染 42 程序 **395 run case + 8,399 trigger 检查**
+  0 失败；emitter **4732**、routes **412** 全过；`trigger_scene.exe` 重新编译；server 重建（MD5
+  `3A5D286DADDBD77F9169CCA9E0921B2D`，19:24:43，**未部署**）。
+
 **仍遗留**：
 
-- `weapon()` 目前只区分 "目标在空中 / 不在地面" 与 "ground → dropped"；`SubIndex 1` 的火箭/轨道炮
-  （Apache、MECH、SPMECH 等）在特定行动是否使用尚未证实，需继续反编译或实机确认。
-- `ID` 未读入战斗层（effects 层已读）；触发流的 `$(WEAPON)` 需要它来按 `PROJECTILE` 区分行。
+- `Sim::weapon()` 仍是**每次打击选一行**；原版是每个投射物效果/Transfer 各自按 ID 取行：MECH/Jufortress 同一
+  攻击里火箭（Sub0）与轨道炮（Sub1）分别出手，SP64 只取 Sub0 火箭。若要逐弹选择，需把 `ActionTiming` 的
+  hit 与 refid Effect 名字接起来后按 hit 选行（`effects/effect_routes` 已有 `HeldEffects::refidOf`）。
+- Index 选择仍是启发式（空中目标/对地/攻城）；原版用 `figure+0x64`（由战斗状态/事件设定），尚未在 SP64 建模；
+  Usage 位集因库缺列无法使用。
+- `ID` 已进战斗层，但触发流 `$(WEAPON)` 仍按 ec 粗分（1100 空战、1160 攻城、1180 对地）；没有把单条触发器的
+  refid Effect 名字传给 `memberWeapon`。
 
 ### 4.4 P2：`HasIndependentWeaponFacing` 与武器瞄准通道
 

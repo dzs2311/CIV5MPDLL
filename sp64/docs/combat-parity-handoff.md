@@ -125,13 +125,20 @@
   Reface 带 `keep_heading` 的参与者按 `FightMotion` 末姿态调用 `WalkFacings::keepTurned`，舰船横转后的末朝向
   在 End 后不再弹回船头（直到下一次移动）；缺新增标志列的旧表在 `combat_tables.cpp` 按 `reface_after_combat=true`
   兼容旧行为。服务端 `test_scene_units` 103/112（9 个走行/喂送类失败，与战斗朝向无关，待单独核对基线）。
-- 仍需修（P1）：`RangedAttackRadius` 的 state-5 再索敌规则未接入；`SubIndex=1` 火箭/轨道炮等次要弹种的
-  行动选择未证实；`HasIndependentWeaponFacing` 的武器/上身瞄准通道尚无。
+- 已修（第六段，工作区）：武器 `ID` 读入与投射物行选择——反编译 `0x00636340`：按图先找 `m_iId` 等于本次
+  开火效果名的行，再找 `m_iId == CRC32("PROJECTILE")`，再取该 Index 的 SubIndex 0；`figure+0x5c` 是成员
+  Kind、`figure+0x64` 是武器 Index。`CombatWeapon` 增加 `id`，`combat_tables.cpp` 可缺列读入 `ID`；
+  `Sim::weapon()` 对非空中目标优先取 `id=="PROJECTILE"` 行（再 dropped、再首个非 vs_city），攻城仍先取
+  Vs_City 行；`srv_trigger_stream.cpp::memberWeapon` 与 `trigger_scene.cpp` 同步。Hover 炮艇（Apache/Cobra/
+  Helicopter Gunship）与 Air 非 dropped 火箭的对地攻击改用火箭行（VisKill 10/15 或 25/50、EXPLOSIVE），不再
+  取机枪行。新增 `test_combat_special::a_hover_gunship_ground_strike_takes_the_projectile_row`。
+- 仍需修（P1）：`RangedAttackRadius` 的 state-5 再索敌规则未接入；武器选择仍是每次打击一行（不是逐
+  Projectile/Transfer 按 ID 取行，MECH 轨道炮未用）；`HasIndependentWeaponFacing` 的武器/上身瞄准通道尚无。
 - 对交接材料的纠正：`0x100` 位是"短程/长程或 AIR 参与方"，不是 Sea；`HasIndependentWeaponFacing` 不是
   横转门（横转门是 `+0x4a`，`+0x4d` 只写瞄准偏角/左右舷符号）；"HasStationaryMelee = 坦克原地攻击"不成立
   （当前库 `TANK` 同时 short=1、sm=1，原地来自短程分类；39 行纯近战骑乘仍整队 0xC 冲锋）；`ChargeRadius`
   全 EXE 无读者，`TurnFacingRate*` 不用于战斗转向。详见审计文档 §5。
-- 验证：干净构建通过，42 个测试程序全过（394 run case + 8,399 trigger_record 检查）；服务端 emitter 4732、
+- 验证：干净构建通过，42 个测试程序全过（**395 run case** + 8,399 trigger_record 检查）；服务端 emitter 4732、
   effect routes 412 全过；`trigger_scene.exe` 重新编译通过；新的 `BuildTemp/audit-server/bin/server.exe`
-  （MD5 `C00437665FA1F71FCCE3840EE0F9032E`）构建成功（含以上全部改动，**未部署**）。
+  （MD5 `3A5D286DADDBD77F9169CCA9E0921B2D`，13,965,312 字节，19:24:43）构建成功（含以上全部改动，**未部署**）。
   已安装的 15:03 server 只含已提交移植，不含本轮改动。

@@ -88,10 +88,11 @@ public:
         }
         if (table == "ArtDefine_UnitMemberCombatWeapons") {
             static const std::vector<std::map<std::string, std::string>> rows = {
-                {{"UnitMemberType", "F"}, {"Index", "0"}, {"SubIndex", "0"}, {"WeaponTypeTag", "BULLETHC"},
+                {{"UnitMemberType", "F"}, {"Index", "0"}, {"SubIndex", "0"}, {"ID", ""}, {"WeaponTypeTag", "BULLETHC"},
                  {"IsDropped", "0"}, {"TargetGround", "0"}, {"VisKillStrengthMin", "1"}, {"VisKillStrengthMax", "1"},
                  {"WeaponTypeSoundOverrideTag", "BULLETHC"}},
-                {{"UnitMemberType", "F"}, {"Index", "0"}, {"SubIndex", "1"}, {"WeaponTypeTag", "EXPLOSIVE"},
+                {{"UnitMemberType", "F"}, {"Index", "0"}, {"SubIndex", "1"}, {"ID", "PROJECTILE"},
+                 {"WeaponTypeTag", "EXPLOSIVE"},
                  {"IsDropped", "1"}, {"TargetGround", "1"}, {"VisKillStrengthMin", "25"},
                  {"VisKillStrengthMax", "50"}, {"WeaponTypeSoundOverrideTag", "EXPLOSION200POUND"}}};
             for (const auto& vals : rows) {
@@ -159,9 +160,11 @@ C5R_TEST(each_subindex_of_one_weapon_index_is_kept_in_order) {
     const CombatArtRow& m = t["F"];
     CHECK_EQ(m.weapons.size(), 2u);   // before 6xxx the second row overwrote the first
     CHECK(m.weapons[0].sound == "BULLETHC" && !m.weapons[0].dropped && m.weapons[0].projectile);
+    CHECK(m.weapons[0].id.empty());   // 6xxx: ID "" on the gun row
     CHECK_NEAR(m.weapons[0].vis_kill_min, 1.0, 1e-6);
     CHECK_NEAR(m.weapons[0].vis_kill_max, 1.0, 1e-6);
     CHECK(m.weapons[1].sound == "EXPLOSION200POUND" && m.weapons[1].dropped && m.weapons[1].projectile);
+    CHECK(m.weapons[1].id == "PROJECTILE");   // 6xxx: the ID the EXE's 0x00636340 matches after the firing effect
     CHECK_NEAR(m.weapons[1].vis_kill_min, 25.0, 1e-6);
     CHECK_NEAR(m.weapons[1].vis_kill_max, 50.0, 1e-6);
     CHECK_NEAR(m.motion.ranged_attack_radius, 24.0, 1e-6);   // no RangedAttackRadius column: 3 x AttackRadius (8)

@@ -410,9 +410,9 @@ private:
 		return false;
 	}
 	// 1: out set; -1: the figure's member has no weapon row; 0: no such unit or figure. 6xxx: the product's row choice
-	// (TriggerStream::Subs::memberWeapon): the acting CombatWeapon row of the (Index, SubIndex) tables - an Air member
-	// over the ground (ec 1180) its dropped bomb/rocket, a city attack (ec 1160) its Vs_City row, else the first
-	// non-Vs_City row.
+	// (TriggerStream::Subs::memberWeapon): the acting CombatWeapon row of the (Index, SubIndex) tables - a city attack
+	// (ec 1160) its Vs_City row, a ground attack (1180, or 1160 with no Vs_City row) the row with ID "PROJECTILE"
+	// (bomb/rocket) else a dropped bomb, else the first non-Vs_City row.
 	int memberWeapon(int32_t p, int32_t u, int32_t fig, TrigType type, int32_t ec, std::string& out) const
 	{
 		auto it = units.find(std::make_pair(p, u));
@@ -429,12 +429,15 @@ private:
 				if(t == tables->end() || t->second.weapons.empty())
 					return -1;
 				const CombatWeapon* w = nullptr;
-				if(m.domain == "Air" && ec == 1180)
-					for(auto& x : t->second.weapons)
-						if(x.dropped) { w = &x; break; }
-				if(!w && ec == 1160)
+				if(ec == 1160)
 					for(auto& x : t->second.weapons)
 						if(x.vs_city) { w = &x; break; }
+				if(!w && (ec == 1180 || ec == 1160))
+					for(auto& x : t->second.weapons)
+						if(x.id == "PROJECTILE") { w = &x; break; }
+				if(!w && (ec == 1180 || ec == 1160))
+					for(auto& x : t->second.weapons)
+						if(x.dropped) { w = &x; break; }
 				if(!w)
 					for(auto& x : t->second.weapons)
 						if(!x.vs_city) { w = &x; break; }

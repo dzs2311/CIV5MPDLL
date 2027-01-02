@@ -94,6 +94,11 @@ struct CombatWeapon {
     bool projectile = false;         // a projectile weapon (kind 1): its hit is the Transfer trigger plus the flight
     bool one_shot = false;           // the weapon record's one-shot byte (a missile, a suicide attacker; 0321 5.3)
     bool vs_city = false;            // Usage Vs_City
+    // 6xxx (SP64 gap audit): ID, the projectile/effect asset this row stands for ("PROJECTILE" for the generic
+    // bombs/rockets; an ART_DEF_VEFFECT_* name for MECH's rocket and railgun). The EXE's weapon-row pick
+    // (0x00636340, mirrored by effects/projectile.cpp's pickWeapon) takes the row whose ID matches the firing
+    // effect's name, else the row with ID "PROJECTILE", else SubIndex 0 of the Index.
+    std::string id;
     float flight = 0;                // seconds from the Transfer trigger to the arrival (the caller's: ProjectileSpeed
                                      // and the distance; 0 = arrives at the trigger) [I: 0321 5.5]
     // 4777 (additive): the weapon row's columns the special cases read (ArtDefine_UnitMemberCombatWeapons, 0321 6, 13.5;

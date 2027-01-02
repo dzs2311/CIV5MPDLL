@@ -181,8 +181,9 @@ public:
 	}
 	// The figure's member's weapon row: the effective sound tag for a Sound, the raw WeaponTypeTag for an Effect.
 	// 6xxx (SP64 gap audit): the row is chosen as the choreography's weapon() chooses it, from the (Index, SubIndex)
-	// rows loadCombatTables now keeps: an Air member over the ground (ec 1180, Bombard) fires its dropped bomb/rocket
-	// when it has one; a city attack (ec 1160, AttackCity) takes the Vs_City row (FLAMING_ARROW); else the first
+	// rows loadCombatTables keeps: a city attack (ec 1160, AttackCity) takes its Vs_City row (FLAMING_ARROW); a
+	// ground attack (ec 1180 Bombard, or 1160 with no Vs_City row) takes the row with ID "PROJECTILE" (the EXE's
+	// 0x00636340 fallback: the bomb/rocket row of an aircraft or Hover gunship), else a dropped bomb; else the first
 	// non-Vs_City row (Index 0, SubIndex 0: the machine gun of an air member, the rocket of MECH, the gun of a ship).
 	// 0: no such figure; -1: its member has no weapon row; 1: out set.
 	int memberWeapon(const c5r::unitanim::CombatUnitFigures& src, int32_t figure, TrigType type, int32_t ec,
@@ -197,12 +198,15 @@ public:
 				if(t == tables.end() || t->second.weapons.empty())
 					return -1;
 				const c5r::unitanim::CombatWeapon* w = nullptr;
-				if(m.domain == "Air" && ec == 1180)
-					for(auto& x : t->second.weapons)
-						if(x.dropped) { w = &x; break; }
-				if(!w && ec == 1160)
+				if(ec == 1160)
 					for(auto& x : t->second.weapons)
 						if(x.vs_city) { w = &x; break; }
+				if(!w && (ec == 1180 || ec == 1160))
+					for(auto& x : t->second.weapons)
+						if(x.id == "PROJECTILE") { w = &x; break; }
+				if(!w && (ec == 1180 || ec == 1160))
+					for(auto& x : t->second.weapons)
+						if(x.dropped) { w = &x; break; }
 				if(!w)
 					for(auto& x : t->second.weapons)
 						if(!x.vs_city) { w = &x; break; }

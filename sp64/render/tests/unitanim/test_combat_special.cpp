@@ -99,6 +99,32 @@ CombatMemberArt ship(const std::string& name, int anti_air) {
     m.weapons.push_back(gun);
     return m;
 }
+// 6xxx (SP64 gap audit): a Hover gunship's shape (Apache, Cobra, Helicopter Gunship): Index 0 SubIndex 0 the
+// machine gun (ID empty, VisKill 1/1), SubIndex 1 the rocket (ID "PROJECTILE", VisKill 10/15, non-dropped).
+CombatMemberArt gunship(const std::string& name, int n) {
+    CombatMemberArt m;
+    m.member = name;
+    m.count = n;
+    m.domain = "Hover";
+    m.enable = words("Idle Attack RunCharge AttackCity Bombard Death BombardDefend Run Fortify CombatReady");
+    m.ranged = true;
+    CombatWeapon gun;
+    gun.projectile = true;
+    gun.tag = gun.sound = "BULLETHC";
+    gun.effect = "TEST_GUN_HIT";
+    gun.vis_kill_min = gun.vis_kill_max = 1.0f;
+    m.weapons.push_back(gun);
+    CombatWeapon rocket;
+    rocket.id = "PROJECTILE";
+    rocket.projectile = true;
+    rocket.speed = 4.0f;
+    rocket.tag = "EXPLOSIVE";
+    rocket.sound = "EXPLOSION20POUND";
+    rocket.vis_kill_min = 10.0f;
+    rocket.vis_kill_max = 15.0f;
+    m.weapons.push_back(rocket);
+    return m;
+}
 
 CombatUnitFigures unit(int32_t player, int32_t id, std::vector<CombatMemberArt> members) {
     CombatUnitFigures u;
@@ -3420,6 +3446,28 @@ C5R_TEST(p8e_a_broadside_ship_turns_the_gun_side_its_fire_graph_plays) {
         const std::vector<int> as = steersBeforeAttacks(r, 0, 1, 0);
         CHECK(!as.empty() && as[0] == 0);   // side B
     }
+}
+
+// 6xxx (SP64 gap audit; EXE 0x00636340): a non-air target takes the member's ID "PROJECTILE" row. The Hover
+// gunship's machine gun (SubIndex 0, ID empty, VisKill 1/1) is not the damaging projectile: its ground attack uses
+// the rocket (SubIndex 1, ID "PROJECTILE", VisKill 10/15, sound EXPLOSION20POUND), which the gunships' clips fire
+// through their Transfer triggers. Before 6xxx Sim::weapon took the first non-Vs_City row (the gun) for Hover.
+C5R_TEST(a_hover_gunship_ground_strike_takes_the_projectile_row) {
+    Clips clips;
+    CombatParams p;
+    CombatInput in = record(0, 40, kCombatRanged);
+    auto G = placed(unit(0, 1, {gunship("G", 1)}), 0, 0);
+    auto D = placed(unit(63, 2, {soldier("W", 40)}), 128, 0);
+    CombatResult r = choreograph(in, G, D, clips, p);
+    CHECK(r.status.ok() && !r.at_limit);
+    CHECK(countSteps(r, 0, FigState::Strike, 1180) > 0);
+    int hits = 0;
+    for (auto& h : r.hits)
+        if (h.player == 0 && !h.sound.empty()) {   // the aimed hit carries the row's sound; the VisKill share records do not
+            CHECK(h.sound == "EXPLOSION20POUND");   // the rocket row, not BULLETHC (the gun)
+            ++hits;
+        }
+    CHECK(hits > 0);
 }
 
 C5R_TEST_MAIN
