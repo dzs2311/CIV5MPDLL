@@ -86,6 +86,9 @@
 - 已安装的 `server.exe`（`MODS\(1) CIV5MPDLL (v 72)\DLL\SP64\server.exe`，MD5 `F7D485ED32E57A1082043358A57502EC`）
   是 15:03 的 `guard-server` 构建，**包含已提交的 unitanim 移植（95c53c78），不包含本轮未提交改动**；
   本轮未重新部署，避免与并行的大河改动/安装流程冲突。游戏/服务器当前未运行。
+- 本轮完整构建的新 server：`BuildTemp/audit-server/bin/server.exe`（13,929,472 字节，18:00:30，
+  MD5 `1964F7650B1DC8AE45AEE4550D8F65E3`），含 `HasLeftRightAttack`/`can_answer`/reface/SubIndex/
+  `$(WEAPON)`/Steer+横转全部改动；**未部署**（modinfo 哈希与并行安装流程需一并更新）。
 
 ---
 
