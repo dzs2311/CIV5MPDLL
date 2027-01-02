@@ -62,6 +62,8 @@ ICvUserInterface1::IsUnitSelected          no selection
 ICvUserInterface1::isCitySelected          no selection
 ICvUserInterface1::isDiploActive           no diplomacy screen open
 ICvUserInterface1::isCityScreenUp          no city screen open
+ICvUserInterface1::setCombatFocus          combat camera focus; headless has no focused widget and no game state depends on it
+ICvUserInterface1::isFocusedWidget         UI focus query; false headless (no focused widget), as in a background combat
 ICvUserInterface1::IsOptionNoRewardPopups  user setting, off
 ICvUserInterface1::IsPolicyNotificationSeen  UI flag; the notification shows
 ICvUserInterface1::SetPolicyNotificationSeen  UI flag
