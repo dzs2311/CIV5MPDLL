@@ -100,6 +100,7 @@ protected:
 	static int lCanRangeStrike(lua_State* L);
 	static int lGetBridgePassage(lua_State* L);
 	static int lGetBridgeCombatPreview(lua_State* L);
+	static int lGetTurnsToReachTarget(lua_State* L);
 	static int lCanRangeStrikeAt(lua_State* L);
 
 	static int lCanParadrop(lua_State* L);

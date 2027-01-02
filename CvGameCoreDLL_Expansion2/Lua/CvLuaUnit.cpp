@@ -192,6 +192,7 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 	Method(CanRangeStrike);
 	Method(GetBridgePassage);
 	Method(GetBridgeCombatPreview);
+	Method(GetTurnsToReachTarget);
 	Method(CanRangeStrikeAt);
 
 	Method(CanParadrop);
@@ -1676,6 +1677,21 @@ int CvLuaUnit::lGetBridgeCombatPreview(lua_State* L)
 		unit->GetMaxAttackStrength(unit->plot(), target, NULL);
 	lua_pushnumber(L, strength / 100.0);
 	return 4;
+}
+
+// int GetTurnsToReachTarget(CyPlot* pPlot, bool bIgnoreUnits = false)
+// Read-only view of the same AI estimate the tactical/home AIs use to rank
+// targets. MAX_INT means the AI pathfinder cannot reach the plot.
+int CvLuaUnit::lGetTurnsToReachTarget(lua_State* L)
+{
+	CvUnit* pkUnit = GetInstance(L);
+	CvPlot* pkPlot = CvLuaPlot::GetInstance(L, 2);
+	const bool bIgnoreUnits = luaL_optbool(L, 3, false);
+	const int iTurns = (pkUnit && pkPlot)
+		? TurnsToReachTarget(pkUnit, pkPlot, false, bIgnoreUnits, false, MAX_INT)
+		: MAX_INT;
+	lua_pushinteger(L, iTurns);
+	return 1;
 }
 
 //bool CanRangeStrikeAt(int iX, int iY)
