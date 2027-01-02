@@ -557,7 +557,11 @@ public:
 	bool isMilitaryRiverBridge() const;
 	int bridgeMaxHP() const;
 	int bridgeDefense() const;
-	bool blocksBridgeAttack(const CvUnit& unit) const;
+	const CvUnit* neutralBridgeGuard() const;
+	bool blocksBridgeAttack(const CvUnit& unit, bool ranged = false) const;
+	bool isRiverGuard() const;
+	bool hasRiverGarrison(TeamTypes viewer) const;
+	int riverGuardBonus(const CvUnit& unit) const;
 	int bridgeHP() const;
 	void damageBridge(int damage);
 	void recoverBridge();

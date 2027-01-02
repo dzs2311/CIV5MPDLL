@@ -1626,7 +1626,7 @@ int CvLuaUnit::lGetBridgePassage(lua_State* L)
 	CvUnit* unit = GetInstance(L);
 	CvPlot* site = CvLuaPlot::GetInstance(L, 2);
 	if (!unit || !site || unit->getOwner() != GC.getGame().getActivePlayer() ||
-		unit->getDomainType() != DOMAIN_SEA || !site->isVisible(unit->getTeam()) || !site->bridgeMaxHP())
+		unit->getDomainType() != DOMAIN_SEA || !site->isVisible(unit->getTeam()) || !site->isMilitaryRiverBridge())
 		return 0;
 
 	const char* status = "OPEN";
@@ -1657,7 +1657,7 @@ int CvLuaUnit::lGetBridgeCombatPreview(lua_State* L)
 	CvPlot* target = CvLuaPlot::GetInstance(L, 2);
 	if (!unit || !target || unit->getOwner() != GC.getGame().getActivePlayer() ||
 		!unit->canMove() || unit->isEmbarked() || unit->isDelayedDeath() || unit->isFighting() ||
-		!target->isVisible(unit->getTeam()) || !target->blocksBridgeAttack(*unit) || target->isFighting())
+		!target->isVisible(unit->getTeam()) || !target->blocksBridgeAttack(*unit, unit->isRanged()) || target->isFighting())
 		return 0;
 	const bool ranged = unit->isRanged();
 	if (ranged)

@@ -4183,7 +4183,7 @@ int CvUnit::fortTransitCost(const CvPlot& site, const CvPlot& exitPlot) const
 
 bool CvUnit::hasHostileBridgeGuard(const CvPlot& site) const
 {
-	if (getDomainType() != DOMAIN_SEA || !site.bridgeMaxHP() || !site.isVisible(getTeam())) return false;
+	if (getDomainType() != DOMAIN_SEA || !site.isMilitaryRiverBridge() || !site.isVisible(getTeam())) return false;
 	bool guarded = false;
 	for (int i = 0; i < site.getNumUnits(); ++i)
 	{
@@ -17005,6 +17005,7 @@ int CvUnit::GetMaxDefenseStrength(const CvPlot* pInPlot, const CvUnit* pAttacker
 			iModifier += iTempModifier;
 		if(getDomainType() == DOMAIN_LAND && !isEmbarked() && !noDefensiveBonus())
 			iModifier += pInPlot->riverDefenseBonus(getTeam());
+		if (getDomainType() == DOMAIN_SEA) iModifier += pInPlot->riverGuardBonus(*this);
 
 		// Fortification
 		iTempModifier = fortifyModifier();
@@ -17870,6 +17871,7 @@ int CvUnit::GetMaxRangedCombatStrengthWithBase(int iBaseStrength, const CvUnit* 
 			iModifier += iTempModifier;
 		if(getDomainType() == DOMAIN_LAND && !isEmbarked() && !noDefensiveBonus())
 			iModifier += plot()->riverDefenseBonus(getTeam());
+		if (getDomainType() == DOMAIN_SEA) iModifier += plot()->riverGuardBonus(*this);
 
 
 /////new range defense effect
@@ -30665,7 +30667,7 @@ bool CvUnit::canRangeStrikeAt(int iX, int iY, bool bNeedWar, bool bNoncombatAllo
 	}
 
 	CvPlot* pTargetPlot = GC.getMap().plot(iX, iY);
-	if (pTargetPlot && !isEmbarked() && pTargetPlot->isVisible(getTeam()) && pTargetPlot->blocksBridgeAttack(*this))
+	if (pTargetPlot && !isEmbarked() && pTargetPlot->isVisible(getTeam()) && pTargetPlot->blocksBridgeAttack(*this, true))
 		return true;
 	if (pTargetPlot && !pTargetPlot->isCity() && UnitPromotionEffects::CanRangeAttackAt(*this, iX, iY)) {
 		return true;

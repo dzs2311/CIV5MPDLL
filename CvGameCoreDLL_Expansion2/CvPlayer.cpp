@@ -5924,6 +5924,14 @@ void CvPlayer::doTurn()
 			CvPlot* p = GC.getMap().plotByIndex(owned[i]);
 			if (p && p->getOwner() == GetID()) p->recoverBridge();
 		}
+		// Unclaimed spans are absent from GetPlots(). Tick only the designated guard.
+		int unitIndex;
+		for (CvUnit* u = firstUnit(&unitIndex); u; u = nextUnit(&unitIndex))
+		{
+			CvPlot* site = u->plot();
+			if (site && site->getOwner() == NO_PLAYER && site->neutralBridgeGuard() == u)
+				site->recoverBridge();
+		}
 	}
 
 	CvAssertMsg(isAlive(), "isAlive is expected to be true");

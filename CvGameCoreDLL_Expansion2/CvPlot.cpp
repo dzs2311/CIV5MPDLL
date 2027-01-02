@@ -2872,25 +2872,32 @@ bool CvPlot::canHaveResource(ResourceTypes eResource, bool bIgnoreLatitude) cons
 
 //	--------------------------------------------------------------------------------
 // Signed tiers keep military conversions independent of construction order and era.
-static bool BlocksRiverSite(ImprovementTypes type, int distance)
+static bool RiverGuardType(ImprovementTypes type)
+{
+	const CvImprovementEntry* info = type == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(type);
+	return info && !strcmp(info->GetType(), "IMPROVEMENT_SPGR_GUARD");
+}
+
+static bool BlocksRiverSite(ImprovementTypes type, int distance, bool guard)
 {
 	if(type == NO_IMPROVEMENT) return false;
 	const CvImprovementEntry* info = GC.getImprovementInfo(type);
+	if (guard) return RiverGuardType(type);
 	return info && (info->IsGreatRiverBridge() || info->IsGreatRiverFerry()) &&
 		distance < info->GetRiverCrossingMinDistance();
 }
 
-static bool HasRiverCrossingSite(const CvPlot& plot, int distance)
+static bool HasRiverCrossingSite(const CvPlot& plot, int distance, bool guard)
 {
 	// Pillaged crossings and unfinished upgrades both reserve a site.
-	if(BlocksRiverSite(plot.getImprovementType(), distance)) return true;
+	if(BlocksRiverSite(plot.getImprovementType(), distance, guard)) return true;
 	if(!plot.getAnyBuildProgress()) return false;
 	for(int i = 0; i < GC.getNumBuildInfos(); ++i)
 	{
 		const BuildTypes build = (BuildTypes)i;
 		if(plot.getBuildProgress(build) <= 0) continue;
 		CvBuildInfo* action = GC.getBuildInfo(build);
-		if(action && BlocksRiverSite((ImprovementTypes)action->getImprovement(), distance)) return true;
+		if(action && BlocksRiverSite((ImprovementTypes)action->getImprovement(), distance, guard)) return true;
 	}
 	return false;
 }
@@ -2903,7 +2910,7 @@ const char* CvPlot::riverCrossingBlock(ImprovementTypes target) const
 	const CvImprovementEntry* current = old == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(old);
 	if(current && (current->IsGreatRiverBridge() || current->IsGreatRiverFerry()))
 	{
-		if(!current->CanRebuildRiverCrossing(target)) return "TXT_KEY_SPGR_PATH";
+		if(RiverGuardType(target) || !current->CanRebuildRiverCrossing(target)) return "TXT_KEY_SPGR_PATH";
 		if(current->IsGreatRiverBridge()) return origin.IsImprovementPillaged() ? "TXT_KEY_SPGR_REPAIR_FIRST" : NULL;
 	}
 
@@ -2911,7 +2918,8 @@ const char* CvPlot::riverCrossingBlock(ImprovementTypes target) const
 	// A ferry becoming a bridge requalifies along connected river tiles.
 	std::vector<const CvPlot*> queue(1, &origin);
 	size_t begin = 0;
-	const int limit = GC.getImprovementInfo(target)->GetRiverCrossingMinDistance();
+	const bool guard = RiverGuardType(target);
+	const int limit = guard ? 4 : GC.getImprovementInfo(target)->GetRiverCrossingMinDistance();
 	for(int distance = 1; distance < limit && begin < queue.size(); ++distance)
 	{
 		const size_t end = queue.size();
@@ -2922,7 +2930,7 @@ const char* CvPlot::riverCrossingBlock(ImprovementTypes target) const
 			{
 				const CvPlot* p = plotDirection(current->getX(), current->getY(), (DirectionTypes)d);
 				if(!p || !p->isGreatRiverWater() || std::find(queue.begin(), queue.end(), p) != queue.end()) continue;
-				if(HasRiverCrossingSite(*p, distance)) return "TXT_KEY_SPGR_SPACING";
+				if(HasRiverCrossingSite(*p, distance, guard)) return "TXT_KEY_SPGR_SPACING";
 				if(distance + 1 < limit) queue.push_back(p);
 			}
 		}
@@ -2955,7 +2963,7 @@ bool CvPlot::canHaveImprovement(ImprovementTypes eImprovement, TeamTypes eTeam, 
 
 	if (pkImprovementInfo->GetRiverWaterwork() && !WaterSiteValid(*this, pkImprovementInfo->GetRiverWaterwork())) return false;
 
-	if((pkImprovementInfo->IsGreatRiverBridge() || pkImprovementInfo->IsGreatRiverFerry()) &&
+	if((pkImprovementInfo->IsGreatRiverBridge() || pkImprovementInfo->IsGreatRiverFerry() || RiverGuardType(eImprovement)) &&
 		riverCrossingBlock(eImprovement) != NULL) return false;
 
 	if((isImpassable() || isMountain()) && !pkImprovementInfo->IsMountainsMakesValid())
@@ -4076,7 +4084,7 @@ int CvPlot::defenseModifier(TeamTypes eDefender, bool, bool bHelp) const
 		{
 			CvImprovementEntry* pkImprovement = GC.getImprovementInfo(eImprovement);
 			if (pkImprovement)
-				iModifier += pkImprovement->GetDefenseModifier();
+				if (!RiverGuardType(eImprovement)) iModifier += pkImprovement->GetDefenseModifier();
 		}
 	}
 
@@ -4261,6 +4269,34 @@ int CvPlot::riverBridgeLevel() const
 	return hasGreatRiverBridge() ? GC.getImprovementInfo(getImprovementType())->GetRiverBridgeTier() : 0;
 }
 
+bool CvPlot::isRiverGuard() const
+{
+	return isGreatRiverWater() && !IsImprovementPillaged() && RiverGuardType(getImprovementType());
+}
+
+static bool GuardShip(const CvUnit& unit, const CvPlot& site)
+{
+	return unit.getOwner() == site.getOwner() && unit.getDomainType() == DOMAIN_SEA &&
+		unit.IsCombatUnit() && !unit.isTrade() && !unit.isCargo() && !unit.isDelayedDeath();
+}
+
+bool CvPlot::hasRiverGarrison(TeamTypes viewer) const
+{
+	if (!isRiverGuard()) return false;
+	for (int i = 0; i < getNumUnits(); ++i)
+	{
+		const CvUnit* u = getUnitByIndex(i);
+		if (u && GuardShip(*u, *this) && !u->isInvisible(viewer, false)) return true;
+	}
+	return false;
+}
+
+int CvPlot::riverGuardBonus(const CvUnit& unit) const
+{
+	if (unit.plot() != this || !isRiverGuard() || !GuardShip(unit, *this)) return 0;
+	return bridgeHP() > 0 ? 50 : 15;
+}
+
 bool CvPlot::isMilitaryRiverBridge() const
 {
 	return isGreatRiverWater() && hasGreatRiverBridge() && GC.getImprovementInfo(getImprovementType())->IsRiverBridgeMilitary();
@@ -4274,9 +4310,36 @@ namespace
 	int packDamage(int damage) { return (damage & 127) | ((damage & 128) << 2); }
 
 	struct BridgeStats { int hp, defense; };
+	const BridgeStats guardTiers[] = {{70,28}, {95,65}, {110,100}, {125,145}};
+	int guardTier(const CvPlot& site)
+	{
+		if (site.getTeam() == NO_TEAM) return 0;
+		const char* techs[] = {"TECH_STEAM_POWER", "TECH_ELECTRICITY", "TECH_RADAR"};
+		for (int i = 2; i >= 0; --i)
+		{
+			const TechTypes tech = (TechTypes)GC.getInfoTypeForString(techs[i], true);
+			if (tech != NO_TECH && GET_TEAM(site.getTeam()).GetTeamTechs()->HasTech(tech)) return i + 1;
+		}
+		return 0;
+	}
+
+	// Bits 10-11 record the capacity when damage was last written. Reading
+	// a new tech level never mutates plot state or heals a breached fort.
+	int fortDamage(const CvPlot& site, int state, int cap)
+	{
+		const int damage = bridgeDamage(state);
+		if (!damage || !site.isRiverGuard()) return damage;
+		const int oldCap = guardTiers[(state >> 10) & 3].hp;
+		return (damage * cap + oldCap - 1) / oldCap;
+	}
+	int packFortDamage(const CvPlot& site, int damage)
+	{
+		return packDamage(damage) | ((damage && site.isRiverGuard()) ? guardTier(site) << 10 : 0);
+	}
 	BridgeStats militaryStats(const CvPlot& plot)
 	{
 		static const BridgeStats tiers[] = {{0,0}, {60,14}, {80,22}, {110,65}, {140,115}};
+		if (plot.isRiverGuard()) return guardTiers[guardTier(plot)];
 		const int tier = plot.isMilitaryRiverBridge() ? plot.riverBridgeLevel() : 0;
 		return tiers[tier >= 1 && tier <= 4 ? tier : 0];
 	}
@@ -4288,25 +4351,57 @@ int CvPlot::bridgeDefense() const { return militaryStats(*this).defense; }
 int CvPlot::bridgeHP() const
 {
 	const int cap = bridgeMaxHP();
-	return cap ? std::max(0, cap - bridgeDamage(m_bridgeState.get())) : -1;
+	return cap ? std::max(0, cap - fortDamage(*this, m_bridgeState.get(), cap)) : -1;
 }
 
-bool CvPlot::blocksBridgeAttack(const CvUnit& unit) const
+// Occupation can activate an unclaimed military span, never transfer title.
+const CvUnit* CvPlot::neutralBridgeGuard() const
 {
-	return unit.getDomainType() == DOMAIN_LAND && getTeam() != NO_TEAM &&
-		GET_TEAM(unit.getTeam()).isAtWar(getTeam()) && bridgeHP() > 0;
+	if (getOwner() != NO_PLAYER || !isMilitaryRiverBridge()) return NULL;
+	for (int i = 0; i < getNumUnits(); ++i)
+	{
+		const CvUnit* guard = getUnitByIndex(i);
+		if (guard && guard->getDomainType() == DOMAIN_LAND && guard->IsCombatUnit() &&
+			!guard->isEmbarked() && !guard->isCargo() && !guard->isTrade() &&
+			!guard->isDelayedDeath() && !guard->IsDead()) return guard;
+	}
+	return NULL;
+}
+
+bool CvPlot::blocksBridgeAttack(const CvUnit& unit, bool ranged) const
+{
+	if (getTeam() == NO_TEAM)
+	{
+		if (unit.getDomainType() != DOMAIN_LAND || !isVisible(unit.getTeam())) return false;
+		const CvUnit* guard = neutralBridgeGuard();
+		return guard && guard->isEnemy(unit.getTeam(), this) &&
+			!guard->isInvisible(unit.getTeam(), false) && bridgeHP() > 0;
+	}
+	if (!GET_TEAM(unit.getTeam()).isAtWar(getTeam())) return false;
+	if (isRiverGuard())
+	{
+		if (unit.getDomainType() != DOMAIN_SEA &&
+			!(ranged && unit.getDomainType() == DOMAIN_LAND && !unit.isEmbarked())) return false;
+		return isVisible(unit.getTeam()) && hasRiverGarrison(unit.getTeam()) && bridgeHP() > 0;
+	}
+	return unit.getDomainType() == DOMAIN_LAND && bridgeHP() > 0;
 }
 
 void CvPlot::damageBridge(int damage)
 {
 	const int hp = bridgeHP();
 	if (hp <= 0 || damage <= 0) return;
-	m_bridgeState = packDamage(bridgeMaxHP() - std::max(0, hp - damage)) | BridgeHit;
+	m_bridgeState = packFortDamage(*this, bridgeMaxHP() - std::max(0, hp - damage)) | BridgeHit;
 }
 
 void CvPlot::recoverBridge()
 {
-	if (!m_bridgeState.get() || !bridgeMaxHP() || getOwner() == NO_PLAYER) return;
+	if (!m_bridgeState.get() || !bridgeMaxHP()) return;
+	const CvUnit* guard = neutralBridgeGuard();
+	const PlayerTypes controller = guard ? guard->getOwner() : getOwner();
+	if (controller == NO_PLAYER) return;
+	const TeamTypes defenseTeam = GET_PLAYER(controller).getTeam();
+	const bool naval = isRiverGuard();
 	bool guarded = false, contested = false;
 	for (int d = -1; d < NUM_DIRECTION_TYPES; ++d)
 	{
@@ -4315,22 +4410,28 @@ void CvPlot::recoverBridge()
 		for (int i = 0; i < p->getNumUnits(); ++i)
 		{
 			CvUnit* u = p->getUnitByIndex(i);
-			if (!u || u->getDomainType() != DOMAIN_LAND || u->isEmbarked() || u->isDelayedDeath()) continue;
-			if (GET_TEAM(getTeam()).isAtWar(u->getTeam())) contested = true;
-			if (p == this && u->getOwner() == getOwner() && u->IsCombatUnit()) guarded = true;
+			if (!u || u->getDomainType() != (naval ? DOMAIN_SEA : DOMAIN_LAND) || u->isEmbarked() || u->isDelayedDeath()) continue;
+			if (naval && (!u->IsCombatUnit() || u->isTrade() || u->isCargo())) continue;
+			if (GET_TEAM(defenseTeam).isAtWar(u->getTeam())) contested = true;
+			if (p == this && u->getOwner() == controller && u->IsCombatUnit()) guarded = true;
 		}
 	}
 	const int state = m_bridgeState.get();
 	const int cap = bridgeMaxHP();
-	int damage = bridgeDamage(state);
+	int damage = fortDamage(*this, state, cap);
 	if (!contested && !(state & BridgeHit) && (damage < cap || (guarded && (state & BridgeHeld))))
 		damage = std::max(0, damage - 10);
-	m_bridgeState = packDamage(damage) | ((damage == cap && guarded) ? BridgeHeld : 0);
+	m_bridgeState = packFortDamage(*this, damage) | ((damage == cap && guarded) ? BridgeHeld : 0);
 }
 
 int CvPlot::riverDefenseBonus(TeamTypes defender) const
 {
-	if(defender == NO_TEAM || getTeam() != defender) return 0;
+	if (defender == NO_TEAM) return 0;
+	if (getTeam() != defender)
+	{
+		const CvUnit* guard = neutralBridgeGuard();
+		if (!guard || guard->getTeam() != defender) return 0;
+	}
 	if(isGreatRiverWater())
 	{
 		if(!hasGreatRiverBridge() && !hasGreatRiverFerry()) return 0;
@@ -8674,7 +8775,7 @@ void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder
 		const int oldState = m_bridgeState.get();
 		m_eImprovementType = eNewValue;
 		m_bridgeState = 0;
-		if (oldCap && oldState)
+		if (oldCap && oldState && isMilitaryRiverBridge())
 		{
 			const int cap = bridgeMaxHP();
 			if (cap)
@@ -9064,7 +9165,7 @@ void CvPlot::SetImprovementPillaged(bool bPillaged)
 	if(bPillaged != bWasPillaged)
 	{
 		m_bImprovementPillaged = bPillaged;
-		if (!bPillaged && bridgeMaxHP()) m_bridgeState = packDamage(bridgeMaxHP() - 10);
+		if (!bPillaged && bridgeMaxHP()) m_bridgeState = packFortDamage(*this, bridgeMaxHP() - 10);
 		if (WaterRole(getImprovementType())) refreshWaterworks();
 		if (isCanal()) { ++sm_riverRevision; refreshCanalRoutes(*this); }
 		if(isGreatRiverWater() && getImprovementType() != NO_IMPROVEMENT &&
@@ -13136,7 +13237,7 @@ void CvPlot::addUnit(CvUnit* pUnit, bool bUpdate)
 //	--------------------------------------------------------------------------------
 void CvPlot::removeUnit(CvUnit* pUnit, bool bUpdate)
 {
-	if ((m_bridgeState.get() & BridgeHeld) && pUnit && pUnit->getOwner() == getOwner() && pUnit->IsCombatUnit() && pUnit->getDomainType() == DOMAIN_LAND)
+	if ((m_bridgeState.get() & BridgeHeld) && pUnit && (getOwner() == NO_PLAYER || pUnit->getOwner() == getOwner()) && pUnit->IsCombatUnit() && pUnit->getDomainType() == (isRiverGuard() ? DOMAIN_SEA : DOMAIN_LAND))
 		m_bridgeState = m_bridgeState.get() & ~BridgeHeld;
 	IDInfo* pUnitNode;
 

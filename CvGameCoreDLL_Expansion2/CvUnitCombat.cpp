@@ -3867,7 +3867,11 @@ static void StrikeFortBridge(CvUnit& attacker, CvPlot& target, bool ranged)
 	if (!ranged)
 	{
 		attacker.setMadeAttack(true);
-		if (retaliation > 0) attacker.changeDamage(retaliation, target.getOwner());
+		if (retaliation > 0)
+		{
+			const CvUnit* guard = target.neutralBridgeGuard();
+			attacker.changeDamage(retaliation, guard ? guard->getOwner() : target.getOwner());
+		}
 		if (attacker.isDelayedDeath() || attacker.IsDead()) return;
 		if (target.bridgeHP() == 0 && !target.getNumUnits() && attacker.canMoveInto(target))
 			attacker.UnitMove(&target, false, NULL, true);
@@ -4149,7 +4153,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackRanged(CvUnit& kAttacker, int iX
 		}
 		int iMoveCost = GC.getMOVE_DENOMINATOR() * kAttacker.GetRangeAttackCostModifier() / 100;
 		kAttacker.changeMoves(-iMoveCost);
-		if (pPlot->blocksBridgeAttack(kAttacker))
+		if (pPlot->blocksBridgeAttack(kAttacker, true))
 		{
 			StrikeFortBridge(kAttacker, *pPlot, true);
 			return ATTACK_COMPLETED;
