@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -9,6 +10,37 @@ inline bool model(const std::string& name) {
     return name.compare(0,10,"spgr_guard")==0 &&
         (name=="spgr_guarda.gr2" || name=="spgr_guardawork.gr2" || name=="spgr_guardaruin.gr2" ||
          name=="spgr_guardi.gr2" || name=="spgr_guardiwork.gr2" || name=="spgr_guardiruin.gr2");
+}
+
+// Angles in world XY. Bend/Sharp have exits at +/-60 and +/-30 degrees,
+// Fork at 90,210,330 and Mouth opens along +Y. Opposite exits keep the
+// existing independently translated banks.
+struct Site {
+    unsigned edges=0;
+    int wet=-1;
+    void connect(float dx,float dy,bool water) {
+        if (!(std::hypot(dx,dy)>0.01f)) return;
+        int d=(int(std::lround(std::atan2(dy,dx)/1.0471975512f))+6)%6;
+        if (water) wet=d;
+        else edges|=1u<<d;
+    }
+    const char* layout(float& angle) const {
+        constexpr float step=1.0471975512f;
+        if(wet>=0 && edges && !(edges&(edges-1))) {
+            angle=(wet-1.5f)*step;
+            return "mouth";
+        }
+        for(int d=0;d<6;++d) {
+            const unsigned a=1u<<d,b=1u<<((d+2)%6);
+            if(edges==(a|b|(1u<<((d+4)%6)))) { angle=(d-1.5f)*step; return "fork"; }
+            if(edges==(a|b)) { angle=(d+1)*step; return "bend"; }
+            if(edges==(a|(1u<<((d+1)%6)))) { angle=(d+.5f)*step; return "sharp"; }
+        }
+        return nullptr;
+    }
+};
+inline std::string variant(const std::string& base,const char* kind) {
+    return base.substr(0,11)+kind+base.substr(11);
 }
 
 // Only reorder the GPU copy. Keep the EXE's mesh hash, lead indices and vertex data intact.

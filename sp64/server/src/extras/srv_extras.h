@@ -19,6 +19,8 @@
 #include <stdint.h>
 #include <algorithm>
 #include <atomic>
+#include <unordered_map>
+#include "c5r/landmarks/river_guard.h"
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -262,10 +264,12 @@ struct GreatRiverFacilityPlaceResult
 	float scaleX = 1.0f, yawDeg = 0, shift = 0, distance = 0, width = 0, targetX = 0, targetY = 0, surfaceZ = 0;
 	float rows[16] = {};
 };
+using FortSites = std::unordered_map<int,c5r::landmarks::guard::Site>;
 class GreatRiverFacilityPlacer
 {
 public:
 	RiverPlotGrid grid;
+	FortSites forts;
 	virtual ~GreatRiverFacilityPlacer() {}
 	virtual GreatRiverFacilityPlaceResult place(const float rowsIn[16]) const = 0;
 	virtual uint64_t generation() const = 0;
@@ -358,11 +362,12 @@ inline void SetGreatRiverFacilityPlacer(std::shared_ptr<const GreatRiverFacility
 	std::lock_guard<std::mutex> lk(s.mx);
 	s.placer = std::move(p);
 }
-inline void PublishGreatRiverFacilitySections(std::vector<GreatRiverFacilitySection> sections, RiverPlotGrid grid = {})
+inline void PublishGreatRiverFacilitySections(std::vector<GreatRiverFacilitySection> sections, RiverPlotGrid grid = {}, FortSites forts = {})
 {
 	static std::atomic<uint64_t> gen{0};
 	auto placer = std::make_shared<GreatRiverFacilitySections>(std::move(sections), ++gen);
 	placer->grid = grid;
+	placer->forts = std::move(forts);
 	SetGreatRiverFacilityPlacer(placer);
 }
 inline std::shared_ptr<const GreatRiverFacilityPlacer> GetGreatRiverFacilityPlacer()

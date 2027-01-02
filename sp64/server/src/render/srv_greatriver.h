@@ -50,6 +50,9 @@ struct RiverPath {
 	// terrain-derived height there would sink the Great River surface.
 	std::vector<float> zOverride;
 	std::vector<std::array<P2,2>> forkBanks;
+    // Retain the selected arms, not every pair of adjacent feature tiles.
+    struct Outlet { size_t plot; float dx,dy; bool water; };
+    std::vector<Outlet> outlets;
 };
 
 static const char* const kFeatureType = "FEATURE_SP_GREAT_RIVER";
@@ -1720,7 +1723,16 @@ inline void BuildPaths(const SrvFeed::PlotRecord* recs, size_t n, uint32_t w, ui
 				q[k].y += w * (smoothQ[k].y - q[k].y);
 			}
 		}
-		mainPath.frontWater = frontWet;
+		auto outlet = [&](size_t i,size_t j,bool water) {
+            if(i<n && j<n) mainPath.outlets.push_back({i,wrapDelta(centre[j].x-centre[i].x),centre[j].y-centre[i].y,water});
+        };
+        for(size_t k=1;k<order.size();++k) {
+            outlet(order[k-1],order[k],false);
+            outlet(order[k],order[k-1],false);
+        }
+        if(frontWet) outlet(order.front(),frontReceiver,true);
+        if(backWet) outlet(order.back(),backReceiver,true);
+        mainPath.frontWater = frontWet;
 		mainPath.joinsStem = join!=nullptr;
 		mainPath.backWater = backWet;
 		mainPath.frontReceiver = frontReceiver;

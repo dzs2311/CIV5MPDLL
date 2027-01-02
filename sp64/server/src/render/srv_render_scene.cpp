@@ -1301,7 +1301,11 @@ void Scene::updateGreatRiver(uint32_t initialTilePlots)
 		m_floodLab.reset();
 		if (newLoad) floodlab::reset();
 		{   // [Renderer] ServerGreatRiverFacilities: the facility placement on the final cross-sections (main channels)
-			std::vector<srvextras::GreatRiverFacilitySection> sections;
+			srvextras::FortSites forts;
+            for(const auto& path:plan.paths)
+                for(const auto& edge:path.outlets)
+                    forts[int(edge.plot)].connect(edge.dx,edge.dy,edge.water);
+            std::vector<srvextras::GreatRiverFacilitySection> sections;
 			for (size_t i = 0; i < plan.paths.size() && i < plan.sections.size(); ++i)
 			{
 				if (!plan.paths[i].bankDecal) continue;   // narrow stock/ribbon connectors are not bridge rivers
@@ -1319,7 +1323,7 @@ void Scene::updateGreatRiver(uint32_t initialTilePlots)
 			srvextras::PublishGreatRiverFacilitySections(std::move(sections), {
 				m[0]*m_grid.sx,m[1]*m_grid.sy,m[4]*m_grid.sx,m[5]*m_grid.sy,
 				m[12]*m_grid.sx-m_grid.ox,m[13]*m_grid.sy-m_grid.oy,
-				(int)m_grid.mapW,(int)m_grid.mapH,m_grid.wrapX!=0});
+				(int)m_grid.mapW,(int)m_grid.mapH,m_grid.wrapX!=0},std::move(forts));
 		}
 		m_greatRiverLakeBanks = lakeBanks;
 		m_greatRiverRillMask = rillMask;

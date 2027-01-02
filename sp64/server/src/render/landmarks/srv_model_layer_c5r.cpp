@@ -302,7 +302,17 @@ public:
 		std::vector<c5m::DbRow> fishRows;
 		const bool fishing=ferry && m_db.query("SELECT ID FROM Improvements WHERE Type='IMPROVEMENT_SPGR_FISHING'",fishRows,&e) && !fishRows.empty();
 		if(fishing) ports.insert(ports.end(),fishFiles.begin(),fishFiles.end());
-		const bool dams=o.greatriverFacilities && m_facilityFiles.count("spgr_dam0.gr2");
+		std::vector<std::string> fortNames;
+        if(o.greatriverFacilities) for(const auto& name:m_facilityFiles) {
+            if(!guard::model(name)) continue;
+            for(const char* kind:{"bend","sharp","fork","mouth"}) {
+                const auto file=guard::variant(name,kind);
+                fortNames.push_back(file);
+            }
+        }
+        std::sort(fortNames.begin(),fortNames.end());
+        ports.insert(ports.end(),fortNames.begin(),fortNames.end());
+        const bool dams=o.greatriverFacilities && m_facilityFiles.count("spgr_dam0.gr2");
         const char* damFiles[]={"spgr_dam0.gr2","spgr_dam0ruin.gr2","spgr_dam1.gr2","spgr_dam1ruin.gr2",
             "spgr_dam2.gr2","spgr_dam2ruin.gr2","spgr_dam3.gr2","spgr_dam3ruin.gr2",
             "spgr_damscaf0.gr2","spgr_damscaf1.gr2","spgr_damflow0.gr2","spgr_damflow1.gr2",
@@ -399,6 +409,15 @@ public:
         }
         spaq::wheelPlot().store(m_aq[0]>=0?m_wheelId:-1);
         spaq::canalPlot().store(m_aq[0]>=0?m_aqId:-1);
+        m_forts.clear();
+        for(const auto& name:fortNames) {
+            const int f=m_lib.fileIndex(name,1.f);
+            if(f>=0 && m_lib.files()[f].ok && m_lib.files()[f].layout.parts.size()==1)
+            {
+                m_forts.emplace(name,f);
+                m_facilityFiles.insert(name); // include the selected mesh in the shadow mask
+            }
+        }
         m_dam.fill(-1);
         if(dams) for(size_t i=0;i<m_dam.size();++i) {
             const int f=m_lib.fileIndex(damFiles[i],1.f);
@@ -2007,31 +2026,48 @@ private:
 			{
 				const size_t block=size_t(it.instanceCount)*4, first=it.instRow;
 				if(!block || first+block>s.rows.size()) continue;
-				const size_t dst=s.rows.size();
-				s.rows.resize(dst+block*2);
-				for(size_t j=0;j<block;j+=4)
-				{
-					float input[16], neg[16], pos[16];
-					std::memcpy(input,&s.rows[first+j],sizeof(input));
-					const auto pose=pl->place(input);
-					if(pose.moved && pose.scaleX>0)
-					{
-						std::memcpy(neg,pose.rows,sizeof(neg));
-						guard::banks(neg,pos,pose.scaleX,pose.width);
-					}
-					else
-					{
-						std::memcpy(neg,input,sizeof(neg));
-						std::memcpy(pos,input,sizeof(pos));
-					}
-					std::memcpy(&s.rows[dst+j],neg,sizeof(neg));
-					std::memcpy(&s.rows[dst+block+j],pos,sizeof(pos));
-				}
-				it.instRow=uint32_t(dst); it.guardBank=-1;
-				otherBanks.push_back(it);
-				otherBanks.back().instRow=uint32_t(dst+block);
-				otherBanks.back().guardBank=1;
-				continue;
+				// A single tap can batch different river shapes. Split before
+                // choosing a mesh so every pass uses the same per-plot layout.
+                const DrawItem original=it;
+                bool emitted=false;
+                auto emit=[&](int file,int8_t side,const float* rows) {
+                    auto item=original;
+                    item.instanceCount=1;
+                    item.guardBank=side;
+                    item.file=uint32_t(file);
+                    item.instRow=uint32_t(s.rows.size());
+                    s.rows.resize(s.rows.size()+4);
+                    std::memcpy(&s.rows[item.instRow],rows,16*sizeof(float));
+                    if(emitted) otherBanks.push_back(item);
+                    else {it=item; emitted=true;}
+                };
+                for(size_t j=0;j<block;j+=4) {
+                    float input[16],neg[16],pos[16];
+                    std::memcpy(input,&s.rows[first+j],sizeof(input));
+                    const auto& g=pl->grid;
+                    const auto site=pl->forts.find(g.plot(input[12],input[13]));
+                    float angle=0;
+                    const char* kind=site==pl->forts.end()?nullptr:site->second.layout(angle);
+                    if(kind) {
+                        const auto f=m_forts.find(guard::variant(asset.gr2,kind));
+                        const float unit=std::hypot(g.xx,g.xy)/64.f;
+                        if(f!=m_forts.end() && m_prepared[f->second] && unit>0) {
+                            const float x=unit*std::cos(angle),y=unit*std::sin(angle);
+                            const float rows[]={x,y,0,0,-y,x,0,0,0,0,unit,0,
+                                                input[12],input[13],input[14],input[15]};
+                            emit(f->second,0,rows);
+                            continue;
+                        }
+                    }
+                    const auto pose=pl->place(input);
+                    if(pose.moved && pose.scaleX>0) {
+                        std::memcpy(neg,pose.rows,sizeof(neg));
+                        guard::banks(neg,pos,pose.scaleX,pose.width);
+                        emit(original.file,-1,neg);
+                        emit(original.file,1,pos);
+                    } else emit(original.file,0,input);
+                }
+                continue;
 			}
 			if(int(it.file)==m_canal[0] || damAnchor(it) || aqAnchor(it)>=0) continue;
 			if(!done.insert(std::make_pair(it.instRow, it.instanceCount)).second) continue;
@@ -2455,6 +2491,7 @@ private:
     std::array<int,3> m_crop{{-1,-1,-1}};
     int m_wheelId=-1, m_aqId=-1;
     int m_waveBinding=-1;
+    std::map<std::string,int> m_forts;
     std::array<int,14> m_dam;
     std::array<int,22> m_canal;
 	std::map<int,int> m_riverCulture, m_riverEra;

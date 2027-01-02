@@ -25,6 +25,33 @@ static void check(const std::vector<uint8_t>& vertices, const std::vector<uint32
 }
 
 int main(int argc,char** argv) {
+    for (int i=0;i<6;++i) {
+        const float step=1.0471975512f;
+        auto add=[](guard::Site& site,float a,bool wet=false){
+            site.connect(std::cos(a),std::sin(a),wet);
+        };
+        float yaw=0;
+        guard::Site base;
+        add(base,i*step);
+        assert(!base.layout(yaw));
+        for(int gap=1;gap<=3;++gap) {
+            auto site=base;
+            add(site,(i+gap)*step);
+            const auto kind=site.layout(yaw);
+            if(gap==3) {assert(!kind);continue;}
+            assert(kind && !std::strcmp(kind,gap==1?"sharp":"bend"));
+            assert(std::cos(yaw-(i+gap*.5f)*step)>.9999f);
+            if(gap==2) {
+                add(site,(i+4)*step);
+                assert(!std::strcmp(site.layout(yaw),"fork"));
+                assert(std::cos(3*(yaw+1.5f*step-i*step))>.9999f);
+            }
+        }
+        add(base,(i+3)*step,true);
+        assert(!std::strcmp(base.layout(yaw),"mouth"));
+        assert(std::cos(yaw-(i+1.5f)*step)>.9999f);
+    }
+    assert(guard::variant("spgr_guardiwork.gr2","bend")=="spgr_guardibendwork.gr2");
     assert(guard::model("spgr_guardiwork.gr2") && !guard::model("spgr_fort.gr2"));
     std::vector<uint8_t> v(120);
     for (int i=0;i<3;++i) v[i*20+1]=128;
