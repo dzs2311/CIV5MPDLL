@@ -122,6 +122,7 @@ void CvLuaPlot::PushMethods(lua_State* L, int t)
 	Method(CanHaveImprovement);
 	Method(CanBuild);
 	Method(GetBuildTime);
+	Method(GetWaterworkAdjacency);
 	Method(GetRiverBuildPreview);
 	Method(GetBuildTurnsLeft);
 	Method(GetBuildTurnsTotal);
@@ -776,6 +777,31 @@ int CvLuaPlot::lCanBuild(lua_State* L)
 	return BasicLuaMethod(L, &CvPlot::canBuild);
 }
 //------------------------------------------------------------------------------
+// Marginal direct adjacency on the receiving tile, assuming a supplied source.
+// Use the same non-stacking role mask as actual yields and worker planning.
+int CvLuaPlot::lGetWaterworkAdjacency(lua_State* L)
+{
+	CvPlot* plot = GetInstance(L);
+	const PlayerTypes owner = GC.getGame().getActivePlayer();
+	const int id = luaL_checkint(L, 2);
+	if (!plot || owner == NO_PLAYER || plot->getOwner() != owner ||
+		!plot->isVisible(GET_PLAYER(owner).getTeam()) || id < 0 || id >= GC.getNumBuildInfos())
+		return 0;
+	const CvBuildInfo* build = GC.getBuildInfo((BuildTypes)id);
+	if (!build || build->getImprovement() == NO_IMPROVEMENT) return 0;
+	const CvImprovementEntry* info = GC.getImprovementInfo((ImprovementTypes)build->getImprovement());
+	if (!info || (info->GetRiverWaterwork() != 1 && info->GetRiverWaterwork() != 2)) return 0;
+
+	const ImprovementTypes imp = plot->IsImprovementPillaged() ? NO_IMPROVEMENT : plot->getImprovementType();
+	const YieldTypes yields[] = { YIELD_FOOD, YIELD_PRODUCTION, YIELD_GOLD };
+	for (int i = 0; i < 3; ++i)
+	{
+		const int base = plot->waterworksBonus(imp, yields[i], owner, plot->isCity());
+		lua_pushinteger(L, plot->waterworksBonus(imp, yields[i], owner, plot->isCity(), info->GetRiverWaterwork()) - base);
+	}
+	return 3;
+}
+
 // Read-only. Keep build legality with Unit:CanBuild and expose the specific
 // placement failure, or gross tolls in hundredths using today's connections.
 int CvLuaPlot::lGetRiverBuildPreview(lua_State* L)
