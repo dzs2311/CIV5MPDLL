@@ -104,6 +104,10 @@ void CvLuaPlot::PushMethods(lua_State* L, int t)
 	Method(IsWithinTeamCityRadius);
 
 	Method(IsLake);
+	Method(IsWaterworkSupplied);
+	Method(IsCanalOpen);
+	Method(IsGreatRiverPortBank);
+	Method(HasRiverTradeAccess);
 	Method(IsFreshWater);
 
 	Method(IsRiverSide);
@@ -668,6 +672,34 @@ int CvLuaPlot::lIsLake(lua_State* L)
 }
 //------------------------------------------------------------------------------
 //bool isFreshWater(bool bUseCachedValue = true);
+int CvLuaPlot::lIsWaterworkSupplied(lua_State* L)
+{
+	CvPlot* pkPlot = GetInstance(L);
+	lua_pushboolean(L, pkPlot->waterworkSupplied());
+	return 1;
+}
+
+int CvLuaPlot::lIsCanalOpen(lua_State* L)
+{
+	CvPlot* pkPlot = GetInstance(L);
+	lua_pushboolean(L, pkPlot->canalOpen());
+	return 1;
+}
+
+int CvLuaPlot::lIsGreatRiverPortBank(lua_State* L)
+{
+	CvPlot* pkPlot = GetInstance(L);
+	lua_pushboolean(L, pkPlot->isGreatRiverPortBank(-1));
+	return 1;
+}
+
+int CvLuaPlot::lHasRiverTradeAccess(lua_State* L)
+{
+	CvPlot* pkPlot = GetInstance(L);
+	lua_pushboolean(L, pkPlot->hasRiverTradeAccess(pkPlot->getOwner(), false));
+	return 1;
+}
+
 int CvLuaPlot::lIsFreshWater(lua_State* L)
 {
 	CvPlot* pkPlot = GetInstance(L);

@@ -85,6 +85,10 @@ protected:
 	static int lIsWithinTeamCityRadius(lua_State* L);
 
 	static int lIsLake(lua_State* L);
+	static int lIsWaterworkSupplied(lua_State* L);
+	static int lIsCanalOpen(lua_State* L);
+	static int lIsGreatRiverPortBank(lua_State* L);
+	static int lHasRiverTradeAccess(lua_State* L);
 	static int lIsFreshWater(lua_State* L);
 
 	static int lIsRiverSide(lua_State* L);
