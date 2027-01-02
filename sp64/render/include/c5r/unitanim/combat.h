@@ -1401,6 +1401,11 @@ struct FigureStep {
     int32_t code = 0;                // the action requested on entering the state (0 = keeps the current one)
     int32_t target_player = -1, target_id = -1, target_figure = -1;   // -1: none; a city target: figure -1
     uint8_t approach = 0;            // 1 run, 2 run charge (the motion is 4776's)
+    // 6xxx (SP64): the broadside side this figure's hull was turned to (Sea member with HasLeftRightAttack, placed,
+    // non-air fight): +1 side A / left (the target on the bow's left, the Fire_L clip, Steer path 8 = 1), -1 side B /
+    // right (Fire_R, Steer path 8 = 0), 0 not a broadside figure. buildEvents sends a Steer event with it before each
+    // of the figure's attack actions, as the EXE's fired-side selection (the pre-port SP64 code did the same).
+    int8_t broadside = 0;
     // 6xxx (SP64 gap audit; HasRefaceAfterCombat, Prepare 0x641a7f): a Reface step of a member whose row has the flag
     // clear, in a fight that is not the attacker's advance, keeps the figure's existing heading. FightMotion then pushes
     // no new facing target for it: it keeps its last target (its opponent-facing pose) instead of the placement /

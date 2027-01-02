@@ -41,6 +41,17 @@
    非 `Vs_City` 行，即 Index 0 SubIndex 0）；`CombatWeapon` 增加 `tag` 保存原始 `WeaponTypeTag`（Effect 的
    `$(WEAPON)` 用它，Sound 用有效 `sound`）。`trigger_scene.cpp` 的 SceneSubs 同步。已重新构建 server.exe
    （`BuildTemp/audit-server/bin/server.exe`，24 s，含以上全部改动，**未部署**）。
+8. **舷侧开火方向与炮口归属（Steer 路径 8）**：VP64 移植丢掉了旧 SP64 在每次攻击 Action 前发送的
+   `EventKind::Steer`（路径 8：1 = A 左舷/Fire_L，0 = B 右舷/Fire_R），导致桨帆战舰等侧舷舰的船体即使横转
+   向敌，机枪/火炮动画仍按默认 B 舷播放，炮烟与炮弹从背敌一侧射出（"火炮朝空地"）。现恢复：setup 按
+   DX11 `Groups::Turn`/带符号夹角规则为每个 Sea + `HasLeftRightAttack` 成员选舷并写入 `Fig::broadside`；
+   `FigureStep::broadside` 随步骤发布，`buildEvents` 在该图攻击 Action 之前插入 Steer。同时把横转范围恢复为
+   旧 SP64 的规则：双方已定位、非空战时，攻击/防守方的 Sea+`HasLeftRightAttack` 成员在**近战、远程、攻城**
+   都横转向目标（此前移植版只对 `stockShip` 海军近战生效，远程舰会船头对敌、按侧舷动画开火）；带 `left_right`
+   的远程舰横转沿用 4735 的中速 TurnRate，只有 `shipSide` 的海军近战船沿用 5099 的 `TurnRateMin`/按角度计时；
+   `ship_stock_melee=false` 的旧旋钮路径与"陆战近战打海船不横转"保持不变。新增 `p8e` 测试（近战/远程/目标在
+   右舷三种情况，检查选舷、Steer 值、Steer 位于 Action 之前、FightMotion 船体 yaw）；`p2` 的海船用例改为
+   断言"无 1450 姿态，但有 1400 横转"。
 
 ### 仍需修（按优先级）
 
@@ -67,11 +78,11 @@
 - 构建：干净构建在 `BuildTemp/audit-build`（Ninja + clang-cl 19.1.7 + lld-link，Release `/W4 /WX`）**通过，0 警告**。
   命令：`C5_EXE_TABLES=D:\Civ5Projects\SP\MPDLL\exe-tables`，PATH 加 VS2022 的 CMake/Ninja 与 `C:\Program Files\LLVM\bin`，
   `python -I sp64\render\build.py --build-dir D:/Civ5Projects/SP/MPDLL/BuildTemp/audit-build --config Release`。
-- 测试（第二阶段改动后重跑）：**42 个测试程序全部通过**；**393 个 run case + 8,399 条 trigger_record 检查，0 失败**
+- 测试（第三阶段改动后重跑）：**42 个测试程序全部通过**；**394 个 run case + 8,399 条 trigger_record 检查，0 失败**
   （`BuildTemp/audit/test-results-after-fix.tsv`）。基线（改动前）为 41 个程序、384 case，全过。
   新增/扩展：`test_combat_flags`（3 项：标志加载/缺列回退/SubIndex 保留）、`p8c`（未设舷舰 face-target）、
-  `p8d`（无 projectile 武器的远程成员仍能 answer）、q1-q4（HasRefaceAfterCombat 的朝向/归位槽/进占/混合成员/
-  重排阵型）、controller 的 7 个标志透传断言。
+  `p8d`（无 projectile 武器的远程成员仍能 answer）、`p8e`（舷侧 Steer + 船体横转 + 远程舰横转）、
+  q1-q4（HasRefaceAfterCombat 的朝向/归位槽/进占/混合成员/重排阵型）、controller 的 7 个标志透传断言。
 - 已安装的 `server.exe`（`MODS\(1) CIV5MPDLL (v 72)\DLL\SP64\server.exe`，MD5 `F7D485ED32E57A1082043358A57502EC`）
   是 15:03 的 `guard-server` 构建，**包含已提交的 unitanim 移植（95c53c78），不包含本轮未提交改动**；
   本轮未重新部署，避免与并行的大河改动/安装流程冲突。游戏/服务器当前未运行。
@@ -108,6 +119,43 @@
   攻击方原地开火、防守方按 type 4 上步，并用去掉标志的对照组确认其会重新变成 type 2 冲锋。
 - **不**把 `HasStationaryMelee` 并入 `can_answer`：39 行纯近战骑乘只有 `+0x4b`，折进去会把骑兵从冲锋改成
   原地，和原版整队 `0xC` 的实测相反。
+
+### 2.4 舷侧开火方向（Steer 路径 8）与远程/攻城横转
+
+**现象**：桨帆战舰（Galleass / `SPGR_GALLEY`）打战舰，名义上侧舷开火，但攻击时船体正对敌方（或已横转），
+火炮/炮烟却朝空地（背敌一侧）开火。旧 SP64 的 `ffe2ad6c` 已用"选舷 + Steer 路径 8"修过；`95c53c78` 移植
+VP64 0.1b10 后，`buildEvents` 只发 `Action`/`Kill`，不再发 `Steer`，且 `turnFirst` 的横转只限 `stockShip`
+海军近战，远程舰改回船头对敌，于是问题重现。
+
+**证据**：交接文档 §3 "姿态与动作图共用选舷结果。当前 Steer 路径 8 的选择值 1 对应 A 左舷，0 对应 B 右舷。
+核过桨帆战舰和威尼斯变体"；`ffe2ad6c` 在 `setup()` 用 DX11 `637229/63E6B0` 的带符号夹角算 `f.broadside`，
+在 `turnFirst` 加 `broadside * π/2`，并在 `buildEvents` 里对 1100/1140/1160/1180 的 Action 之前发
+`EventKind::Steer`（`a = side > 0 ? 1 : 0`）。模型侧：`GRGalley.fxsxml` 的 `Fire_L` 绑定 ec
+1100/1140/1160/1180，`Fire_R` 绑定 2100/2140/2160/2180，`SHIP_ATTACKS.dge` 按路径 8 选 A/B；`Controller::apply`
+对 `Steer` 设置 `opts.v[7]=weight, v[8]=a`（`controller.cpp:748`），所以只要战斗事件里带上 Steer，动画图
+与炮口骨/炮烟就会切到与船体同一舷。
+
+**本轮实现**（`combat.h` / `combat.cpp`）：
+
+1. `Fig::broadside`（+1 = A 左舷，-1 = B 右舷）在 `Sim::setup()` 中按旧 SP64 的算法计算：参与双方都已定位、
+   非空战；用单位 `facing_yaw` 与"本方中心 → 对方中心"方向的带符号夹角（`cross = fx*uy - fy*ux > 0` 取 B，
+   否则 A；`dot` 越界也取 A）给每个 Sea + `HasLeftRightAttack` 成员定舷。双方都算，攻守一致。
+2. `broadsideShip(pi, f)`：Sea + `left_right`、双方已定位、非空战、角色为攻/守；条件为 `shipSide(pi,f)`
+   （0987 海军近战，`ship_stock_melee` 仍生效）、`kCombatRanged`（远程攻击/被远程攻击）、或对方是城市
+   （攻城近战/远程）。`ship_stock_melee=false` 的旧路径不再横转（保持旧旋钮测试）；陆战近战打海船不横转。
+3. `turnFirst` 用 `f.broadside` 决定转左/右（fallback 为原来的"离航向更近的一侧"），`keep_yaw=true`；
+   `by_angle` 仅在 `shipSide` 时启用（5099 的海军近战实测），远程舰横转用 4735 的中速 `TurnRate`。
+4. `FigureStep::broadside` 在 `step()` 里从 `f.broadside` 发布；`buildEvents` 在该图攻击 Action（1100/1130/
+   1140/1160/1180）之前插入一个 `EventKind::Steer`，`a = side > 0 ? 1 : 0`，`figures={fi}`（同一时间、同
+   一图；稳定排序保证在 Action 之前）。与旧 SP64 的发射时机一致。
+5. 测试 `p8e`：① 近战（面对面，双方都 `broadside=+1`，Steer=1，FightMotion 打击时船体 yaw 为目标方位
+   +π/2）；② 远程（`kCombatRanged`）：船体横转（keep_yaw move）、Steer=1、打击时 pose yaw = 目标方位+π/2；
+   ③ 目标在右舷（初始朝北、目标在东）：`broadside=-1`、Steer=0、船体转回北向（目标仍在右舷）。`p2` 的海船
+   用例改为"没有 1450 姿态，但有一个 1400 舷侧横转，on/off 帧级相同"。
+
+**仍待实机确认**：远程舰横转的转向时长（本实现用 4735 中速，非 5099 的 `TurnRateMin`）、目标在正前/正后
+时的舷选择是否与用户所见一致、以及各船型 `Muzzle_L/R` 系是否与 `Fire_L/R` 一一对应（交接 §3 只核过桨帆与
+威尼斯变体）。
 
 ---
 

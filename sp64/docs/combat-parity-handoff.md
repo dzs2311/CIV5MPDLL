@@ -111,12 +111,17 @@
   读入 `CombatMotion`（默认 3×AttackRadius，9 行 72/265 覆盖，尚未消费）；`$(WEAPON)` 触发流改用
   `CombatArtTables` 的同一武器行选择（Air 对地取 dropped、攻城取 Vs_City、否则 Index 0 SubIndex 0），
   `CombatWeapon` 增加原始 `tag`。
+- 已修（第三段，工作区）：恢复旧 SP64 的选舷与 `Steer` 路径 8——Sea + `HasLeftRightAttack` 成员在 setup 里
+  按 DX11 带符号夹角定舷（A 左舷/Fire_L = 1，B 右舷/Fire_R = 0），`buildEvents` 在该图攻击 Action 之前发
+  `Steer`，不再让炮烟/炮口按默认 B 舷朝空地开火；横转范围恢复为双方已定位、非空战的近战/远程/攻城
+  （此前移植版只对海军近战横转，远程舰船头对敌）；远程舰横转用 4735 中速，海军近战仍用 5099 的
+  `TurnRateMin`/按角度。新增 `p8e` 测试，`p2` 海船用例改为"无 1450 姿态、有 1400 横转"。
 - 仍需修（P1）：`RangedAttackRadius` 的 state-5 再索敌规则未接入；`SubIndex=1` 火箭/轨道炮等次要弹种的
   行动选择未证实；`HasIndependentWeaponFacing` 的武器/上身瞄准通道尚无。
 - 对交接材料的纠正：`0x100` 位是"短程/长程或 AIR 参与方"，不是 Sea；`HasIndependentWeaponFacing` 不是
   横转门（横转门是 `+0x4a`，`+0x4d` 只写瞄准偏角/左右舷符号）；"HasStationaryMelee = 坦克原地攻击"不成立
   （当前库 `TANK` 同时 short=1、sm=1，原地来自短程分类；39 行纯近战骑乘仍整队 0xC 冲锋）；`ChargeRadius`
   全 EXE 无读者，`TurnFacingRate*` 不用于战斗转向。详见审计文档 §5。
-- 验证：干净构建通过，42 个测试程序全过（393 run case + 8,399 trigger_record 检查）；`trigger_scene.exe`
+- 验证：干净构建通过，42 个测试程序全过（394 run case + 8,399 trigger_record 检查）；`trigger_scene.exe`
   重新编译通过；新的 `BuildTemp/audit-server/bin/server.exe` 构建成功（含以上全部改动，**未部署**）。
   已安装的 15:03 server 只含已提交移植，不含本轮改动。

@@ -165,6 +165,7 @@ struct Fig {
     float hx = 0, hy = 0;         // its base (its start)
     size_t move = kNoMove;        // its current move in r_.moves (a flight cut short when it turns home)
     bool turned = false;          // 4735: its turn before the fight is decided (CombatParams::turn_first)
+    int broadside = 0;            // 6xxx: side A/left (+1) or B/right (-1) of a Sea+HasLeftRightAttack member's broadside
     bool entry_wait = false;      // 4735: it turned; its first strike waits for its combat-ready entry (no live shortcut)
     bool stance = false;          // 4750: Defend with 1450 (stock's phase-2 0xF) until f.until, then 1280
     bool astance = false;         // 5050 (b): Turn with 1450 (an attacker's phase-2 0xF) until f.until, then Ready 1600
@@ -668,7 +669,20 @@ private:
     // member stand rather than charge is its HasShortRangedAttack (all of the mod's combat-capable Sea rows have it,
     // and 0x63cafc..0x63cb14 sets figure+0x98 bit 8 for a short/long-ranged member or an air side), not its domain:
     // the no-approach and ship-advance rules stay every Sea member's, and the flag only decides the quarter turn.
-    bool broadsideShip(int pi, const Fig& f) const { return shipSide(pi, f) && mem(pi, f).left_right; }
+    // 6xxx (SP64, the pre-port SP64 broadside rule restored in the VP64 model): a Sea member with HasLeftRightAttack
+    // turns its hull broadside in a placed, non-air fight — the 0987 naval melee (either side of a stock ship fight),
+    // and a ranged attack or a city attack/defence, where stock's ship fires its Fire_L/Fire_R broadside animation.
+    // The melee knob's pre-0987 path (ship_stock_melee off: ships approach or stand without turning) stays as it was,
+    // and a Sea defender attacked in melee by a land unit is not turned.
+    bool broadsideShip(int pi, const Fig& f) const {
+        if (pi < 0 || pi > 1 || parts_.size() < 2) return false;
+        const Part& P = parts_[pi];
+        if (P.role != Role::Attacker && P.role != Role::Defender) return false;
+        if (P.figureless || !P.placed || f.flyer || parts_[0].air || parts_[1].air) return false;
+        const CombatMemberArt& m = mem(pi, f);
+        if (m.domain != "Sea" || !m.left_right) return false;
+        return shipSide(pi, f) || (in_.flags & kCombatRanged) != 0 || parts_[1].city;
+    }
     bool shipAdvance(int pi, int fi, double t);   // 0987 (2): the run into the plot of the attacker's advance
     bool advanceStay(int pi, int fi, double t);   // 5088 F5: a rider stays at a slot after a kill
     bool stay_set_ = false;                       // 5088 F5: the survivors' slots are given out (once)
@@ -716,6 +730,7 @@ void Sim::step(int pi, int fi, FigState st, int32_t code, uint8_t approach) {
     s.state = st;
     s.code = code;
     s.approach = approach;
+    s.broadside = static_cast<int8_t>(f.broadside);   // 6xxx: the broadside side (Steer path 8) of this figure
     // 6xxx (SP64 gap audit; HasRefaceAfterCombat): stock's Prepare (0x641a7f) sends the reface pose (state 7) to every live
     // figure but writes the opponent-facing heading only when the figure's own Kind+0x4f is set or in the advance case
     // (flag 0x10, 0x6418cc); a member with the flag clear keeps its existing heading. Every Reface step goes through here,
@@ -923,6 +938,48 @@ CombatStatus Sim::setup(const CombatUnitFigures& a, const CombatUnitFigures& d,
     // 0987 (CombatParams::ship_stock_melee): stock's naval melee applies to this fight
     for (const Fig& f : A.figs)
         if (stockShip(0, f)) ship_fight_ = true;
+    // 6xxx (SP64): the broadside side of every Sea+HasLeftRightAttack member, shared by the hull turn (turnFirst) and
+    // the firing animation (buildEvents' Steer, path 8). The DX11 6371D0/637229 rule of the pre-port SP64 code: the
+    // signed angle between the participant's heading and the direction to the opponent chooses the bow's side; the
+    // target ends on the left of the turned bow (+1, side A, Fire_L) unless it started on the right (cross > 0; -1,
+    // side B, Fire_R). A participant without a heading defaults to A. Both sides placed, neither side air.
+    if (!A.air && !D.air && A.placed && D.placed) {
+        for (int pi = 0; pi < 2; ++pi) {
+            Part& P = parts_[pi];
+            const Part& T = parts_[1 - pi];
+            if (!P.unit || P.figureless) continue;
+            auto centre = [](const Part& Q, float& x, float& y) {
+                if (Q.centred || Q.figs.empty()) {
+                    x = Q.cx;
+                    y = Q.cy;
+                    return;
+                }
+                x = y = 0;
+                for (const Fig& g : Q.figs) {
+                    x += g.x;
+                    y += g.y;
+                }
+                x /= static_cast<float>(Q.figs.size());
+                y /= static_cast<float>(Q.figs.size());
+            };
+            float px = 0, py = 0, tx = 0, ty = 0;
+            centre(P, px, py);
+            centre(T, tx, ty);
+            const float dx = tx - px, dy = ty - py;
+            const float len = std::sqrt(dx * dx + dy * dy);
+            int side = 1;
+            if (P.unit->has_facing && len > 0) {
+                const float fx = std::sin(P.unit->facing_yaw), fy = -std::cos(P.unit->facing_yaw);
+                const float inv = 1.f / len, ux = dx * inv, uy = dy * inv;
+                const float dot = fx * ux + fy * uy;
+                if (dot >= -1.f && dot < 1.f && fx * uy - fy * ux > 0.f) side = -1;
+            }
+            for (Fig& f : P.figs) {
+                const CombatMemberArt& m = P.unit->members[f.member];
+                if (m.domain == "Sea" && m.left_right) f.broadside = side;
+            }
+        }
+    }
     // 5190 (CombatParams::melee_stock_waves): a type 2 fight of foot figures on both sides, both placed
     if (p_.melee_stock_waves && type2_ && A.placed && D.placed) {
         waves_ = true;
@@ -1552,9 +1609,14 @@ bool Sim::turnFirst(int pi, int fi, double t) {
     const float kTwoPi = 6.2831853f;
     if (broadside) {   // 0987: a quarter turn off the target, to the side nearer its heading [C 18.15 phase 2]
         const float kQuarter = 1.5707963f;
-        const float l = std::remainder(want + kQuarter - P.unit->facing_yaw, kTwoPi);
-        const float r = std::remainder(want - kQuarter - P.unit->facing_yaw, kTwoPi);
-        want = std::fabs(l) <= std::fabs(r) ? want + kQuarter : want - kQuarter;
+        if (f.broadside != 0) {
+            // 6xxx: the side chosen once in setup (DX11 6371D0/637229), shared with the firing animation's Steer
+            want += f.broadside > 0 ? kQuarter : -kQuarter;
+        } else {
+            const float l = std::remainder(want + kQuarter - P.unit->facing_yaw, kTwoPi);
+            const float r = std::remainder(want - kQuarter - P.unit->facing_yaw, kTwoPi);
+            want = std::fabs(l) <= std::fabs(r) ? want + kQuarter : want - kQuarter;
+        }
     }
     const float off = std::remainder(want - P.unit->facing_yaw, kTwoPi);
     // 0987: a ship turns even on its heading; 6xxx: an unflagged ship faces its target (offset 0) the same way
@@ -1564,7 +1626,9 @@ bool Sim::turnFirst(int pi, int fi, double t) {
     const double rate = m.motion.turn_rate_min + 0.5 * (std::max(m.motion.turn_rate_max, m.motion.turn_rate_min) -
                                                          m.motion.turn_rate_min);
     double dur = rate > 0 ? std::fabs(off) / (kTwoPi * rate) : p_.turn_max;
-    const bool by_angle = broadside && p_.ship_turn_by_angle;   // 5099: stock's ship turns at TurnRateMin, no floor
+    // 5099: stock's melee ship turns at TurnRateMin, no floor; 6xxx: a ranged ship's broadside turn keeps 4735's mid
+    // rate (stock's range phase turns through TurnUnits, not Groups::Turn)
+    const bool by_angle = broadside && p_.ship_turn_by_angle && shipSide(pi, f);
     if (by_angle) {
         const double rmin = m.motion.turn_rate_min;
         dur = rmin > 0 ? std::min(std::fabs(off) / (kTwoPi * rmin), std::max(0.0, p_.turn_max)) : p_.turn_max;
@@ -5261,6 +5325,29 @@ void buildEvents(const CombatResult& r, size_t from, std::vector<TimedEvent>& ev
         std::sort(figs.begin(), figs.end());
         te.ev.figures.all = false;
         te.ev.figures.figures = figs;
+        // 6xxx (SP64, restoring the pre-port SP64 Steer rule; DX11 Groups::Turn's side A/B): a broadside ship's attack
+        // tells its machine which battery fires. Steer path 8 = 1 is side A (left, the Fire_L clip: 1100...), 0 is
+        // side B (right, Fire_R: 2100...). The event is emplaced before the Action of the same figure and time, so the
+        // stable sort below keeps it ahead of the request that reads the path (the old SP64 code sent it the same way).
+        const int32_t code = std::get<3>(kv.first);
+        if (code == 1100 || code == 1130 || code == 1140 || code == 1160 || code == 1180) {
+            for (uint16_t fi : figs) {
+                auto it = last.find(std::make_tuple(std::get<0>(kv.first), std::get<1>(kv.first),
+                                                    std::get<2>(kv.first), fi));
+                if (it == last.end()) continue;
+                const int side = r.steps[it->second.first].broadside;
+                if (!side) continue;
+                TimedEvent steer;
+                steer.time = te.time;
+                steer.ev.player = te.ev.player;
+                steer.ev.id = te.ev.id;
+                steer.ev.kind = EventKind::Steer;
+                steer.ev.a = side > 0 ? 1 : 0;
+                steer.ev.figures.all = false;
+                steer.ev.figures.figures = {fi};
+                out.push_back(std::make_pair(kv.second.first, steer));
+            }
+        }
         out.push_back(std::make_pair(kv.second.first, te));
     }
     std::stable_sort(out.begin(), out.end(), [](const std::pair<size_t, TimedEvent>& a,

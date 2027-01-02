@@ -2342,8 +2342,9 @@ C5R_TEST(s1_a_row_that_reforms_to_stocks_slots_runs_as_one) {
 
 // P2 (b): an attacker that strikes from where it stands (a ranged attack) takes stock's phase-2 stance: 1450 (Turn, a
 // Walk event) at its first look, then 1600 attack_stance_s later and its strike attack_ready_s after that, instead of
-// 1600 at once and the strike after the 1600 entry clip. Skips (the same fight to the frame as off): a ship, a figure
-// whose Ready follows a run (a melee approach). A member without Walk or without a 1450 clip holds instead (no request),
+// 1600 at once and the strike after the 1600 entry clip. Skips the 1450 stance (the same fight to the frame as off): a
+// ship (which still takes its 6xxx broadside quarter turn, 1400, when it faces its target), a figure whose Ready follows
+// a run (a melee approach). A member without Walk or without a 1450 clip holds instead (no request),
 // then plays its whole 1600 entry before the strike.
 C5R_TEST(p2_an_attacker_that_has_not_moved_takes_the_phase_2_stance_first) {
     CHECK(CombatParams().attack_from_stance);   // on by default since 5050 W74 (MC #10667 / #10726); off: the rule before
@@ -2382,11 +2383,13 @@ C5R_TEST(p2_an_attacker_that_has_not_moved_takes_the_phase_2_stance_first) {
         CHECK_EQ(countSteps(rd, 0, FigState::Turn, 1450), 3u);
     }
 
-    // a ship: no stance, the same fight to the frame as off
+    // a ship: no 1450 stance (its broadside quarter turn, 1400, is the same with the knob on and off), the same fight
+    // to the frame as off
     {
         const CombatUnitFigures S = facingWay(placed(unit(0, 1, {ship("S", 0)}), 0, 0), 1, 0);
         const CombatResult x = choreograph(in, S, D, clips, on), x0 = choreograph(in, S, D, clips, off);
-        CHECK(x.status.ok() && countSteps(x, 0, FigState::Turn) == 0 && sameResult(x, x0));
+        CHECK(x.status.ok() && countSteps(x, 0, FigState::Turn, 1450) == 0 && sameResult(x, x0));
+        CHECK_EQ(countSteps(x, 0, FigState::Turn, 1400), 1u);   // 6xxx: the ranged ship's broadside turn
     }
     // without Walk (a Gatling crew) or without a 1450 clip: the phase-2 hold (Turn, no request, no Walk event), then 1600
     // from idle and the strike after the whole entry clip (1.0 s); attack_hold_without_walk off: the same fight as off
@@ -3285,6 +3288,137 @@ C5R_TEST(q4_a_relaid_reface_zero_side_keeps_the_relaid_home_bearing) {
             CHECK(after.yaw_known);
             CHECK_NEAR(std::remainder(after.yaw - before.yaw, kTwoPi), 0.0, 1e-9);   // its Reface did not turn it
         }
+    }
+}
+
+// 6xxx (SP64): a broadside ship's attack tells its animation machine which battery fires (Steer, path 8: 1 = side A /
+// left, the Fire_L clip; 0 = side B / right, Fire_R), and the hull is turned to the side that clip is on. This is the
+// pre-port SP64 rule restored after the VP64 port dropped the Steer event: a ship that fired side B while its port
+// battery faced the target sent its smoke and shells into the empty sea on the other side. The hull's turn and the
+// Steer value share the side chosen once in setup (DX11 Groups::Turn / the signed-angle rule).
+namespace {
+std::vector<int> steersBeforeAttacks(const CombatResult& r, int32_t player, int32_t id, int32_t figure) {
+    std::vector<int> v;
+    for (size_t i = 0; i < r.events.size(); ++i) {
+        const TimedEvent& e = r.events[i];
+        if (e.ev.kind != EventKind::Steer || e.ev.player != player || e.ev.id != id) continue;
+        if (e.ev.figures.all || e.ev.figures.figures != std::vector<uint16_t>({static_cast<uint16_t>(figure)})) continue;
+        bool actionAfter = false;
+        for (size_t j = i + 1; j < r.events.size() && r.events[j].time == e.time; ++j) {
+            const TimelineEvent& a = r.events[j].ev;
+            if (a.kind == EventKind::Action && a.player == player && a.id == id &&
+                (a.action == ActionKind::Attack || a.action == ActionKind::Bombard ||
+                 a.action == ActionKind::AttackCity || a.action == ActionKind::AttackCharge))
+                actionAfter = true;
+        }
+        if (actionAfter) v.push_back(e.ev.a);
+    }
+    return v;
+}
+}  // namespace
+
+C5R_TEST(p8e_a_broadside_ship_turns_the_gun_side_its_fire_graph_plays) {
+    Clips clips;
+    clips.t[1440] = Clips::timing(0.6f, {});
+    const CombatParams p;
+    // (1) melee: galley attacks a battleship, both facing each other. The target is on the bow's left after the turn:
+    // side A (1, Fire_L). Both sides' attack events carry a Steer ahead of the Action; the hull keeps the broadside yaw.
+    {
+        auto A = placed(unit(0, 1, {ship("GALLEASS", -1)}), 0, 0);
+        auto D = placed(unit(63, 2, {ship("BATTLESHIP", -1)}), 64, 0);
+        A.has_facing = D.has_facing = true;
+        A.facing_yaw = yawFacing(64, 0);
+        D.facing_yaw = yawFacing(-64, 0);
+        const CombatResult r = choreograph(record(5, 60, kCombatDefenderRetaliates), A, D, clips, p);
+        CHECK(r.status.ok() && !r.at_limit);
+        int attSide = 0, defSide = 0;
+        double attStrike = -1, defStrike = -1;
+        for (const FigureStep& s : r.steps) {
+            if (s.state == FigState::Strike && s.player == 0 && s.code == 1100) {
+                attSide = static_cast<int>(s.broadside);
+                if (attStrike < 0) attStrike = s.time;
+            }
+            if (s.state == FigState::Strike && s.player == 63 && s.code == 1180) {
+                defSide = static_cast<int>(s.broadside);
+                if (defStrike < 0) defStrike = s.time;
+            }
+        }
+        CHECK_EQ(attSide, 1);
+        CHECK_EQ(defSide, 1);
+        const std::vector<int> as = steersBeforeAttacks(r, 0, 1, 0), ds = steersBeforeAttacks(r, 63, 2, 0);
+        CHECK(!as.empty() && as[0] == 1);
+        CHECK(!ds.empty() && ds[0] == 1);
+        // the hull, standing at the strike, is broadside (a quarter turn off the target), not bow-on
+        FightMotion fm;
+        CHECK(fm.build(r, A, D).ok());
+        FigurePose ps;
+        CHECK(attStrike > 0 && fm.pose(attStrike, 0, 1, 0, ps));
+        CHECK(ps.yaw_known);
+        CHECK_NEAR(std::remainder(ps.yaw - (yawFacing(64, 0) + kPi / 2.0), kTwoPi), 0.0, 1e-4);
+    }
+    // (2) ranged: the galley bombards the battleship from where it stands. The hull turns broadside the same way (the
+    // VP64 port faced it straight at the target and fired the side clip into the sea), and the Steer says side A.
+    {
+        auto A = placed(unit(0, 1, {ship("GALLEASS", -1)}), 0, 0);
+        auto D = placed(unit(63, 2, {ship("BATTLESHIP", -1)}), 64, 0);
+        A.has_facing = D.has_facing = true;
+        A.facing_yaw = yawFacing(64, 0);
+        D.facing_yaw = yawFacing(-64, 0);
+        const CombatResult r = choreograph(record(5, 60, kCombatRanged | kCombatDefenderRetaliates), A, D, clips, p);
+        CHECK(r.status.ok() && !r.at_limit);
+        int attSide = 0;
+        double attStrike = -1;
+        bool turn = false;
+        for (const FigureMove& mv : r.moves)
+            if (mv.player == 0 && mv.turn && mv.keep_yaw) {
+                turn = true;
+                CHECK_NEAR(std::remainder(mv.yaw1 - (yawFacing(64, 0) + kPi / 2.0), kTwoPi), 0.0, 1e-4);
+            }
+        CHECK(turn);
+        for (const FigureStep& s : r.steps)
+            if (s.state == FigState::Strike && s.player == 0) {
+                if (attStrike < 0) {
+                    attSide = static_cast<int>(s.broadside);
+                    attStrike = s.time;
+                }
+            }
+        CHECK_EQ(attSide, 1);
+        const std::vector<int> as = steersBeforeAttacks(r, 0, 1, 0);
+        CHECK(!as.empty() && as[0] == 1);
+        FightMotion fm;
+        CHECK(fm.build(r, A, D).ok());
+        FigurePose ps;
+        CHECK(attStrike > 0 && fm.pose(attStrike, 0, 1, 0, ps));
+        CHECK(ps.yaw_known);
+        CHECK_NEAR(std::remainder(ps.yaw - (yawFacing(64, 0) + kPi / 2.0), kTwoPi), 0.0, 1e-4);
+    }
+    // (3) the target starts on the bow's right: side B (0, Fire_R); the hull turns to the right-hand broadside
+    // (north of east when it first faced north) and the Steer says 0.
+    {
+        auto A = placed(unit(0, 1, {ship("GALLEASS", -1)}), 0, 0);
+        auto D = placed(unit(63, 2, {ship("BATTLESHIP", -1)}), 64, 0);
+        A.has_facing = D.has_facing = true;
+        A.facing_yaw = 0.0f;                  // north; the target lies east (on the bow's right)
+        D.facing_yaw = yawFacing(-64, 0);
+        const CombatResult r = choreograph(record(5, 60, kCombatRanged | kCombatDefenderRetaliates), A, D, clips, p);
+        CHECK(r.status.ok() && !r.at_limit);
+        int attSide = 0;
+        double attStrike = -1;
+        bool turn = false;
+        for (const FigureMove& mv : r.moves)
+            if (mv.player == 0 && mv.turn && mv.keep_yaw) {
+                turn = true;
+                CHECK_NEAR(std::remainder(mv.yaw1 - 0.0, kTwoPi), 0.0, 1e-4);   // north: the target remains on the right
+            }
+        CHECK(turn);
+        for (const FigureStep& s : r.steps)
+            if (s.state == FigState::Strike && s.player == 0 && attStrike < 0) {
+                attSide = static_cast<int>(s.broadside);
+                attStrike = s.time;
+            }
+        CHECK_EQ(attSide, -1);
+        const std::vector<int> as = steersBeforeAttacks(r, 0, 1, 0);
+        CHECK(!as.empty() && as[0] == 0);   // side B
     }
 }
 
