@@ -591,18 +591,20 @@ size_t TriggerStream::fightArt(const srvunits::Fight& f, c5r::unitanim::Controll
 		geo_->setWidth(core_->width());   // the map's width of this load
 	geo_->fightStarted(f);
 	std::map<std::string, const c5m::TriggerSystem*> todo;
-	for(const srvunits::FightSide* s : {&f.attacker, &f.defender})
+	// 6xxx: the fight's art for every unit participant, the interceptor and the unit damage members included: their
+	// member scale, figure pose and muzzle bones must be the member's, not the unit root and scale 1.0
+	for(const srvunits::FightSide& s : srvunits::fightUnitSides(f))
 	{
-		if(s->unit < 0)
+		if(s.unit < 0)
 			continue;
-		const c5r::units::UnitInput* u = c.unitInput(s->owner, s->unit);
+		const c5r::units::UnitInput* u = c.unitInput(s.owner, s.unit);
 		if(!u)
 			continue;
 		c5r::units::PlayerInput pin;
 		const c5r::units::PlayerInput* owner = nullptr;
 		if(core_)
 		{
-			const srvunits::PlayerArt pa = core_->playerArt(s->owner);
+			const srvunits::PlayerArt pa = core_->playerArt(s.owner);
 			if(pa.have && pa.artOk)
 			{
 				pin = pa.in;
@@ -615,7 +617,7 @@ size_t TriggerStream::fightArt(const srvunits::Fight& f, c5r::unitanim::Controll
 			++geo_->counters().artFails;
 			continue;
 		}
-		geo_->unitArt(s->owner, s->unit, ua);
+		geo_->unitArt(s.owner, s.unit, ua);
 		if(!names_)
 			continue;
 		for(const c5r::units::MemberArt& m : ua->members)

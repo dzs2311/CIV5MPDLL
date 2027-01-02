@@ -108,6 +108,34 @@ struct Fight
 	bool givenUp = false;   // ticket 5794: ended by FightClock::giveUp (its end is FightEnd::Gone, its units may live)
 };
 
+// 6xxx (SP64 effects gap): every UNIT participant of a fight, in a stable order with duplicates removed: the attacker,
+// the defender, the interceptor (participant 2, issue 4726) and the unit damage members the record carries (a city
+// member, flags bit 0, is not a unit). The effects side (FightGeometry, TriggerEmitter, EffectRoutes, the trigger
+// stream's fight art) used to register only the attacker and the defender, so an interceptor's figure pose, member
+// scale and bone transforms fell back to the unit root and scale 1.0.
+inline std::vector<FightSide> fightUnitSides(const Fight& f)
+{
+	std::vector<FightSide> out;
+	auto add = [&out](int32_t owner, int32_t unit) {
+		if(unit < 0)
+			return;
+		for(const FightSide& s : out)
+			if(s.owner == owner && s.unit == unit)
+				return;
+		FightSide s;
+		s.owner = owner;
+		s.unit = unit;
+		out.push_back(s);
+	};
+	add(f.attacker.owner, f.attacker.unit);
+	add(f.defender.owner, f.defender.unit);
+	add(f.interceptor.owner, f.interceptor.unit);
+	for(const SrvFeed::CombatMember& m : f.members)
+		if(!(m.flags & 1u))
+			add(m.player, m.id);
+	return out;
+}
+
 // What the clock asks of the choreography (the 4775 core through the controller, or a test double).
 struct FightPlan
 {

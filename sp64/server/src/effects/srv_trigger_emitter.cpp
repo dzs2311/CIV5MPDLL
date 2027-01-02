@@ -474,19 +474,14 @@ void TriggerEmitter::fightStarted(const srvunits::Fight& f)
 	++c_.fights;
 	if(r.owner == 0)
 		++c_.ownerUnknown;
-	if(r.au >= 0)
+	// 6xxx: every unit participant is the fight's (the interceptor and the unit damage members too): their triggers
+	// belong to the fight's records and its OwnerEnd, as the attacker's and the defender's do
+	for(const srvunits::FightSide& s : srvunits::fightUnitSides(f))
 	{
-		units_[UnitKey(r.ap, r.au)] = r;
-		tails_.erase(UnitKey(r.ap, r.au));
+		units_[UnitKey(s.owner, s.unit)] = r;
+		tails_.erase(UnitKey(s.owner, s.unit));
 		if(!thin_.empty())
-			dropThin(r.ap, r.au);   // 0798: a new fight starts with fresh credits
-	}
-	if(r.du >= 0)
-	{
-		units_[UnitKey(r.dp, r.du)] = r;
-		tails_.erase(UnitKey(r.dp, r.du));
-		if(!thin_.empty())
-			dropThin(r.dp, r.du);
+			dropThin(s.owner, s.unit);   // 0798: a new fight starts with fresh credits
 	}
 }
 

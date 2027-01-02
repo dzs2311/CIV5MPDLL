@@ -52,6 +52,20 @@
    `ship_stock_melee=false` 的旧旋钮路径与"陆战近战打海船不横转"保持不变。新增 `p8e` 测试（近战/远程/目标在
    右舷三种情况，检查选舷、Steer 值、Steer 位于 Action 之前、FightMotion 船体 yaw）；`p2` 的海船用例改为
    断言"无 1450 姿态，但有 1400 横转"。
+9. **拦截者/伤害成员的效果 Art、姿态与倍率（本次）**：`srv_units_fights.h` 新增 `fightUnitSides(f)`（攻方、
+   守方、拦截者、非城市伤害成员，去重），如下四处改用同一集合：
+   - `srv_trigger_stream.cpp::fightArt`：为每个单位参战者解析并注册 `UnitArt`（含武器 Transfer 速度）；
+   - `srv_fight_geometry.cpp`：`fightStarted` 把每个单位参战者登记进 `unitFight_`，`FightState::units` 保存
+     名单供 `ownerEnds` 清理；`figure()`/`frameOf`/`boneTransform` 对拦截者不再落到单位根；
+   - `srv_trigger_emitter.cpp::fightStarted`：每个单位参战者进入 `units_`（其触发器带战斗 owner/seq，随
+     OwnerEnd 清理）；
+   - `srv_effect_routes.cpp::fightStarted`：每个单位参战者进入 `fightOf_`（拦截者的弹道/命中特效按该战斗的
+     飞行计划处理）。
+   这样拦截机等第三方的 `figureScale` 不再回退 1.0、炮口/效果骨不再缺位。测试：`test_trigger_emitter.cpp`
+   新增 `testFightParticipantUnits`（拦截者/伤害成员 `inFight`、记录 owner/seq、结束后清理）；`test_effect_routes.cpp`
+   新增 `testFightParticipantUnits`（拦截者/伤害成员的 held/effect 走战斗路线）与 `testFightGeometryParticipants`
+   （`FightGeometry` 对拦截者给出 `figure()` 位姿、`unitArt` 后 `figureScale` 取成员倍率、OwnerEnd 后移除）；
+   `run_effect_routes_test.py` 的源码列表加入 `srv_fight_geometry.cpp`。
 
 ### 仍需修（按优先级）
 
@@ -63,18 +77,20 @@
 | **P2** | `HasOpponentTracking` 未消费 | 原版只在**对手编队含 Sea 成员**的 look 状态下生效；7 行中 6 行是陆战防空/机枪，普通陆战不触发；SP64 站立时默认朝目标已近似。详见 §4.5 |
 | **P2** | `HasStationaryMelee` 未消费（但**不需要**新规则） | 131 行中 92 行同时有短/远程标志（含坦克、火炮、防空、机枪、机械化/反坦克步兵），冗余；其余 39 行是纯近战骑乘，仍会被整队置 0xC 冲锋。**不要**把它折进 `can_answer`，也不要映射成"原地攻击"。详见 §4.6 |
 | **P2** | `OnlyTurnInMovementActions` 未消费 | 63 行；39 行 rush 骑乘已由 `rider_run_stand` / `rider_stand_by_turn` 覆盖；其余 24 行（Cavalry、Cossack、Hussar、Camel Archer、Keshik、Bombard 等）未覆盖，但 SP64 移动即朝行进方向，暂无可见差异。详见 §4.7 |
-| **P2** | 鱼雷/特效剩余核对 | 子特效 `0.14`、`HitEffectScale→成员倍率`、`ProjectileSpeed=2.0` 默认都已落实；剩 `figureScale` 在 art/member 未知时回退 1.0（`heldScaleUnknown`/`artFails`）与 held→flight 的 Start 交接，需实机/日志确认 |
+| **P2** | 鱼雷/特效剩余核对 | 子特效 `0.14`、`HitEffectScale→成员倍率`、`ProjectileSpeed=2.0` 默认都已落实；拦截者/伤害成员的 art、姿态、倍率已修（见 §4.8）；剩 art/member 确实未知时的 1.0 回退（`heldScaleUnknown`/`artFails`）与 held→flight 的 Start 交接，需实机/日志确认 |
 | **P2** | 空袭 `kCombatAirSweep` 未消费；城市齐射 0.5/0.1/0.6 仍是推定；陆战进占/俘获由 DLL 处理 | 见 §4.8、§4.9；需要实机对照 |
 
 ---
 
 ## 1. 当前状态与验证
 
-- 工作区基线：HEAD `08392697`（第一阶段：HasLeftRightAttack 门控 + ranged/can_answer + 7 标志读取 + 审计文档）。
-  当前未提交改动：`sp64/render/include/c5r/unitanim/combat.h`、`sp64/render/src/unitanim/{combat,combat_tables,motion}.cpp`、
-  `sp64/render/tests/unitanim/{test_combat_controller,test_combat_special,test_combat_flags}.cpp`。
-- 本轮第二阶段改动：`HasRefaceAfterCombat` 消费（`combat.cpp`/`motion.cpp`/`combat.h` 的 `FigureStep::keep_heading`）、
-  武器 `(Index,SubIndex)` 保留（`combat_tables.cpp`）、`RangedAttackRadius` 读入（`combat_tables.cpp`/`combat.h`）。
+- 已提交（截至本次）：`08392697`（`HasLeftRightAttack` 门控、ranged/`can_answer`、7 标志读取、审计文档）、
+  `99d8593b`（`HasRefaceAfterCombat`、`(Index,SubIndex)` 武器、`$(WEAPON)` 触发流、`RangedAttackRadius`
+  读入、选舷/Steer/远程舰横转，含 `p8e`/q1-q4 测试）、`43707de5`（审计文档）。本次（未提交）：拦截者/伤害
+  成员的 Art/`FightGeometry`/触发流/效果路线注册（见 §0 第 9 条）。
+- 本次改动文件：`sp64/server/src/units/srv_units_fights.h`、`sp64/server/src/effects/{srv_fight_geometry.h,
+  srv_fight_geometry.cpp,srv_trigger_stream.cpp,srv_trigger_emitter.cpp,srv_effect_routes.cpp}`、
+  `sp64/server/tests/effects/{test_trigger_emitter.cpp,test_effect_routes.cpp,run_effect_routes_test.py}`。
 - 构建：干净构建在 `BuildTemp/audit-build`（Ninja + clang-cl 19.1.7 + lld-link，Release `/W4 /WX`）**通过，0 警告**。
   命令：`C5_EXE_TABLES=D:\Civ5Projects\SP\MPDLL\exe-tables`，PATH 加 VS2022 的 CMake/Ninja 与 `C:\Program Files\LLVM\bin`，
   `python -I sp64\render\build.py --build-dir D:/Civ5Projects/SP/MPDLL/BuildTemp/audit-build --config Release`。
@@ -83,12 +99,15 @@
   新增/扩展：`test_combat_flags`（3 项：标志加载/缺列回退/SubIndex 保留）、`p8c`（未设舷舰 face-target）、
   `p8d`（无 projectile 武器的远程成员仍能 answer）、`p8e`（舷侧 Steer + 船体横转 + 远程舰横转）、
   q1-q4（HasRefaceAfterCombat 的朝向/归位槽/进占/混合成员/重排阵型）、controller 的 7 个标志透传断言。
+- 服务端效果测试（本次改动后）：`run_trigger_emitter_test.py` **4732 passed, 0 failed**；
+  `run_effect_routes_test.py`（本次源码列表加入 `srv_fight_geometry.cpp`）**412 passed, 0 failed**（含新增
+  `testFightParticipantUnits` 与 `testFightGeometryParticipants`）。`trigger_scene.exe` 重新编译通过。
 - 已安装的 `server.exe`（`MODS\(1) CIV5MPDLL (v 72)\DLL\SP64\server.exe`，MD5 `F7D485ED32E57A1082043358A57502EC`）
-  是 15:03 的 `guard-server` 构建，**包含已提交的 unitanim 移植（95c53c78），不包含本轮未提交改动**；
+  是 15:03 的 `guard-server` 构建，**包含已提交的 unitanim 移植（95c53c78），不包含本轮全部改动**；
   本轮未重新部署，避免与并行的大河改动/安装流程冲突。游戏/服务器当前未运行。
-- 本轮完整构建的新 server：`BuildTemp/audit-server/bin/server.exe`（13,929,472 字节，18:00:30，
-  MD5 `1964F7650B1DC8AE45AEE4550D8F65E3`），含 `HasLeftRightAttack`/`can_answer`/reface/SubIndex/
-  `$(WEAPON)`/Steer+横转全部改动；**未部署**（modinfo 哈希与并行安装流程需一并更新）。
+- 本轮完整构建的新 server：`BuildTemp/audit-server/bin/server.exe`（13,932,544 字节，18:08:55，
+  MD5 `C00437665FA1F71FCCE3840EE0F9032E`），含 `HasLeftRightAttack`/`can_answer`/reface/SubIndex/
+  `$(WEAPON)`/Steer/横转/拦截者与伤害成员注册全部改动；**未部署**（modinfo 哈希与并行安装流程需一并更新）。
 
 ---
 
@@ -348,10 +367,17 @@ long_ranged || group_has_sea` 用于状态 4，但必须先确认整队 0xC 优�
 
 已确认（`port-gaps.md` §5）：`ProjectileChildEffectScale` 空/≤0 → 0.14（`projectile.h`）；普通潜艇成员倍率
 0.16、核潜艇 0.10 来自 `ArtDefine_UnitMemberInfos.Scale`；`HitEffectScale` 未设时取发射成员倍率；
-`ProjectileSpeed` 空 → 2.0；`srv_effect_routes.cpp` 注释与 `6650b2bd` 一致。剩余风险：
+`ProjectileSpeed` 空 → 2.0；`srv_effect_routes.cpp` 注释与 `6650b2bd` 一致。
 
-- `srv_fight_geometry.cpp` / `srv_trigger_stream.cpp` 在 art/member 未知（`arts_` 只含攻守双方，拦截者/
-  others 不在其中）时 `figureScale` 回退 **1.0**；需看 `pp=…heldScaleUnknown` / `artFails` 计数与实机。
+**本次已修**：`fightArt`/`FightGeometry::fightStarted`/`TriggerEmitter::fightStarted`/`EffectRoutes::fightStarted`
+原来只认攻守双方，拦截者和伤害成员的 art 未解析、未映射到战斗、`figureScale` 回退 1.0、骨位回退到单位根；
+现统一用 `fightUnitSides(f)` 注册全部单位参战者（见 §0 第 9 条），并新增三项测试。拦截机等第三方的效果现在
+使用自己的成员倍率、位姿和炮口骨。
+
+**仍剩余风险**：
+
+- 真正 art/member 未知（`art.resolve` 失败、成员表找不到该图）时 `figureScale` 仍回退 **1.0**；需看
+  `heldScaleUnknown` / `artFails` 计数与实机（拦截者注册后这一类应只剩 art 解析失败）。
 - 挂载 → 飞行移交时可能只发移动记录，需确认首个 Start 及倍率；`srv_effect_routes.cpp:110-162` 有
   `heldScaleMember`/`heldScaleUnknown` 计数。
 

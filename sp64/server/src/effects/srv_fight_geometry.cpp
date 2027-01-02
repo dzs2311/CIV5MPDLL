@@ -79,11 +79,13 @@ void FightGeometry::fightStarted(const srvunits::Fight& f)
 	s.att = f.attacker;
 	s.def = f.defender;
 	s.plot = f.rec.plot;
+	// 6xxx: every unit participant (the attacker, the defender, the interceptor and the unit damage members) has a
+	// figure pose, an art and a member scale: the interceptor's strike bones and effect scale used to fall back to its
+	// unit root and to 1.0 because it was not mapped to the fight.
+	s.units = srvunits::fightUnitSides(f);
 	fights_[f.seq] = s;
-	if(f.attacker.unit >= 0)
-		unitFight_[std::make_pair(f.attacker.owner, f.attacker.unit)] = f.seq;
-	if(f.defender.unit >= 0)
-		unitFight_[std::make_pair(f.defender.owner, f.defender.unit)] = f.seq;
+	for(const srvunits::FightSide& u : s.units)
+		unitFight_[std::make_pair(u.owner, u.unit)] = f.seq;
 }
 
 void FightGeometry::unitArt(int32_t player, int32_t unit, std::shared_ptr<const c5r::units::UnitArt> art)
@@ -134,11 +136,11 @@ void FightGeometry::ownerEnds(const std::vector<srvunits::OwnerEnd>& ends)
 		auto it = fights_.find(e.seq);
 		if(it == fights_.end())
 			continue;
-		for(const srvunits::FightSide* sd : {&it->second.att, &it->second.def})
+		for(const srvunits::FightSide& sd : it->second.units)
 		{
-			if(sd->unit < 0)
+			if(sd.unit < 0)
 				continue;
-			const auto key = std::make_pair(sd->owner, sd->unit);
+			const auto key = std::make_pair(sd.owner, sd.unit);
 			auto u = unitFight_.find(key);
 			if(u != unitFight_.end() && u->second == e.seq)
 			{

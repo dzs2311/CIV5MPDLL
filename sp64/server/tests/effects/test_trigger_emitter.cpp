@@ -1677,6 +1677,47 @@ static void testQuickSounds0798()
 	}
 }
 
+// 6xxx (SP64 effects gap): every unit participant of a fight is the emitter's - the interceptor and the unit damage
+// members too, not only the attacker and the defender. Their triggers carry the fight's owner and seq, and the fight's
+// OwnerEnd clears them (before: an interceptor's triggers were "no fight" and the geometry/routes had no art or fight
+// for it, so its effects fell back to the unit root and scale 1.0).
+static void testFightParticipantUnits()
+{
+	Rig r;
+	r.begin();
+	Fight f = F(21, 777, 1, 10, 2, 20);
+	f.interceptor.owner = 3;
+	f.interceptor.unit = 30;
+	SrvFeed::CombatMember im = {};
+	im.player = 3;
+	im.id = 30;
+	im.flags = SrvFeed::kCombatMemberInterceptor;
+	f.members.push_back(im);
+	SrvFeed::CombatMember dm = {};   // a damage member that is a unit
+	dm.player = 4;
+	dm.id = 40;
+	f.members.push_back(dm);
+	SrvFeed::CombatMember cm = {};   // a city member (bit 0): not a unit participant
+	cm.player = 5;
+	cm.id = 50;
+	cm.flags = 1;
+	f.members.push_back(cm);
+	r.em->fightStarted(f);
+	CHECK(r.em->inFight(1, 10) && r.em->inFight(2, 20));
+	CHECK(r.em->inFight(3, 30) && r.em->inFight(4, 40));
+	CHECK(!r.em->inFight(5, 50));
+	r.em->triggers({T(3, 30, 0, 70, TrigType::Sound, 1100, "AS3D_ONE", kDt),
+	                T(4, 40, 0, 71, TrigType::Sound, 1100, "AS3D_ONE", kDt)});
+	r.em->endFrame();
+	CHECK(r.sink.recs.size() == 2);
+	for(const VPTrigRecord& rec : r.sink.recs)
+		CHECK(rec.owner == 777 && rec.fightSeq == 21);
+	r.step({}, {E(21, 777, FightEnd::Natural)});
+	CHECK(!r.em->inFight(1, 10) && !r.em->inFight(3, 30) && !r.em->inFight(4, 40));
+	CHECK(r.sink.of(VPTRIG_OWNER_END).size() == 1);
+	CHECK(r.sink.bad == 0);
+}
+
 int main(int argc, char** argv)
 {
 	const std::string dir = argc > 1 ? argv[1] : ".";
@@ -1699,6 +1740,7 @@ int main(int argc, char** argv)
 	testApi();
 	testLogRoundTrip(dir);
 	testRecordedAiTurn();
+	testFightParticipantUnits();
 #ifdef EMITTER_TEST_INJECT_FAIL
 	CHECK(!"FAIL injected");
 #endif

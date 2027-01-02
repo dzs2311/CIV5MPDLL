@@ -30,10 +30,9 @@ bool EffectRoutes::beginFrame(double dt, std::string& why)
 
 void EffectRoutes::fightStarted(const srvunits::Fight& f)
 {
-	if(f.attacker.unit >= 0)
-		fightOf_[std::make_pair(f.attacker.owner, f.attacker.unit)] = f.seq;
-	if(f.defender.unit >= 0)
-		fightOf_[std::make_pair(f.defender.owner, f.defender.unit)] = f.seq;
+	// 6xxx: every unit participant maps to the fight (the interceptor's projectiles and hit effects are routed here too)
+	for(const srvunits::FightSide& s : srvunits::fightUnitSides(f))
+		fightOf_[std::make_pair(s.owner, s.unit)] = f.seq;
 }
 
 void EffectRoutes::note(const std::string& why)

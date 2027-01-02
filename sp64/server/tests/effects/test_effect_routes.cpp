@@ -8,6 +8,7 @@
 // Synthetic effect definitions in memory (no game file); every record of every case goes through 4721's contract check
 // and 4722's stream check (trigger_checks.h): owners, handles, order.
 #include "effects/srv_effect_routes.h"
+#include "effects/srv_fight_geometry.h"
 #include "effects/srv_trigger_logsink.h"
 #include "trigger_checks.h"
 
@@ -907,6 +908,116 @@ static void testLogRoundTrip(const std::string& dir)
 	CHECK(back.records.size() == r.sink.recs.size() && back.records.size() == 3);   // MG hit, muzzle, OwnerEnd
 }
 
+// 6xxx (SP64 effects gap): a trigger of the fight's interceptor is a fight trigger for the routes too (its held effect
+// starts with the fight's owner and seq); before, fightOf_ held only the attacker and the defender, so the interceptor's
+// triggers were not the fight's (and FightGeometry had no art or mapping for it).
+static void testFightParticipantUnits()
+{
+	Rig r;
+	Fight f = F(31, 4242, 0, 1, 1, 2);
+	f.interceptor.owner = 3;
+	f.interceptor.unit = 30;
+	SrvFeed::CombatMember im = {};
+	im.player = 3;
+	im.id = 30;
+	im.flags = SrvFeed::kCombatMemberInterceptor;
+	f.members.push_back(im);
+	SrvFeed::CombatMember dm = {};   // a unit damage member: the fight's too
+	dm.player = 4;
+	dm.id = 40;
+	f.members.push_back(dm);
+	r.start(f);
+	std::vector<TriggerIn> t;
+	t.push_back(T(3, 30, 0, 11, TrigType::Effect, 1100, "FX_ARROW", 5, 0.2, "B"));   // held: the routes start it
+	t.push_back(T(4, 40, 0, 12, TrigType::Effect, 1100, "FX_MUZZLE", 7, 0, "B"));
+	r.step(t);
+	CHECK(r.routes->counters().held == 1);
+	std::vector<VPTrigRecord> s = r.sink.of(VPTRIG_EFFECT_START);
+	CHECK(s.size() == 2);
+	for(const VPTrigRecord& rec : s)
+		CHECK(rec.owner == 4242 && rec.fightSeq == 31);
+	r.step({}, {E(31, 4242, FightEnd::Natural)});
+	CHECK(r.sink.of(VPTRIG_OWNER_END).size() == 1);
+	CHECK(r.sink.bad == 0);
+}
+
+// 6xxx (SP64 effects gap): FightGeometry maps every unit participant to the fight (the interceptor and the unit damage
+// members too). Before, only the attacker and the defender were in unitFight_, so an interceptor's figure()/motion pose
+// and bones failed and its effects fell back to the unit root (and the art it was never given gave scale 1.0).
+static void testFightGeometryParticipants()
+{
+	using namespace c5r::unitanim;
+	CombatResult cr;
+	cr.status = CombatStatus();
+	cr.end = 1.0;
+	cr.attacker.player = 0;
+	cr.attacker.id = 1;
+	cr.attacker.standing = 1;
+	cr.attacker.figures = true;
+	cr.defender.player = 1;
+	cr.defender.id = 2;
+	cr.defender.standing = 1;
+	cr.defender.figures = true;
+	SideOutcome io;
+	io.player = 3;
+	io.id = 30;
+	io.standing = 1;
+	io.figures = true;
+	cr.others.push_back(io);
+	auto unit = [](int32_t pl, int32_t id, float x, float y) {
+		CombatUnitFigures u;
+		u.player = pl;
+		u.id = id;
+		CombatMemberArt m;
+		m.member = "M";
+		m.count = 1;
+		m.domain = "Land";
+		u.members.push_back(m);
+		u.standing.push_back(0);
+		u.x.push_back(x);
+		u.y.push_back(y);
+		u.has_centre = true;
+		u.centre_x = x;
+		u.centre_y = y;
+		return u;
+	};
+	const CombatUnitFigures att = unit(0, 1, 0, 0), def = unit(1, 2, 64, 0), icp = unit(3, 30, 100, 100);
+	FightMotion fm;
+	const c5r::Status bs = fm.build(cr, att, def, {icp});
+	CHECK(bs.ok());
+	if(!bs.ok())
+		return;
+	Fight f = F(41, 5151, 0, 1, 1, 2);
+	f.interceptor.owner = 3;
+	f.interceptor.unit = 30;
+	SrvFeed::CombatMember im = {};
+	im.player = 3;
+	im.id = 30;
+	im.flags = SrvFeed::kCombatMemberInterceptor;
+	f.members.push_back(im);
+	FightGeometry geo;
+	geo.fightStarted(f);
+	geo.fightRun(f.seq, cr, std::make_shared<FightMotion>(fm), 0.0);
+	float pos[3] = {0, 0, 0};
+	CHECK(geo.figure(0, 1, 0, pos) && fabs(pos[0] - 0.0f) < 1e-4f && fabs(pos[1] - 0.0f) < 1e-4f);
+	CHECK(geo.figure(1, 2, 0, pos) && fabs(pos[0] - 64.0f) < 1e-4f && fabs(pos[1] - 0.0f) < 1e-4f);
+	CHECK(geo.figure(3, 30, 0, pos) && fabs(pos[0] - 100.0f) < 1e-4f && fabs(pos[1] - 100.0f) < 1e-4f);
+	CHECK(geo.counters().figurePosed == 3 && geo.counters().figureNoMotion == 0);
+	CHECK(!geo.figure(9, 90, 0, pos));   // a unit in no fight still has no pose
+	// the interceptor's member scale (its effect scale) is the art's, once registered
+	std::shared_ptr<c5r::units::UnitArt> ua(new c5r::units::UnitArt());
+	c5r::units::MemberArt ma;
+	ma.member = "M";
+	ma.count = 1;
+	ma.scale = 0.16f;
+	ua->members.push_back(ma);
+	geo.unitArt(3, 30, ua);
+	CHECK(fabs(geo.figureScale(3, 30, 0) - 0.16f) < 1e-6f);
+	// the fight's end drops the interceptor's mapping too
+	geo.ownerEnds({E(f.seq, f.owner, FightEnd::Natural)});
+	CHECK(!geo.figure(3, 30, 0, pos));
+}
+
 int main(int argc, char** argv)
 {
 	const std::string dir = argc > 1 ? argv[1] : ".";
@@ -921,6 +1032,8 @@ int main(int argc, char** argv)
 	testLateHitAndForcedEnd();
 	testOneShotApi();
 	testLogRoundTrip(dir);
+	testFightParticipantUnits();
+	testFightGeometryParticipants();
 #ifdef ROUTES_TEST_INJECT_FAIL
 	CHECK(!"FAIL injected");
 #endif

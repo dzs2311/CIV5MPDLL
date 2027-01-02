@@ -109,6 +109,7 @@ private:
 	struct FightState
 	{
 		srvunits::FightSide att, def;
+		std::vector<srvunits::FightSide> units;   // 6xxx: every unit participant (attacker, defender, interceptor, members)
 		int32_t plot = -1;
 		std::shared_ptr<const c5r::unitanim::FightMotion> motion;
 		double elapsed = 0;
