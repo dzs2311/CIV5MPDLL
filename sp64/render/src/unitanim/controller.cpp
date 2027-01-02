@@ -1740,12 +1740,29 @@ std::unique_ptr<CombatClips> Controller::combatClips(std::function<float(const s
                         t.hit_ids.push_back(tr.id);
                     }
             if (t.hits.empty()) {
-                for (auto* ts : m->triggers)
+                for (auto* ts : m->triggers) {
+                    // 6xxx (SP64 gap audit): the Effect trigger each Transfer's refid names, by id, in this file
+                    // (refids are file-local): its `event` is the projectile's asset name the EXE matches against a
+                    // weapon row's ID (0x00636340). A Transfer whose refid is no Effect row leaves the name empty.
+                    std::map<int32_t, const std::string*> effects;
+                    for (auto& tr : ts->triggers)
+                        if (tr.type == c5m::TriggerType::Effect) {
+                            auto ev = tr.attrs.find("event");
+                            if (ev != tr.attrs.end()) effects[tr.id] = &ev->second;
+                        }
                     for (auto& tr : ts->triggers)
                         if (tr.ec == code && tr.type == c5m::TriggerType::Transfer) {
                             t.hits.push_back(tr.time);
                             t.hit_ids.push_back(tr.id);
+                            std::string eff;
+                            auto ri = tr.attrs.find("refid");
+                            if (ri != tr.attrs.end()) {
+                                auto e = effects.find(std::atoi(ri->second.c_str()));
+                                if (e != effects.end()) eff = *e->second;
+                            }
+                            t.hit_effects.push_back(eff);
                         }
+                }
                 t.transfer = !t.hits.empty();
             }
             return t;   // choreograph() sorts the hits with their ids

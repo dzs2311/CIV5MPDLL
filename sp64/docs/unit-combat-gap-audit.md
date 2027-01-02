@@ -79,7 +79,7 @@
 | 优先级 | 缺口 | 影响 |
 |---|---|---|
 | **P1（暂缓）** | `RangedAttackRadius` 已读入但未消费 | 原版状态 5 的 `FindNear` 用它（对手组内最近 item）；但当前库常规远程成员默认仅 24 世界单位（相邻格约 64），硬套成开火门槛会卡死常规远程攻击，且状态 5 入口只在部分路径确认。需先做原版录像/反编译确认，再决定限制哪类攻击。详见 §4.2 |
-| **P2** | 武器 `SubIndex`/`ID` 选择只按目标类别选一行 | 6xxx 已按原版 `0x00636340` 的 ID→`PROJECTILE`→SubIndex 0 规则选行（Hover/Air 对地取火箭、攻城取 Vs_City）；仍不是逐投射物/逐触发选择（MECH 轨道炮、触发流按 refid 未知）。详见 §4.3 |
+| **P2** | 武器 `ID` 选行已按目标类别与 Transfer 命中实现；Action 触发片段与 `$(WEAPON)` 仍按粗分 | 6xxx 已按 `0x00636340` 的 ID→`PROJECTILE`→SubIndex 0 选行：目标类别（Hover/Air 对地取火箭、攻城 Vs_City）+ 每个 Transfer 命中的 refid Effect 名（MECH 火箭/轨道炮可分）。Action 触发片段（Cobra/Apache 等）仍一次打击一行；触发流 `$(WEAPON)` 未按 refid。详见 §4.3 |
 | **P2** | `HasIndependentWeaponFacing` 没有对应"武器/上身瞄准"通道 | 原版状态 10 坦克车体不转、只有瞄准通道跟踪目标；SP64 没有单独的 weapon yaw，当前数据下保持 data-only 即可。详见 §4.4 |
 | **P2** | `HasOpponentTracking` 未消费 | 原版只在**对手编队含 Sea 成员**的 look 状态下生效；7 行中 6 行是陆战防空/机枪，普通陆战不触发；SP64 站立时默认朝目标已近似。详见 §4.5 |
 | **P2** | `HasStationaryMelee` 未消费（但**不需要**新规则） | 131 行中 92 行同时有短/远程标志（含坦克、火炮、防空、机枪、机械化/反坦克步兵），冗余；其余 39 行是纯近战骑乘，仍会被整队置 0xC 冲锋。**不要**把它折进 `can_answer`，也不要映射成"原地攻击"。详见 §4.6 |
@@ -357,11 +357,30 @@ reach 仍只用 `attack_radius`。
   0 失败；emitter **4732**、routes **412** 全过；`trigger_scene.exe` 重新编译；server 重建（MD5
   `3A5D286DADDBD77F9169CCA9E0921B2D`，19:24:43，**未部署**）。
 
+**6xxx 追加（2027-01-02 晚：逐 Transfer 命中按 refid Effect 选行）**：
+
+- `ActionTiming` 增加 `hit_effects`（与 `hits` 同序、可空）：`controller.cpp::combatClips` 在命中来自 Transfer
+  触发时，于同一触发文件内建立 `Effect trigger id → event` 表，再按每条 Transfer 的 `refid` 取其 Effect 的
+  `event` 资源名（如 `ART_DEF_VEFFECT_MECH_ROCKET_PROJECTILE`、`ART_DEF_VEFFECT_TRAIL_RAILGUN_PROJ`）填入；
+  Action 触发的命中保持空。`sortHits` 一并重排，`startStrike` 的 hitless/5121 回退同步清空或复制。
+- `Sim::weaponFor(pi, f, city, hitEffect)`：`hitEffect` 非空时先在各武器行里精确匹配 `CombatWeapon::id`，未命中
+  再回退 `weapon()`（即目标类别 / `PROJECTILE` / dropped / 首个非 vs_city）。`landDue` 每个命中按自己的
+  `hit_effects` 取行；因此同一攻击片段里的火箭命中用 Sub0、轨道炮命中用 Sub1。
+- 影响：MECH/SPMECH/SPUE_JUFORTRESSHEAD（以及 NIMITZ/ENTERPRISE/SUPER_CARRIER 等 Index1 轨道炮行）的
+  Transfer 命中按效果名分到各自行：火箭命中 VisKill 5/12，轨道炮命中 VisKill NULL→1 图、sound override
+  `RAILGUN`；`JUFORTRESSHEAD` 的行 ID 为 `ART_DEF_VEFFECT_SPMECH_ROCKET_PROJECTILE`，触发文件写
+  `MECH_ROCKET_PROJECTILE` 时精确匹配失败，回退 `weapon()` 仍取 Sub0 火箭，轨道炮命中精确匹配 Sub1。
+- 测试：`test_combat_special::per_hit_transfer_effect_selects_the_weapon_row`（一个攻击片段两次 Transfer 命中
+  `MECH_ROCKET`/`RAILGUN`，瞄准命中 sound 分别 ROCKET/RAILGUN）；渲染 **42 程序 396 run case + 8,399 trigger
+  检查 0 失败**；emitter 4732、routes 412 全过；`trigger_scene.exe` 重新编译；`test_scene_units` 103/112
+  （仍为原 9 个走行/喂送失败）；server 重建（MD5 `76AB56287B6E15DF7CEB7302405A73F9`，14,003,712 字节，
+  19:32:34，**未部署**）。
+
 **仍遗留**：
 
-- `Sim::weapon()` 仍是**每次打击选一行**；原版是每个投射物效果/Transfer 各自按 ID 取行：MECH/Jufortress 同一
-  攻击里火箭（Sub0）与轨道炮（Sub1）分别出手，SP64 只取 Sub0 火箭。若要逐弹选择，需把 `ActionTiming` 的
-  hit 与 refid Effect 名字接起来后按 hit 选行（`effects/effect_routes` 已有 `HeldEffects::refidOf`）。
+- 命中来自 **Action 触发**的片段（Cobra/Apache 等机枪+火箭同一片段）仍一律用 `weapon()` 的单一目标类别行，
+  不按触发/弹种细分；`landDue` 的 `l.projectile` 仍只由 `tm.transfer` 或 `dropped` 决定，非 dropped 的
+  `PROJECTILE` 行对 Action 触发片段的弹道时间未由该行速度控制。
 - Index 选择仍是启发式（空中目标/对地/攻城）；原版用 `figure+0x64`（由战斗状态/事件设定），尚未在 SP64 建模；
   Usage 位集因库缺列无法使用。
 - `ID` 已进战斗层，但触发流 `$(WEAPON)` 仍按 ec 粗分（1100 空战、1160 攻城、1180 对地）；没有把单条触发器的

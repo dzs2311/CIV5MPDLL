@@ -257,6 +257,10 @@ struct ActionTiming {
                                      // Transfer triggers (a projectile or a thrown torch: 6.4 of unit-controller.md)
     std::vector<int32_t> hit_ids;    // the trigger id of each hit (same order; empty = not known): the clip-instance
                                      // identity the trigger stream keeps (lead-0042, 4795)
+    // 6xxx (SP64 gap audit): for a Transfer hit, the `event` of the Effect trigger its refid names (the projectile's
+    // asset name, e.g. ART_DEF_VEFFECT_MECH_ROCKET_PROJECTILE); empty for Action hits / when not known. Same order as
+    // hits; the choreography matches it against a weapon row's ID (EXE 0x00636340) to pick that hit's row.
+    std::vector<std::string> hit_effects;
     bool transfer = false;           // the hits are Transfer triggers: each lands after the weapon's flight
     std::string why;                 // when !found: the member, code and file
 };

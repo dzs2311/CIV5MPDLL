@@ -290,17 +290,22 @@ struct Landing {
     int32_t shot = -1;            // 0742: a city volley's shot, its index in CombatResult::launches (-1: not a city shot)
 };
 
-// hits sorted by time, their trigger ids kept beside them (dropped when the counts differ)
+// hits sorted by time, their trigger ids and Transfer effect names kept beside them (dropped when the counts differ)
 void sortHits(ActionTiming& t) {
     if (t.hit_ids.size() != t.hits.size()) t.hit_ids.clear();
-    std::vector<std::pair<float, int32_t>> v;
-    for (size_t i = 0; i < t.hits.size(); ++i) v.push_back(std::make_pair(t.hits[i], t.hit_ids.empty() ? -1 : t.hit_ids[i]));
-    std::stable_sort(v.begin(), v.end(), [](const std::pair<float, int32_t>& a, const std::pair<float, int32_t>& b) {
-        return a.first < b.first;
+    if (t.hit_effects.size() != t.hits.size()) t.hit_effects.clear();
+    std::vector<std::tuple<float, int32_t, std::string>> v;
+    for (size_t i = 0; i < t.hits.size(); ++i)
+        v.emplace_back(t.hits[i], t.hit_ids.empty() ? -1 : t.hit_ids[i],
+                       t.hit_effects.empty() ? std::string() : t.hit_effects[i]);
+    std::stable_sort(v.begin(), v.end(), [](const std::tuple<float, int32_t, std::string>& a,
+                                            const std::tuple<float, int32_t, std::string>& b) {
+        return std::get<0>(a) < std::get<0>(b);
     });
     for (size_t i = 0; i < v.size(); ++i) {
-        t.hits[i] = v[i].first;
-        if (!t.hit_ids.empty()) t.hit_ids[i] = v[i].second;
+        t.hits[i] = std::get<0>(v[i]);
+        if (!t.hit_ids.empty()) t.hit_ids[i] = std::get<1>(v[i]);
+        if (!t.hit_effects.empty()) t.hit_effects[i] = std::get<2>(v[i]);
     }
 }
 
@@ -463,6 +468,7 @@ private:
     bool pickTarget(int pi, int fi, int ti);
     int32_t strikeCode(int pi, const Fig& f);
     const CombatWeapon* weapon(int pi, const Fig& f, bool city) const;
+    const CombatWeapon* weaponFor(int pi, const Fig& f, bool city, const std::string& hitEffect) const;
     void startStrike(int pi, int fi, double t);
     void progress(int pi, int fi, double t);
     void land(const Landing& l);
@@ -1075,6 +1081,20 @@ const CombatWeapon* Sim::weapon(int pi, const Fig& f, bool city) const {
     return first ? first : (m.weapons.empty() ? nullptr : &m.weapons[0]);
 }
 
+// 6xxx (SP64 gap audit): a Transfer hit's projectile effect (the refid Effect's event name) picks the weapon row
+// before the target-based fallbacks: the EXE's 0x00636340 tries the firing effect's ID first (then "PROJECTILE",
+// then the Index's SubIndex 0). This is what separates MECH/Jufortress's rocket (ID
+// ART_DEF_VEFFECT_MECH_ROCKET_PROJECTILE, SubIndex 0) from its railgun (ID ART_DEF_VEFFECT_TRAIL_RAILGUN_PROJ,
+// SubIndex 1) within one attack clip. An empty name (Action-trigger hits) keeps weapon()'s choice.
+const CombatWeapon* Sim::weaponFor(int pi, const Fig& f, bool city, const std::string& hitEffect) const {
+    if (!hitEffect.empty()) {
+        const CombatMemberArt& m = mem(pi, f);
+        for (auto& w : m.weapons)
+            if (w.id == hitEffect) return &w;
+    }
+    return weapon(pi, f, city);
+}
+
 // The attack action by weapon and target (0321 5.2 state 10, 5.5) [C for the codes; I for the choice].
 int32_t Sim::strikeCode(int pi, const Fig& f) {
     const CombatMemberArt& m = mem(pi, f);
@@ -1320,6 +1340,7 @@ void Sim::startStrike(int pi, int fi, double t) {
             // step the strike ends. The clip has no Transfer either (f.tm.transfer stays false): no flight
             f.tm.hits.assign(1, f.tm.duration);
             f.tm.hit_ids.assign(1, -1);
+            f.tm.hit_effects.clear();
             std::ostringstream o;
             o << ": lands at its clip's end " << f.tm.duration << " s";
             lands = o.str();
@@ -1330,6 +1351,8 @@ void Sim::startStrike(int pi, int fi, double t) {
             if (a.found && !a.hits.empty()) {
                 f.tm.transfer = a.transfer;
                 f.tm.hit_ids.clear();
+                f.tm.hit_effects.clear();
+                if (a.hit_effects.size() == a.hits.size()) f.tm.hit_effects = a.hit_effects;
                 for (float h : a.hits) {
                     f.tm.hits.push_back(std::min(h, f.tm.duration));
                     f.tm.hit_ids.push_back(-1);
@@ -3836,6 +3859,7 @@ bool Sim::landDue(int pi, int fi, double t) {
     bool spent = false;   // 4777: a one-shot striker's first hit
     while (f.next_hit < f.tm.hits.size() && f.t0 + f.tm.hits[f.next_hit] <= t + kEps) {
         const int32_t trig = f.next_hit < f.tm.hit_ids.size() ? f.tm.hit_ids[f.next_hit] : -1;
+        const std::string hitEffect = f.next_hit < f.tm.hit_effects.size() ? f.tm.hit_effects[f.next_hit] : std::string();
         const double launch = f.t0 + f.tm.hits[f.next_hit++];
         if (f.tpart < 0) continue;
         // 5396 (CombatParams::struck_hits_stop_at_death, unit-combat-server.md 18.106): a struck striker's hit due from
@@ -3850,7 +3874,7 @@ bool Sim::landDue(int pi, int fi, double t) {
         l.trigger = trig;
         l.tpart = f.tpart;
         l.tfig = f.tfig;
-        const CombatWeapon* w = weapon(pi, f, parts_[f.tpart].city);
+        const CombatWeapon* w = weaponFor(pi, f, parts_[f.tpart].city, hitEffect);
         l.w = w;
         l.projectile = f.tm.transfer || (w && w->dropped);
         const double own = flightOf(pi, f, w);

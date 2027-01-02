@@ -3470,4 +3470,45 @@ C5R_TEST(a_hover_gunship_ground_strike_takes_the_projectile_row) {
     CHECK(hits > 0);
 }
 
+// 6xxx (SP64 gap audit): a Transfer hit's refid Effect name picks its weapon row (EXE 0x00636340). Jufortress/MECH
+// fire rockets (ID ...MECH_ROCKET_PROJECTILE) and railgun rounds (ID ...TRAIL_RAILGUN_PROJ) in one attack clip; each
+// hit takes its own row, so the aimed hit's sound alternates ROCKET / RAILGUN. Before 6xxx all hits used weapon()'s
+// single row.
+C5R_TEST(per_hit_transfer_effect_selects_the_weapon_row) {
+    Clips clips;
+    ActionTiming two = Clips::timing(1.5f, {0.3f, 0.6f}, true);
+    two.hit_effects = {"MECH_ROCKET", "RAILGUN"};
+    clips.t[1180] = two;
+    CombatParams p;
+    CombatMemberArt m;
+    m.member = "ME";
+    m.count = 1;
+    m.domain = "Land";
+    m.enable = words(kSoldier);
+    m.ranged = true;
+    CombatWeapon rocket;
+    rocket.id = "MECH_ROCKET";
+    rocket.projectile = true;
+    rocket.speed = 5.3f;
+    rocket.sound = "ROCKET";
+    rocket.vis_kill_min = rocket.vis_kill_max = 1.0f;
+    m.weapons.push_back(rocket);
+    CombatWeapon railgun = rocket;
+    railgun.id = "RAILGUN";
+    railgun.sound = "RAILGUN";
+    m.weapons.push_back(railgun);
+    auto A = placed(unit(0, 1, {m}), 0, 0);
+    auto D = placed(unit(63, 2, {soldier("W", 12)}), 128, 0);
+    CombatResult r = choreograph(record(0, 12, kCombatRanged), A, D, clips, p);
+    CHECK(r.status.ok() && !r.at_limit);
+    int rocketHits = 0, railHits = 0;
+    for (auto& h : r.hits)
+        if (h.player == 0 && !h.sound.empty()) {
+            CHECK(h.sound == "ROCKET" || h.sound == "RAILGUN");
+            if (h.sound == "ROCKET") ++rocketHits;
+            if (h.sound == "RAILGUN") ++railHits;
+        }
+    CHECK(rocketHits > 0 && railHits > 0);
+}
+
 C5R_TEST_MAIN
