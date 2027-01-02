@@ -41,6 +41,7 @@ alter table Improvements add RiverGoldPercent integer not null default 100;
 -- Movement and promotion rules. Percentages describe cost, not speed.
 alter table Improvements add RiverRoadCostPercent integer not null default 100;
 alter table Improvements add RiverEndsMovement boolean not null default 0;
+alter table Units add RiverFleetStrength integer not null default 0;
 alter table Units add RiverDownstreamCostPercent integer not null default 100;
 alter table Units add RiverUpstreamCostPercent integer not null default 100;
 alter table UnitPromotions add IgnoreRiverCurrent boolean not null default 0;

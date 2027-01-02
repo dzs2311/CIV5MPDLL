@@ -871,7 +871,8 @@ public:
 	int featureDefenseModifier(FeatureTypes eFeature) const;
 	int unitClassAttackModifier(UnitClassTypes eUnitClass) const;
 	int unitClassDefenseModifier(UnitClassTypes eUnitClass) const;
-	int unitCombatModifier(UnitCombatTypes eUnitCombat) const;
+	int activeRiverFleetStrength() const;
+	int unitCombatModifier(UnitCombatTypes eUnitCombat, const CvUnit* opponent = NULL) const;
 	int domainModifier(DomainTypes eDomain) const;
 
 	int domainAttack(DomainTypes eDomain) const;
@@ -880,7 +881,7 @@ public:
 #if defined(MOD_API_PROMOTION_TO_PROMOTION_MODIFIERS)
 	int otherPromotionModifier(PromotionTypes other) const;
 	int otherPromotionAttackModifier(PromotionTypes other) const;
-	int otherPromotionDefenseModifier(PromotionTypes other) const;
+	int otherPromotionDefenseModifier(PromotionTypes other, const CvUnit* opponent = NULL) const;
 
 	int otherPromotionModifierByUnit(const CvUnit* otherUnit) const;
 	int otherPromotionAttackModifierByUnit(const CvUnit* otherUnit) const;

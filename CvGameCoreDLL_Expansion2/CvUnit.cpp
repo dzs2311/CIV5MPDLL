@@ -15915,6 +15915,14 @@ void CvUnit::SetBaseCombatStrength(int iCombat)
 }
 
 //	--------------------------------------------------------------------------------
+int CvUnit::activeRiverFleetStrength() const
+{
+	if (!m_pUnitInfo || m_pUnitInfo->GetRiverFleetStrength() <= 0 || !plot() || !plot()->isGreatRiverWater())
+		return 0;
+	const PromotionTypes fleet = (PromotionTypes)GC.getInfoTypeForString("PROMOTION_SPGR_RIVER_FLEET", true);
+	return fleet != NO_PROMOTION && isHasPromotion(fleet) ? m_pUnitInfo->GetRiverFleetStrength() : 0;
+}
+
 int CvUnit::GetBaseCombatStrength(bool bIgnoreEmbarked) const
 {
 	VALIDATE_OBJECT
@@ -15934,6 +15942,8 @@ int CvUnit::GetOwnBaseCombatStrength() const
 	int iBase = m_iBaseCombat + m_iCombatStrengthChangeFromKilledUnits;
 	// Per Kill base combat is a flat addition: kills * promotionValue / 100
 	iBase += GetPerKillBaseCombatBonus();
+	const int river = activeRiverFleetStrength();
+	if (river) iBase += river - m_pUnitInfo->GetCombat();
 	return iBase;
 }
 
@@ -16297,7 +16307,7 @@ int CvUnit::GetGenericMaxStrengthModifier(const CvUnit* pOtherUnit, const CvPlot
 		// Unit Combat type Modifier
 		if(pOtherUnit->getUnitCombatType() != NO_UNITCOMBAT)
 		{
-			iTempModifier = unitCombatModifier(pOtherUnit->getUnitCombatType());
+			iTempModifier = unitCombatModifier(pOtherUnit->getUnitCombatType(), pOtherUnit);
 			iModifier += iTempModifier;
 		}
 
@@ -17146,6 +17156,8 @@ int CvUnit::GetBaseRangedCombatStrength() const
 		int iBase = m_iBaseRangedCombat + m_iRangedCombatStrengthChangeFromKilledUnits;
 		// Per Kill ranged combat is a flat addition: kills * promotionValue / 100
 		iBase += GetPerKillRangedCombatBonus();
+		const int river = activeRiverFleetStrength();
+		if (river) iBase += river - m_pUnitInfo->GetRangedCombat();
 		if(m_kPromotionEffects.iRangedStrengthFromCombatPercent > 0)
 			iBase = std::max(iBase, GetOwnBaseCombatStrength() * m_kPromotionEffects.iRangedStrengthFromCombatPercent / 100);
 		return iBase;
@@ -17370,7 +17382,7 @@ int CvUnit::GetMaxRangedCombatStrengthWithBase(int iBaseStrength, const CvUnit* 
 
 		// Unit combat modifier VS other unit
 		if(pOtherUnit->getUnitCombatType() != NO_UNITCOMBAT)
-			iModifier += unitCombatModifier(pOtherUnit->getUnitCombatType());
+			iModifier += unitCombatModifier(pOtherUnit->getUnitCombatType(), pOtherUnit);
 
 		// Domain modifier VS other unit
 		iModifier += domainModifier(pOtherUnit->getDomainType());
@@ -21343,12 +21355,19 @@ int CvUnit::unitClassDefenseModifier(UnitClassTypes eUnitClass) const
 
 
 //	--------------------------------------------------------------------------------
-int CvUnit::unitCombatModifier(UnitCombatTypes eUnitCombat) const
+int CvUnit::unitCombatModifier(UnitCombatTypes eUnitCombat, const CvUnit* opponent) const
 {
 	VALIDATE_OBJECT
 	CvAssertMsg(eUnitCombat >= 0, "eUnitCombat is expected to be non-negative (invalid Index)");
 	CvAssertMsg(eUnitCombat < GC.getNumUnitCombatClassInfos(), "eUnitCombat is expected to be within maximum bounds (invalid Index)");
-	return (getExtraUnitCombatModifier(eUnitCombat));
+	int result = getExtraUnitCombatModifier(eUnitCombat);
+	if (opponent && opponent->activeRiverFleetStrength() && eUnitCombat == GC.getInfoTypeForString("UNITCOMBAT_RECON", true))
+	{
+		const PromotionTypes special = (PromotionTypes)GC.getInfoTypeForString("PROMOTION_SPECIAL_FORCES_COMBAT", true);
+		if (special != NO_PROMOTION && isHasPromotion(special))
+			result -= GC.getPromotionInfo(special)->GetUnitCombatModifierPercent(eUnitCombat);
+	}
+	return result;
 }
 
 
@@ -21403,12 +21422,24 @@ int CvUnit::otherPromotionAttackModifier(PromotionTypes other) const
 	return ((CvUnitPromotions&)m_Promotions).GetOtherPromotionAttackModifier(other);
 }
 
-int CvUnit::otherPromotionDefenseModifier(PromotionTypes other) const
+int CvUnit::otherPromotionDefenseModifier(PromotionTypes other, const CvUnit* opponent) const
 {
 	VALIDATE_OBJECT
 	CvAssertMsg(other < GC.getNumPromotionInfos(), "otherPromotionDefenseModifier: upper bound");
 	CvAssertMsg(other > -1, "otherPromotionDefenseModifier: lower bound");
-	return ((CvUnitPromotions&)m_Promotions).GetOtherPromotionDefenseModifier(other);
+	int result = ((CvUnitPromotions&)m_Promotions).GetOtherPromotionDefenseModifier(other);
+	if (result && opponent && opponent->activeRiverFleetStrength() && other == GC.getInfoTypeForString("PROMOTION_MILITIA_COMBAT", true))
+	{
+		const char* regular[] = { "PROMOTION_INFANTRY_COMBAT", "PROMOTION_GUNPOWDER_INFANTRY_COMBAT",
+			"PROMOTION_NAVALMELEE_COMBAT", "PROMOTION_DESTROYER_COMBAT" };
+		for (int i = 0; i < 4; ++i)
+		{
+			const PromotionTypes type = (PromotionTypes)GC.getInfoTypeForString(regular[i], true);
+			if (type != NO_PROMOTION && isHasPromotion(type))
+				result -= GC.getPromotionInfo(type)->GetOtherPromotionDefenseModifier(other);
+		}
+	}
+	return result;
 }
 
 int CvUnit::otherPromotionModifierByUnit(const CvUnit* otherUnit) const
@@ -21465,7 +21496,7 @@ int CvUnit::otherPromotionDefenseModifierByUnit(const CvUnit* otherUnit) const
 		PromotionTypes otherPromotionType = (PromotionTypes)iter->first;
 		if (otherUnit->isHasPromotion(otherPromotionType))
 		{
-			iSum += iter->second;
+			iSum += otherPromotionDefenseModifier(otherPromotionType, otherUnit);
 		}
 	}
 	return iSum;

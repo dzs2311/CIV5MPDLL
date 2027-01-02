@@ -4574,7 +4574,7 @@ int CvLuaUnit::lUnitCombatModifier(lua_State* L)
 	CvUnit* pkUnit = GetInstance(L);
 	const UnitCombatTypes eUnitCombat = (UnitCombatTypes)lua_tointeger(L, 2);
 
-	const int iResult = pkUnit->unitCombatModifier(eUnitCombat);
+	const int iResult = pkUnit->unitCombatModifier(eUnitCombat, lua_gettop(L) >= 3 ? GetInstance(L, 3, false) : NULL);
 	lua_pushinteger(L, iResult);
 	return 1;
 }
@@ -4974,7 +4974,7 @@ int CvLuaUnit::lOtherPromotionDefenseModifier(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 	const PromotionTypes otherPromotion = (PromotionTypes)lua_tointeger(L, 2);
-	const int result = pkUnit->otherPromotionDefenseModifier(otherPromotion);
+	const int result = pkUnit->otherPromotionDefenseModifier(otherPromotion, lua_gettop(L) >= 3 ? GetInstance(L, 3, false) : NULL);
 	lua_pushinteger(L, result);
 	return 1;
 }
