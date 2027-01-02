@@ -53,6 +53,8 @@
 #include "srv_aqueduct.h"
 #include "../sunlit/state.h"
 #include "srv_river_houses.h"
+#include "srv_river_models.h"
+#include "srv_river_model_table.h"
 #include "srv_canal_layout.h"
 #include "srv_reservoir.h"
 #include "effects/srv_landmark_triggers.h"
@@ -288,51 +290,76 @@ public:
 		C5R_TRY(m_files.open(o.install, fo));
 		C5R_TRY(m_art.load(m_files, m_db));
 		std::vector<std::string> ports;
-		const std::array<std::string,4> boats={{"workboat.gr2","cargo_ship_early.gr2","workboat_industrial.gr2","transport.gr2"}};
-		const bool ferry=o.greatriverFacilities && m_facilityFiles.count("spgr_ferry.gr2");
-		if(o.greatriverFacilities)
-			ports = {"harbor_anc.gr2","harbor_mid.gr2","harbor_ind.gr2","harbor_mod.gr2"};
-		const char* shore[]={"rennlighthouse.gr2","indlighthouse.gr2","med_trading_post1.gr2","mod_trading_post1.gr2"};
-		if(o.greatriverFacilities)
-		{
-			ports.insert(ports.end(),boats.begin(),boats.end());
-			for(auto name:shore) ports.emplace_back(name);
-		}
-		const std::array<std::string,3> fishFiles={{"fish.gr2","fish_industrial.gr2","crab.gr2"}};
+		std::array<std::string,4> docks{}, boats{}, shore{};
+        std::array<std::string,3> fishFiles{}, crops{};
+        std::array<std::string,14> damFiles{};
+        std::array<std::string,22> pieces{};
+        std::vector<std::string> aqNames;
+        std::map<std::string,std::string> fortAliases;
+        const bool ferry=o.greatriverFacilities && m_facilityFiles.count("spgr_ferry.gr2");
 		std::vector<c5m::DbRow> fishRows;
 		const bool fishing=ferry && m_db.query("SELECT ID FROM Improvements WHERE Type='IMPROVEMENT_SPGR_FISHING'",fishRows,&e) && !fishRows.empty();
-		if(fishing) ports.insert(ports.end(),fishFiles.begin(),fishFiles.end());
-		std::vector<std::string> fortNames;
-        if(o.greatriverFacilities) for(const auto& name:m_facilityFiles) {
-            if(!guard::model(name)) continue;
-            for(const char* kind:{"bend","sharp","fork","mouth"}) {
-                const auto file=guard::variant(name,kind);
-                fortNames.push_back(file);
-            }
-        }
-        std::sort(fortNames.begin(),fortNames.end());
-        ports.insert(ports.end(),fortNames.begin(),fortNames.end());
-        const bool dams=o.greatriverFacilities && m_facilityFiles.count("spgr_dam0.gr2");
-        const char* damFiles[]={"spgr_dam0.gr2","spgr_dam0ruin.gr2","spgr_dam1.gr2","spgr_dam1ruin.gr2",
-            "spgr_dam2.gr2","spgr_dam2ruin.gr2","spgr_dam3.gr2","spgr_dam3ruin.gr2",
-            "spgr_damscaf0.gr2","spgr_damscaf1.gr2","spgr_damflow0.gr2","spgr_damflow1.gr2",
-            "spgr_damfoam0.gr2","spgr_damfoam1.gr2"};
-        if(dams) for(size_t i=2;i<m_dam.size();++i) if(i!=8) ports.emplace_back(damFiles[i]);
+		const bool dams=o.greatriverFacilities && m_facilityFiles.count("spgr_dam0.gr2");
         const bool aqueduct=o.greatriverFacilities && m_facilityFiles.count("spgr_aqwheel.gr2")
             && m_facilityFiles.count("spgr_aqstraight.gr2");
         m_wheelId=improvementId(aqueduct,"SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_WHEEL'");
         m_aqId=improvementId(aqueduct,"SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_AQUEDUCT'");
-        std::vector<std::string> aqNames;
-        if(m_wheelId>=0 && m_aqId>=0) {
-            for(auto kind:{"wheel","straight","turn60","turn120","divider","basin","spur"})
-                for(auto suffix:{"","work","ruin","water"})
-                    aqNames.push_back(std::string("spgr_aq")+kind+suffix+".gr2");
-            aqNames.emplace_back("spgr_aqwheelrotor.gr2");
-            for(int i=0;i<3;i++) ports.push_back(spaq::cropName(i));
-            for(auto& name:aqNames) if(!m_facilityFiles.count(name)) ports.push_back(name);
-        }
         const bool canal=o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2");
-		const char* pieces[]={"spgr_canalastraight.gr2","spgr_canalabent.gr2","spgr_canalaend.gr2",
+
+        m_riverModels=RiverModelRegistry{};
+        RiverModelTable table;
+        std::vector<c5m::DbRow> modelRows;
+        const bool configured=o.greatriverFacilities && m_facilityMarker &&
+            m_db.rows("SP_GreatRiverModels",{"FacilityType","Slot","Model","Variant","Era","State",
+                      "Anchor","Shared","Preload","CastShadow"},modelRows,&e) &&
+            table.load(modelRows,m_facilityFiles);
+        if(configured) {
+            auto assign=[&](const char* role,auto& names) {
+                for(size_t i=0;i<names.size();++i) names[i]=table.file(role,int(i));
+            };
+            assign("dock",docks);
+            assign("boat",boats);
+            assign("shore",shore);
+            assign("fish",fishFiles);
+            assign("crop",crops);
+            assign("dam",damFiles);
+            assign("canal",pieces);
+            if(m_wheelId>=0 && m_aqId>=0) {
+                aqNames.resize(m_aq.size());
+                assign("aqueduct",aqNames);
+            }
+            for(const auto& group:table.groups) {
+                const auto& role=group.first;
+                if((role=="fish" && !fishing) || (role=="dam" && !dams) ||
+                   (role=="canal" && !canal) ||
+                   ((role=="aqueduct" || role=="crop") && aqNames.empty())) continue;
+                for(const auto& slot:group.second) {
+                    const auto& entry=slot.second;
+                    if(!entry.preload) continue;
+                    if(entry.shared) {
+                        ports.push_back(entry.name);
+                        continue;
+                    }
+                    if(role=="guard" && !entry.anchor)
+                        fortAliases.emplace(table.guardKey(entry),entry.name);
+                    // Crossings and base guards are already supplied by ArtDefine_Landmarks.
+                    if(role=="crossing" || (role=="guard" && entry.anchor)) continue;
+                    m_riverModels.add(entry.name,role.c_str(),ports,entry.anchor);
+                }
+            }
+            RNote("SPGR model table: %u rows, %u guard layouts",unsigned(modelRows.size()),unsigned(fortAliases.size()));
+        } else if(o.greatriverFacilities) {
+            RNote("SPGR model table absent or invalid, using legacy catalogue");
+            docks={"harbor_anc.gr2","harbor_mid.gr2","harbor_ind.gr2","harbor_mod.gr2"};
+            ports.insert(ports.end(),docks.begin(),docks.end());
+            boats={{"workboat.gr2","cargo_ship_early.gr2","workboat_industrial.gr2","transport.gr2"}};
+            shore={"rennlighthouse.gr2","indlighthouse.gr2","med_trading_post1.gr2","mod_trading_post1.gr2"};
+            fishFiles={{"fish.gr2","fish_industrial.gr2","crab.gr2"}};
+            damFiles={"spgr_dam0.gr2","spgr_dam0ruin.gr2","spgr_dam1.gr2","spgr_dam1ruin.gr2",
+            "spgr_dam2.gr2","spgr_dam2ruin.gr2","spgr_dam3.gr2","spgr_dam3ruin.gr2",
+            "spgr_damscaf0.gr2","spgr_damscaf1.gr2","spgr_damflow0.gr2","spgr_damflow1.gr2",
+            "spgr_damfoam0.gr2","spgr_damfoam1.gr2"};
+            pieces={"spgr_canalastraight.gr2","spgr_canalabent.gr2","spgr_canalaend.gr2",
 							  "spgr_canalistraight.gr2","spgr_canalibent.gr2","spgr_canaliend.gr2",
 			"spgr_canalworkastraight.gr2",
 			"spgr_canalworkabent.gr2",
@@ -350,8 +377,36 @@ public:
 			"spgr_canalscafabent.gr2",
 			"spgr_canalscafistraight.gr2",
 			"spgr_canalscafibent.gr2"};
-		if(canal) for(size_t i=1;i<m_canal.size();++i) ports.push_back(pieces[i]);
-		const bool scoped = o.greatriverFacilities && !o.cities && !o.landmarks && m_facilityMarker && !m_facilityFiles.empty();
+
+            ports.insert(ports.end(),boats.begin(),boats.end());
+            ports.insert(ports.end(),shore.begin(),shore.end());
+            if(fishing) ports.insert(ports.end(),fishFiles.begin(),fishFiles.end());
+            for(const auto& name:m_facilityFiles) {
+                if(!guard::model(name)) continue;
+                for(const char* kind:{"bend","sharp","fork","mouth"}) {
+                    const auto file=guard::variant(name,kind);
+                    fortAliases.emplace(file,file);
+                }
+            }
+            for(const auto& alias:fortAliases) m_riverModels.add(alias.second,"guard",ports);
+            if(dams) for(size_t i=0;i<m_dam.size();++i)
+                m_riverModels.add(damFiles[i],"dam",ports,i<2 || i==8);
+            if(m_wheelId>=0 && m_aqId>=0) {
+                for(auto kind:{"wheel","straight","turn60","turn120","divider","basin","spur"})
+                    for(auto suffix:{"","work","ruin","water"})
+                        aqNames.push_back(std::string("spgr_aq")+kind+suffix+".gr2");
+                aqNames.emplace_back("spgr_aqwheelrotor.gr2");
+                for(int i=0;i<3;++i) {
+                    crops[i]=spaq::cropName(i);
+                    ports.push_back(crops[i]);
+                }
+                for(const auto& name:aqNames)
+                    m_riverModels.add(name,"aqueduct",ports,m_facilityFiles.count(name)!=0);
+            }
+            if(canal) for(size_t i=0;i<m_canal.size();++i)
+                m_riverModels.add(pieces[i],"canal",ports,i==0);
+        }
+        const bool scoped = o.greatriverFacilities && !o.cities && !o.landmarks && m_facilityMarker && !m_facilityFiles.empty();
 		std::unordered_set<std::string> selected;
 		if(scoped) {
 			selected = m_facilityFiles;
@@ -390,54 +445,40 @@ public:
 		m_facilitiesOnly = o.greatriverFacilities && !o.landmarks;
 		m_citiesEnabled = o.cities;
 		m_houses = riverhouses::Houses();
+        m_riverModels.resolve(m_lib,m_facilityFiles,[](const char* category,const char* name){
+            RNote("SPGR %s: missing, invalid or multipart model %s",category,name);
+        });
+        m_shadowFiles=m_facilityFiles;
+        if(configured) for(const auto& group:table.groups) for(const auto& slot:group.second)
+            if(!slot.second.shadow) m_shadowFiles.erase(slot.second.name);
         m_aq.fill(-1);
         for(int i=0;i<3;i++){
-            const int fi=aqNames.empty()?-1:m_lib.fileIndex(spaq::cropName(i),1.f);
+            const int fi=aqNames.empty()?-1:m_lib.fileIndex(crops[i],1.f);
             m_crop[i]=fi;
             if(fi>=0) m_houses.resources.insert(fi);
             RNote("SPGR crop %d file=%d parts=%u",i,fi,fi<0?0u:unsigned(m_lib.files()[fi].layout.parts.size()));
         }
         for(size_t i=0;i<aqNames.size();++i) {
-            int f=m_lib.fileIndex(aqNames[i],1.f);
-            if(f<0 || !m_lib.files()[f].ok || m_lib.files()[f].layout.parts.size()!=1) {
-                RNote("SPGR aqueduct: invalid %s, keeping native models",aqNames[i].c_str());
-                m_aq.fill(-1);
-                break;
-            }
-            m_aq[i]=f;
-            m_facilityFiles.insert(aqNames[i]);
+            m_aq[i]=m_riverModels.index(aqNames[i]);
+            if(m_aq[i]<0) { m_aq.fill(-1); break; }
         }
         spaq::wheelPlot().store(m_aq[0]>=0?m_wheelId:-1);
         spaq::canalPlot().store(m_aq[0]>=0?m_aqId:-1);
         m_forts.clear();
-        for(const auto& name:fortNames) {
-            const int f=m_lib.fileIndex(name,1.f);
-            if(f>=0 && m_lib.files()[f].ok && m_lib.files()[f].layout.parts.size()==1)
-            {
-                m_forts.emplace(name,f);
-                m_facilityFiles.insert(name); // include the selected mesh in the shadow mask
-            }
+        for(const auto& alias:fortAliases) {
+            const int f=m_riverModels.index(alias.second);
+            if(f>=0) m_forts.emplace(alias.first,f);
         }
         m_dam.fill(-1);
-        if(dams) for(size_t i=0;i<m_dam.size();++i) {
-            const int f=m_lib.fileIndex(damFiles[i],1.f);
-            if(f>=0 && m_lib.files()[f].ok && m_lib.files()[f].layout.parts.size()==1) {
-                m_dam[i]=f;
-                m_facilityFiles.insert(damFiles[i]);
-            } else RNote("SPGR dam: missing or invalid %s",damFiles[i]);
-        }
+        if(dams) for(size_t i=0;i<m_dam.size();++i)
+            m_dam[i]=m_riverModels.index(damFiles[i]);
         m_canal.fill(-1);
-
-		if(canal)
-		{
-			bool ok=true;
-			for(size_t i=0;i<m_canal.size();++i)
-			{
-				const int fi=m_lib.fileIndex(pieces[i],1.f);
-				if(fi<0 || !m_lib.files()[fi].ok || m_lib.files()[fi].layout.parts.size()!=1) { if(i<6) ok=false; continue; }
-				m_canal[i]=fi;
-				m_facilityFiles.insert(pieces[i]);
-			}
+        if(canal) {
+            bool ok=true;
+            for(size_t i=0;i<m_canal.size();++i) {
+                m_canal[i]=m_riverModels.index(pieces[i]);
+                if(i<6 && m_canal[i]<0) ok=false;
+            }
 			if(!ok) spcanal::improvement().store(-1);
 			RNote("models: SPGR canal improvement %d",spcanal::improvement().load());
 		}
@@ -458,7 +499,7 @@ public:
 			}
 			for(size_t slot=0; slot<m_houses.docks.size(); ++slot)
 			{
-				const int fi=m_lib.fileIndex(ports[slot],1.f);
+				const int fi=m_lib.fileIndex(docks[slot],1.f);
 				if(fi>=0) m_houses.selectDock(slot,fi,m_lib.files()[fi]);
 				{
 					const int bi=m_lib.fileIndex(boats[slot],1.f);
@@ -471,7 +512,7 @@ public:
 				const FileBuffers* buffers=nullptr;
 				if(fi>=0 && m_lib.resident(fi,&buffers).ok() && buffers)
 					m_houses.selectShore(slot,fi,m_lib.files()[fi],*buffers);
-				RNote("models: Great River shore %s parts=%u",shore[slot],(unsigned)m_houses.shore[slot].parts.size());
+				RNote("models: Great River shore %s parts=%u",shore[slot].c_str(),(unsigned)m_houses.shore[slot].parts.size());
 			}
 			if(ferry) RNote("models: Great River ferry boats=%d/%d/%d/%d",
 				m_houses.boats[0],m_houses.boats[1],m_houses.boats[2],m_houses.boats[3]);
@@ -502,6 +543,7 @@ public:
 			      m_houses.docks[0],m_houses.docks[1],m_houses.docks[2],m_houses.docks[3],o.cities ? 1 : 0);
 		}
 		m_greatriverFacilities = o.greatriverFacilities;
+        for(int f:m_houses.resources) m_riverModels.scenery(f);
         loadLandmarkFx();
 		m_landmarksOnly = o.landmarks && !o.greatriverFacilities;
 		RNote("models: scope: cities=%d landmarks=%d greatriver_facilities=%d; Great River facilities are %s (marker %s); "
@@ -595,13 +637,8 @@ public:
 			const uint32_t f = (uint32_t)m_next++;
 			if(!m_lib.files()[f].ok)
 				continue;
-			if(!inScope(m_lib.files()[f]) && !m_houses.resources.count((int)f)
-			   // Private variants need GPU buffers but have no EXE tap key.
-			   && !(m_greatriverFacilities && (std::find(m_canal.begin(),m_canal.end(),int(f))!=m_canal.end()
-			       || std::find(m_aq.begin(),m_aq.end(),int(f))!=m_aq.end()
-                   || m_forts.count(m_lib.files()[f].gr2) != 0
-                   || std::find(m_dam.begin(),m_dam.end(),int(f))!=m_dam.end())))
-				continue;
+			if(!inScope(m_lib.files()[f]) && !m_riverModels.needsBuffers(int(f)))
+                continue;
 			// [Renderer] ServerGreatRiverFacilities: the facility switch owns the SPGR_* files. With ServerLandmarks = 1
 			// and ServerGreatRiverFacilities = 0 the full landmark layer takes every other landmark and leaves the
 			// Great River facilities with the EXE, so the facility switch alone decides who draws them.
@@ -613,8 +650,11 @@ public:
 				m_prepared[f] = true;
 				changed = true;
 			}
-			else
-				m_prepareFailed++;
+			else {
+                ++m_prepareFailed;
+                if(m_riverModels.needsBuffers(int(f)))
+                    RNote("SPGR GPU prepare failed: %s: %s",m_lib.files()[f].gr2.c_str(),st.str().c_str());
+            }
 			if(QpcToMs(Qpc() - q0) >= budgetMs)
 				break;
 		}
@@ -1130,7 +1170,7 @@ public:
 			return false;
 		}
 		c5r::landmarks::FacilityMaskReport rep;
-		const std::unordered_set<std::string>* marked = m_facilityMarker ? &m_facilityFiles : nullptr;
+		const std::unordered_set<std::string>* marked = m_facilityMarker ? &m_shadowFiles : nullptr;
 		const c5r::Status s = m_renderer.drawFacilityMask(ctx, m_scene, 0, rtv, w, h, shadowMatrix0, marked, &rep);
 		if(!s.ok())
 		{
@@ -2497,6 +2537,7 @@ private:
     std::array<int,3> m_crop{{-1,-1,-1}};
     int m_wheelId=-1, m_aqId=-1;
     int m_waveBinding=-1;
+    RiverModelRegistry m_riverModels;
     std::map<std::string,int> m_forts;
     std::array<int,14> m_dam;
     std::array<int,22> m_canal;
@@ -2506,7 +2547,7 @@ private:
 	bool m_landmarksOnly = false;          // ServerLandmarks = 1, ID47 = 0: all landmarks except the marked facilities
 	// [Renderer] ServerGreatRiverFacilities: the explicit marker (SP_GreatRiverFacilities.Model); when the table is
 	// present it is authoritative, and m_facilityFiles holds its lower-case GR2 base names
-	std::unordered_set<std::string> m_facilityFiles;
+	std::unordered_set<std::string> m_facilityFiles, m_shadowFiles;
 	bool m_facilityMarker = false;
 	ModelScene m_scene;
 	bool m_haveScene = false;
