@@ -56,6 +56,8 @@ alter table UnitPromotions add RiverBankDefense integer not null default 0;
 INSERT OR IGNORE INTO Defines (Name, Value) VALUES
  ('SPGR_AI_UPGRADE_PERCENT', 50),
  ('SPGR_AI_FERRY_BENEFIT', 10),
+ ('SPGR_MAP_START_BIAS', 1),
+ ('SPGR_MAP_ALLOW_SHORT_FALLBACK', 1),
  ('SPGR_MAP_SMALL_BELOW', 2400),
  ('SPGR_MAP_SMALL_MIN_AREA', 80),
  ('SPGR_MAP_MIN_AREA', 180),
