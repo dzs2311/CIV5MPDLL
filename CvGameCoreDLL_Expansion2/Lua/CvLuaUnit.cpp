@@ -190,6 +190,7 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 	Method(CanNukeAt);
 
 	Method(CanRangeStrike);
+	Method(GetBridgeCombatPreview);
 	Method(CanRangeStrikeAt);
 
 	Method(CanParadrop);
@@ -1618,6 +1619,31 @@ int CvLuaUnit::lCanRangeStrike(lua_State* L)
 	return BasicLuaMethod(L, &CvUnit::canRangeStrike);
 }
 //------------------------------------------------------------------------------
+// Visible, currently legal land strikes only. Never roll the game RNG for UI.
+int CvLuaUnit::lGetBridgeCombatPreview(lua_State* L)
+{
+	CvUnit* unit = GetInstance(L);
+	CvPlot* target = CvLuaPlot::GetInstance(L, 2);
+	if (!unit || !target || unit->getOwner() != GC.getGame().getActivePlayer() ||
+		!unit->canMove() || unit->isEmbarked() || unit->isDelayedDeath() || unit->isFighting() ||
+		!target->isVisible(unit->getTeam()) || !target->blocksBridgeAttack(*unit) || target->isFighting())
+		return 0;
+	const bool ranged = unit->isRanged();
+	if (ranged)
+	{
+		if (!unit->canRangeStrikeAt(target->getX(), target->getY())) return 0;
+	}
+	else if (!unit->plot() || !unit->plot()->isAdjacent(target) ||
+		!unit->canMoveInto(*target, CvUnit::MOVEFLAG_ATTACK)) return 0;
+
+	int damage, retaliation;
+	CvUnitCombat::FortBridgeDamage(*unit, *target, ranged, false, damage, retaliation);
+	lua_pushinteger(L, std::min(target->bridgeHP(), damage));
+	lua_pushinteger(L, retaliation);
+	lua_pushboolean(L, ranged);
+	return 3;
+}
+
 //bool CanRangeStrikeAt(int iX, int iY)
 int CvLuaUnit::lCanRangeStrikeAt(lua_State* L)
 {

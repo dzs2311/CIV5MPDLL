@@ -74,6 +74,7 @@ public:
 
 	static ATTACK_RESULT Attack(CvUnit& kAttacker, CvPlot& targetPlot, ATTACK_OPTION eOption);
 	// bSupportFire: this is the free shot before a melee attack
+	static void FortBridgeDamage(CvUnit& attacker, CvPlot& target, bool ranged, bool roll, int& damage, int& retaliation);
 	static ATTACK_RESULT AttackRanged(CvUnit& kAttacker, int iX, int iY, ATTACK_OPTION eOption, bool bSupportFire = false);
 	static ATTACK_RESULT AttackAir(CvUnit& kAttacker, CvPlot& targetPlot, ATTACK_OPTION eOption);
 	static ATTACK_RESULT AttackAirSweep(CvUnit& kAttacker, CvPlot& targetPlot, ATTACK_OPTION eOption);

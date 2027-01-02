@@ -3844,21 +3844,28 @@ void CvUnitCombat::ResolveCombat(const CvCombatInfo& kInfo, uint uiParentEventID
 
 //	----------------------------------------------------------------------------
 // Fortifications take the entire strike. Never enter unit kill/XP processing.
-static void StrikeFortBridge(CvUnit& attacker, CvPlot& target, bool ranged)
+void CvUnitCombat::FortBridgeDamage(CvUnit& attacker, CvPlot& target, bool ranged, bool roll, int& damage, int& retaliation)
 {
 	const int defense = 2200; // unit strengths are in hundredths
 	const int strength = std::max(1, ranged ? attacker.GetMaxRangedCombatStrength(NULL, NULL, true, true) :
 		attacker.GetMaxAttackStrength(attacker.plot(), &target, NULL));
-	int damage = attacker.getCombatDamage(strength, defense, attacker.getDamage(), true, false, false);
+	damage = attacker.getCombatDamage(strength, defense, attacker.getDamage(), roll, false, false);
 	if (ranged)
 	{
 		const int siege = GC.getInfoTypeForString("UNITCOMBAT_SIEGE", true);
 		damage = damage * ((siege >= 0 && attacker.getUnitCombatType() == siege) ? 125 : 60) / 100;
 	}
-	target.damageBridge(std::max(1, damage));
+	damage = std::max(1, damage);
+	retaliation = ranged ? 0 : std::min(12, attacker.getCombatDamage(defense, strength, 0, roll, false, false) * 40 / 100);
+}
+
+static void StrikeFortBridge(CvUnit& attacker, CvPlot& target, bool ranged)
+{
+	int damage, retaliation;
+	CvUnitCombat::FortBridgeDamage(attacker, target, ranged, true, damage, retaliation);
+	target.damageBridge(damage);
 	if (!ranged)
 	{
-		const int retaliation = std::min(12, attacker.getCombatDamage(defense, strength, 0, true, false, false) * 40 / 100);
 		attacker.setMadeAttack(true);
 		if (retaliation > 0) attacker.changeDamage(retaliation, target.getOwner());
 		if (attacker.isDelayedDeath() || attacker.IsDead()) return;
