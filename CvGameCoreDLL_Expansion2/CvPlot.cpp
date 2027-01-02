@@ -294,6 +294,7 @@ void CvPlot::reset(int iX, int iY, bool bConstructorCall)
 	m_riverSeaSize = 0;
 	m_riverOutletPlot = -1;
 	m_riverBank = -1;
+	m_canalStatus = m_canalPorts = 0;
 	m_waterSupplyKnown = false;
 	m_waterSupplied = false;
 	m_adjacentWaterworks = 0;
@@ -1262,7 +1263,10 @@ bool CvPlot::isGreatRiverSeaway(int minSize) const
 			{
 				const CvPlot* p = plotDirection(cur->getX(), cur->getY(), (DirectionTypes)i);
 				if(!p) continue;
-				if(p->isGreatRiverWater())
+				// An inland river can acquire a sea outlet through a completed canal.
+				// Only the same two open ports used by ships may connect these areas.
+				if(!cur->canalEdge(*p)) continue;
+				if(p->isGreatRiverWater() || p->canalOpen())
 				{
 					if(p->m_riverRevision == sm_riverRevision) continue;
 					p->m_riverRevision = sm_riverRevision;
@@ -1483,10 +1487,11 @@ bool CvPlot::isLake(bool bUseCachedValue) const
 
 
 //	--------------------------------------------------------------------------------
-// Waterworks roles come from Improvements.RiverWaterwork (1 wheel, 2 conduit).
+#include "../sp64/server/src/render/srv_canal_ports.h"
+// Waterworks roles come from Improvements.RiverWaterwork (1 wheel, 2 conduit, 4 navigation canal).
 namespace
 {
-	enum { WATER_WHEEL = 1, WATER_CHANNEL = 2 };
+	enum { WATER_WHEEL = 1, WATER_CHANNEL = 2, WATER_CANAL = 4 };
 
 	int WaterRole(ImprovementTypes type)
 	{
@@ -1512,8 +1517,50 @@ namespace
 		return roles;
 	}
 
+	// Same clockwise indexing as SP64: east, southeast, southwest, west, northwest, northeast.
+	CvPlot* CanalNeighbor(const CvPlot& p, int d) { return WaterNeighbor(p, (d+1)%6); }
+
+	bool CanalSiteValid(const CvPlot& site)
+	{
+		if (!site.isFlatlands() || site.isWater() || site.isGreatRiverWater() || site.IsNaturalWonder(true) ||
+			site.getResourceType() != NO_RESOURCE || (site.getImprovementType()!=NO_IMPROVEMENT && !site.isCanal())) return false;
+		// Validate the proposed chain including both existing arms. A chain
+		// with no real intake or with a cycle cannot be extended.
+		std::vector<const CvPlot*> nodes(1,&site);
+		std::set<const CvPlot*> seen;
+		seen.insert(&site);
+		bool intake=false;
+		int ends=0;
+		for (size_t n=0;n<nodes.size();++n)
+		{
+			int degree=0;
+			unsigned occupied=0, water=0;
+			for(int d=0;d<6;++d)
+			{
+				const CvPlot* q=CanalNeighbor(*nodes[n],d);
+				if(!q) continue;
+				if(q==&site || (ReservedWaterworks(*q)&WATER_CANAL))
+				{
+					if(++degree>2) return false;
+					occupied |= 1u<<d;
+					if(seen.insert(q).second) nodes.push_back(q);
+				}
+				else if(q->isWater() || q->isGreatRiverWater()) water |= 1u<<d;
+			}
+			unsigned adjacent=((occupied<<1)|(occupied>>5)|(occupied>>1)|(occupied<<5))&63;
+			if(occupied & adjacent) return false;
+			if(degree<2)
+			{
+				++ends;
+				if(water & ~adjacent) intake=true;
+			}
+		}
+		return ends>0 && intake;
+	}
+
 	bool WaterSiteValid(const CvPlot& site, int role)
 	{
+		if (role==WATER_CANAL) return CanalSiteValid(site);
 		if (role == WATER_WHEEL && !site.isGreatRiverWater()) return false;
 		if (role == WATER_CHANNEL && (!site.isFlatlands() || site.isGreatRiverWater() || site.isWater())) return false;
 		bool bank = false, supplied = false;
@@ -1523,7 +1570,7 @@ namespace
 			CvPlot* p = WaterNeighbor(site, i);
 			if (!p) continue;
 			const int reserved = ReservedWaterworks(*p);
-			if (reserved) occupied |= 1u << i;
+			if (reserved & (WATER_CHANNEL | WATER_WHEEL)) occupied |= 1u << i;
 			if (role == WATER_CHANNEL)
 			{
 				if (p->waterworkSupplied()) supplied = true;
@@ -1556,10 +1603,81 @@ namespace
 	}
 }
 
+bool CvPlot::isCanal() const
+{
+	return WaterRole(getImprovementType())==WATER_CANAL;
+}
+
+// Derived from the same ranked ports as the model. Never persist transient
+// topology in saves. 0 unknown, 1 closed, 2 open salt, 3 open fresh.
+void CvPlot::resolveCanal() const
+{
+	if(m_canalStatus || !isCanal()) return;
+	std::vector<const CvPlot*> line(1,this);
+	m_canalStatus=1;
+	bool valid=true, fresh=false;
+	int mouths=0;
+	for(size_t i=0;i<line.size();++i)
+	{
+		const CvPlot& p=*line[i];
+		std::array<spcanal::Link,6> edges={};
+		if(p.IsImprovementPillaged()) valid=false;
+		for(int d=0;d<6;++d)
+		{
+			const CvPlot* q=CanalNeighbor(p,d);
+			if(!q) continue;
+			if(q->isCanal())
+			{
+				edges[d]=spcanal::Canal;
+				if(!q->m_canalStatus) { q->m_canalStatus=1; line.push_back(q); }
+			}
+			else if(q->isGreatRiverWater()) edges[d]=spcanal::River;
+			else if(q->isWater()) edges[d]=spcanal::Coast;
+		}
+		const spcanal::Pair pair=spcanal::choose(edges);
+		p.m_canalPorts=0;
+		for(int d=0;d<6;++d)
+		{
+			if(d!=pair.a && d!=pair.b)
+			{
+				if(edges[d]==spcanal::Canal) valid=false;
+				continue;
+			}
+			if(edges[d]==spcanal::Closed) {valid=false;continue;}
+			p.m_canalPorts |= 1u<<d;
+			if(edges[d]!=spcanal::Canal)
+			{
+				++mouths;
+				if(edges[d]==spcanal::River || CanalNeighbor(p,d)->isLake()) fresh=true;
+			}
+		}
+	}
+	if(valid && mouths==2)
+		for(size_t i=0;i<line.size();++i) line[i]->m_canalStatus=fresh?3:2;
+}
+
+bool CvPlot::canalOpen() const { if(!isCanal()) return false; resolveCanal(); return m_canalStatus>=2; }
+bool CvPlot::canalFresh() const { return canalOpen() && m_canalStatus==3; }
+
+bool CvPlot::canalEdge(const CvPlot& to, const CvPlot* origin) const
+{
+	const bool a=isCanal(), b=to.isCanal();
+	if(!a && !b) return true;
+	if(a) resolveCanal();
+	if(b) to.resolveCanal();
+	// Stranded vessels may follow a damaged line out, never enter from water.
+	if((a && m_canalStatus<2) || (b && to.m_canalStatus<2))
+		if(!a || !origin || !origin->isCanal() || origin->canalOpen()) return false;
+	for(int d=0;d<6;++d)
+		if(CanalNeighbor(*this,d)==&to)
+			return (!a || (m_canalPorts&(1u<<d))) && (!b || (to.m_canalPorts&(1u<<((d+3)%6))));
+	return false;
+}
+
 bool CvPlot::waterworkSupplied() const
 {
 	const int role = WaterRole(getImprovementType());
-	if (!role || IsImprovementPillaged()) return false;
+	if ((role != WATER_WHEEL && role != WATER_CHANNEL) || IsImprovementPillaged()) return false;
 	if (role == WATER_WHEEL) return isGreatRiverWater();
 	if (m_waterSupplyKnown) return m_waterSupplied;
 
@@ -1601,6 +1719,7 @@ void CvPlot::refreshWaterworks()
 		}
 	for (size_t i = 0; i < affected.size(); ++i)
 	{
+		affected[i]->m_canalStatus = 0;
 		affected[i]->m_waterSupplyKnown = false;
 		affected[i]->dirtyWaterFlags();
 	}
@@ -1654,6 +1773,7 @@ void CvPlot::updateWaterFlags() const
 	m_bWaterFlagsValid = true;
 
 	// Adjacent to water (6 plot directions)
+	bool canalWater = canalFresh();
 	bool bAdjacentToWater = false;
 	m_adjacentWaterworks = 0;
 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
@@ -1661,6 +1781,7 @@ void CvPlot::updateWaterFlags() const
 		CvPlot* pAdjacentPlot = WaterNeighbor(*this, iI);
 		if (!pAdjacentPlot) continue;
 		if (pAdjacentPlot->isWater()) bAdjacentToWater = true;
+		if (!isWater() && pAdjacentPlot->canalFresh()) canalWater=true;
 		if (pAdjacentPlot->getImprovementType() != NO_IMPROVEMENT && pAdjacentPlot->waterworkSupplied())
 			m_adjacentWaterworks |= WaterRole(pAdjacentPlot->getImprovementType());
 	}
@@ -1677,7 +1798,7 @@ void CvPlot::updateWaterFlags() const
 	{
 		bFreshWater = false;
 	}
-	else if(isRiver() || m_adjacentWaterworks || waterworkSupplied())
+	else if(isRiver() || canalWater || m_adjacentWaterworks || waterworkSupplied())
 	{
 		bFreshWater = true;
 	}
@@ -3093,6 +3214,7 @@ bool CvPlot::canBuild(BuildTypes eBuild, PlayerTypes ePlayer, bool bTestVisible,
 
 	// Repairing an Improvement that's been pillaged
 	CvBuildInfo& thisBuildInfo = *GC.getBuildInfo(eBuild);
+	if (WaterRole((ImprovementTypes)thisBuildInfo.getImprovement())==WATER_CANAL && getOwner()!=ePlayer) return false;
 	if(thisBuildInfo.isRepair())
 	{
 		if(IsImprovementPillaged() || IsRoutePillaged())
@@ -5607,7 +5729,7 @@ bool CvPlot::isValidDomainForAction(const CvUnit& unit) const
 	{
 	case DOMAIN_SEA:
 		// Ships may sail the Great River as well as the sea and lakes.
-		return (isWater() || isBigRiver() || unit.canMoveAllTerrain());
+		return (isWater() || isBigRiver() || canalOpen() || (isCanal() && unit.plot() && unit.plot()->isCanal()) || unit.canMoveAllTerrain());
 		break;
 
 	case DOMAIN_AIR:
@@ -7460,6 +7582,11 @@ void CvPlot::setFeatureType(FeatureTypes eNewValue, int iVariety)
 
 		invalidateWaterFlags();
 		if (WaterRole(getImprovementType()) == WATER_WHEEL) refreshWaterworks();
+		else for(int d=0;d<6;++d)
+		{
+			CvPlot* adj=WaterNeighbor(*this,d);
+			if(adj && adj->isCanal()) {refreshWaterworks();break;}
+		}
 
 #if defined(MOD_ROG_CORE)
 		CvCity* pOwningCity = getWorkingCity();
@@ -8158,6 +8285,21 @@ static void finishRoutesThroughPlot(const CvPlot& plot, DomainTypes domain)
 	}
 }
 
+static void refreshCanalRoutes(CvPlot& plot)
+{
+	if(!GC.getGame().isFinalInitialized()) return;
+	GC.GetWaterRouteFinder().ForceReset();
+	CvGameTrade* trade=GC.getGame().GetGameTrade();
+	if(trade) trade->InvalidateTradePathCache();
+	if(!plot.canalOpen()) finishRoutesThroughPlot(plot, DOMAIN_SEA);
+	if(!plot.isCanal() && plot.getNumUnits()) plot.verifyUnitValidPlot();
+	for(int i=0;i<MAX_CIV_PLAYERS;++i)
+	{
+		CvPlayer& player=GET_PLAYER((PlayerTypes)i);
+		if(player.isAlive() && player.getNumCities()>1) player.GetCityConnections()->Update();
+	}
+}
+
 static void refreshBridgeRoutes(CvPlot& plot)
 {
 	CvGameTrade* trade = GC.getGame().GetGameTrade();
@@ -8422,6 +8564,7 @@ void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder
 
 		invalidateWaterFlags();
 		if (WaterRole(eOldImprovement) || WaterRole(eNewValue)) refreshWaterworks();
+		if (WaterRole(eOldImprovement)==WATER_CANAL || isCanal()) refreshCanalRoutes(*this);
 
 		// Barbarian camps are potential explorer targets, so flag the goody hut/exploration plot
 		// lists for a rebuild when a camp is created or removed. Garrison changes on an existing
@@ -8799,6 +8942,7 @@ void CvPlot::SetImprovementPillaged(bool bPillaged)
 	{
 		m_bImprovementPillaged = bPillaged;
 		if (WaterRole(getImprovementType())) refreshWaterworks();
+		if (isCanal()) { ++sm_riverRevision; refreshCanalRoutes(*this); }
 		if(isGreatRiverWater() && getImprovementType() != NO_IMPROVEMENT &&
 			GC.getImprovementInfo(getImprovementType())->IsGreatRiverBridge())
 			refreshBridgeRoutes(*this);
@@ -10021,6 +10165,7 @@ int CvPlot::calculateImprovementYieldChange(ImprovementTypes eImprovement, Yield
 	if (!pImprovement)
 		return 0;
 
+	if (pImprovement->GetRiverWaterwork()==WATER_CANAL && eImprovement==getImprovementType() && !canalOpen()) return 0;
 	// An intact dry channel retains culture, but not its production.
 	if (eYield == YIELD_PRODUCTION && pImprovement->GetRiverWaterwork() == WATER_CHANNEL &&
 		eImprovement == getImprovementType() && !waterworkSupplied()) return 0;

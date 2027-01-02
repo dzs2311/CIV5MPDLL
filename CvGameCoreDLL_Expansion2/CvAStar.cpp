@@ -1434,6 +1434,7 @@ int PathValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* poin
 	int iUnitX = pUnit->getX();
 	int iUnitY = pUnit->getY();
 	DomainTypes unit_domain_type = pCacheData->getDomainType();
+	if(unit_domain_type==DOMAIN_SEA && !pFromPlot->canalEdge(*pToPlot,pUnit->plot())) return FALSE;
 	bool bUnitIsCombat           = pUnit->IsCombatUnit();
 	bool bIsHuman				 = pCacheData->isHuman();
 	int iFinderInfo              = finder->GetInfo();
@@ -2108,6 +2109,7 @@ int IgnoreUnitsValid(CvAStarNode* parent, CvAStarNode* node, int data, const voi
 	pToPlot = theMap.plotUnchecked(node->m_iX, node->m_iY);
 
 	pUnit = ((CvUnit*)pointer);
+	if(pUnit->getDomainType()==DOMAIN_SEA && !pFromPlot->canalEdge(*pToPlot,pUnit->plot())) return FALSE;
 	const UnitPathCacheData* pCacheData = reinterpret_cast<const UnitPathCacheData*>(finder->GetScratchBuffer());
 
 	TeamTypes eUnitTeam = pCacheData->getTeam();
@@ -2803,6 +2805,7 @@ int WaterRouteValid(CvAStarNode* parent, CvAStarNode* node, int data, const void
 	TeamTypes eTeam = GET_PLAYER(ePlayer).getTeam();
 
 	pNewPlot = GC.getMap().plotUnchecked(node->m_iX, node->m_iY);
+	if(!GC.getMap().plotUnchecked(parent->m_iX,parent->m_iY)->canalEdge(*pNewPlot)) return FALSE;
 
 	if(!(pNewPlot->isRevealed(eTeam)))
 	{
@@ -2819,7 +2822,7 @@ int WaterRouteValid(CvAStarNode* parent, CvAStarNode* node, int data, const void
 		return TRUE;
 	}
 
-	if(pNewPlot->isWater() || pNewPlot->isGreatRiverSeaway())
+	if(pNewPlot->isWater() || pNewPlot->isGreatRiverSeaway() || pNewPlot->canalOpen())
 	{
 		return TRUE;
 	}
@@ -3157,13 +3160,15 @@ bool CvTwoLayerPathFinder::GenerateUnitPath(const CvUnit* pkUnit, int iXstart, i
 // endpoints, so a fleet cannot take a land shortcut around a bend.
 static int NavalStepValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* pointer, CvAStar* finder)
 {
-	if(!GC.getMap().plotUnchecked(node->m_iX, node->m_iY)->isNavalWater()) return FALSE;
+	CvPlot* dest=GC.getMap().plotUnchecked(node->m_iX,node->m_iY);
+	if(!dest->isNavalWater() && !dest->canalOpen()) return FALSE;
+	if(parent && !GC.getMap().plotUnchecked(parent->m_iX,parent->m_iY)->canalEdge(*dest)) return FALSE;
 	return StepValidAnyArea(parent, node, data, pointer, finder);
 }
 
 bool CvStepPathFinder::GenerateNavalPath(PlayerTypes player, PlayerTypes enemy, CvPlot* start, CvPlot* end)
 {
-	if(!start || !end || !start->isNavalWater() || !end->isNavalWater()) return false;
+	if(!start || !end || (!start->isNavalWater() && !start->canalOpen()) || (!end->isNavalWater() && !end->canalOpen())) return false;
 	const void* oldData = m_pData;
 	const CvAPointFunc oldDest = GetDestValidFunc();
 	const CvAStarFunc oldValid = GetValidFunc();
@@ -3260,7 +3265,7 @@ CvPlot* CvStepPathFinder::GetXPlotsFromEnd(PlayerTypes ePlayer, PlayerTypes eEne
 	int iPathLen;
 
 	// Generate step path
-	if(naval && pStartPlot && pEndPlot && pStartPlot->isNavalWater() && pEndPlot->isNavalWater())
+	if(naval && pStartPlot && pEndPlot && (pStartPlot->isNavalWater() || pStartPlot->canalOpen()) && (pEndPlot->isNavalWater() || pEndPlot->canalOpen()))
 	{
 		if(!GC.getStepFinder().GenerateNavalPath(ePlayer, eEnemy, pStartPlot, pEndPlot)) return NULL;
 		CvAStarNode* last = GC.getStepFinder().GetLastNode();
@@ -3491,6 +3496,7 @@ int UIPathValid(CvAStarNode* parent, CvAStarNode* node, int data, const void* po
 	CvPlot* pToPlot = GC.getMap().plotUnchecked(node->m_iX, node->m_iY);
 
 	CvUnit* pUnit = ((CvUnit*)pointer);
+	if(pUnit->getDomainType()==DOMAIN_SEA && !GC.getMap().plotUnchecked(parent->m_iX,parent->m_iY)->canalEdge(*pToPlot,pUnit->plot())) return FALSE;
 
 	if(!pToPlot->isRevealed(pUnit->getTeam()))
 	{
@@ -3732,6 +3738,7 @@ int TacticalAnalysisMapPathValid(CvAStarNode* parent, CvAStarNode* node, int dat
 	int iUnitX = pUnit->getX();
 	int iUnitY = pUnit->getY();
 	DomainTypes unit_domain_type = pCacheData->getDomainType();
+	if(unit_domain_type==DOMAIN_SEA && !pFromPlot->canalEdge(*pToPlot,pUnit->plot())) return FALSE;
 	bool bUnitIsCombat           = pUnit->IsCombatUnit();
 	bool bIsHuman				 = pCacheData->isHuman();
 	int iFinderInfo              = finder->GetInfo();
@@ -4448,7 +4455,7 @@ int TradeRouteWaterPathCost(CvAStarNode* parent, CvAStarNode* node, int data, co
 			iCost += 1000; // slewis - is this too prohibitive? Too cheap?
 		}
 
-		if (!pToPlot->isWater() && !pToPlot->isGreatRiverWater())
+		if (!pToPlot->isWater() && !pToPlot->canalOpen() && !pToPlot->isGreatRiverWater())
 		{
 #if defined(MOD_BUGFIX_MINOR)
 			// Due to the "times 100", this is only equivalent to 10 tiles, which for a water trade route is too few
@@ -4460,7 +4467,7 @@ int TradeRouteWaterPathCost(CvAStarNode* parent, CvAStarNode* node, int data, co
 		}
 		else
 		{
-			if (!pToPlot->isGreatRiverWater() && pToPlot->getTerrainType() != (TerrainTypes) GC.getSHALLOW_WATER_TERRAIN())	// Quicker isShallowWater test, since we already know the plot is water
+			if (!pToPlot->canalOpen() && !pToPlot->isGreatRiverWater() && pToPlot->getTerrainType() != (TerrainTypes) GC.getSHALLOW_WATER_TERRAIN())	// Quicker isShallowWater test, since we already know the plot is water
 			{
 				if (!pCacheData->CanEmbarkAllWaterPassage())
 				{
@@ -4493,6 +4500,7 @@ int TradeRouteWaterValid(CvAStarNode* parent, CvAStarNode* node, int data, const
 
 	CvMap& kMap = GC.getMap();
 	CvPlot* pNewPlot = kMap.plotUnchecked(node->m_iX, node->m_iY);
+	if(!kMap.plotUnchecked(parent->m_iX,parent->m_iY)->canalEdge(*pNewPlot)) return FALSE;
 
 #if defined(MOD_GLOBAL_PASSABLE_FORTS)
 	if (!(pNewPlot->isCity() || pNewPlot->isPassableImprovement()))
@@ -4500,7 +4508,7 @@ int TradeRouteWaterValid(CvAStarNode* parent, CvAStarNode* node, int data, const
 	if (!pNewPlot->isCity())
 #endif
 	{
-		const bool river = pNewPlot->isGreatRiverSeaway();
+		const bool river = pNewPlot->isGreatRiverSeaway() || pNewPlot->canalOpen();
 		if (!river && !pNewPlot->isWater())
 		{
 			return FALSE;
@@ -4523,7 +4531,7 @@ int TradeRouteWaterValid(CvAStarNode* parent, CvAStarNode* node, int data, const
 		{
 			// The river is stored on a land area. Only its navigable edges
 			// may bypass the usual same-area check.
-			if(!river && !pParentPlot->isGreatRiverSeaway() && pParentPlot->getArea() != pNewPlot->getArea())
+			if(!river && !pParentPlot->canalOpen() && !pParentPlot->isGreatRiverSeaway() && pParentPlot->getArea() != pNewPlot->getArea())
 			{
 				return FALSE;
 			}

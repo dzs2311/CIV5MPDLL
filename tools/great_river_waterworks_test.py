@@ -11,21 +11,30 @@ source = r"""
 #include <string>
 #include <cstring>
 #include <cassert>
+#include "sp64/server/src/render/srv_canal_ports.h"
 using namespace std;
 using ImprovementTypes=int; using DirectionTypes=int; using BuildTypes=int;
 using PlayerTypes=int; using TechTypes=int; using YieldTypes=int;
-enum { NO_IMPROVEMENT=-1, NO_PLAYER=-1, NO_TECH=-1, NUM_DIRECTION_TYPES=6,
+enum { NO_IMPROVEMENT=-1, NO_RESOURCE=-1, NO_PLAYER=-1, NO_TECH=-1, NUM_DIRECTION_TYPES=6,
  YIELD_FOOD=0,YIELD_PRODUCTION,YIELD_GOLD,YIELD_CULTURE };
 struct CvImprovementEntry {
  int role; const char* type;
  int GetRiverWaterwork()const{return role;}
  const char* GetType()const{return type;}
 } info[]={{0,""},{1,"WHEEL"},{2,"CHANNEL"},{0,"IMPROVEMENT_FARM"},{0,"IMPROVEMENT_MINE"},
- {0,"IMPROVEMENT_PASTURE"},{0,"IMPROVEMENT_TRADING_POST"},{0,"IMPROVEMENT_LUMBERMILL"},{0,"IMPROVEMENT_PLANTATION"}};
-struct CvBuildInfo { int imp; int getImprovement()const{return imp;} } builds[]={{1},{2}};
+ {0,"IMPROVEMENT_PASTURE"},{0,"IMPROVEMENT_TRADING_POST"},{0,"IMPROVEMENT_LUMBERMILL"},{0,"IMPROVEMENT_PLANTATION"},{4,"CANAL"}};
+struct CvBuildInfo { int imp; int getImprovement()const{return imp;} } builds[]={{1},{2},{9}};
+struct CvLandmass {
+ bool lake;
+ bool isLake()const{return lake;}
+ int getNumTiles()const{return lake?1:100;}
+};
 struct Data {
+ Data& getMap(){return *this;}
+ CvLandmass* getLandmass(int n){static CvLandmass bodies[]={{false},{true}};return &bodies[n];}
+ int getMIN_WATER_SIZE_FOR_OCEAN(){return 10;}
  CvImprovementEntry* getImprovementInfo(int i){return &info[i];}
- int getNumBuildInfos(){return 2;}
+ int getNumBuildInfos(){return 3;}
  CvBuildInfo* getBuildInfo(int i){return &builds[i];}
  int getInfoTypeForString(string n,bool){return n=="TECH_MACHINERY"?1:n=="TECH_CIVIL_SERVICE"?2:n=="TECH_ECONOMICS"?3:-1;}
 } GC;
@@ -43,7 +52,23 @@ struct CvPlot {
  mutable bool m_waterSupplyKnown=false,m_waterSupplied=false,m_bWaterFlagsValid=false;
  mutable unsigned m_adjacentWaterworks=0;
  int getX()const{return x;} int getY()const{return y;}
- bool isWater()const{return false;} bool isFlatlands()const{return !hill;}
+ bool ocean=false,lake=false;
+ mutable unsigned m_canalStatus=0,m_canalPorts=0;
+ bool isWater()const{return ocean || lake;}
+ bool isLake()const{return lake;}
+ bool IsNaturalWonder(bool)const{return false;}
+ int getResourceType()const{return NO_RESOURCE;}
+ inline static int sm_riverRevision=1;
+ mutable int m_riverRevision=0,m_riverSeaSize=0,m_riverOutletPlot=-1;
+ int GetPlotIndex()const{return x+1000*y+5000;}
+ int getLandmass()const{return lake?1:0;}
+ bool isGreatRiverSeaway(int minSize=-1)const;
+ bool isCanal()const;
+ bool canalOpen()const;
+ bool canalFresh()const;
+ void resolveCanal()const;
+ bool canalEdge(const CvPlot&,const CvPlot* origin=nullptr)const;
+  bool isFlatlands()const{return !hill;}
  bool isImpassable()const{return false;} bool isMountain()const{return false;}
  bool isGreatRiverWater()const{return river;}
  bool IsImprovementPillaged()const{return damaged;}
@@ -56,8 +81,8 @@ struct CvPlot {
  void dirtyWaterFlags(){m_bWaterFlagsValid=false;}
  void updateWaterFlags()const;
  void updateYield(){updateWaterFlags();}
- void place(int id){imp=id;refreshWaterworks();}
- void pillage(bool v){damaged=v;refreshWaterworks();}
+ void place(int id){imp=id;++sm_riverRevision;refreshWaterworks();}
+ void pillage(bool v){damaged=v;++sm_riverRevision;refreshWaterworks();}
 };
 map<pair<int,int>,CvPlot> grid;
 CvPlot& at(int x,int y=0){auto& p=grid[{x,y}];p.x=x;p.y=y;return p;}
@@ -66,11 +91,54 @@ CvPlot* plotDirection(int x,int y,int d){
  auto it=grid.find({x+dx[d],y+dy[d]});return it==grid.end()?nullptr:&it->second;
 }
 """
+source += plot[plot.index('bool CvPlot::isGreatRiverSeaway('):plot.index('bool CvPlot::isGreatRiverPortBank(')]
 source += plot[plot.index('// Waterworks roles'):plot.index('bool CvPlot::isFreshWater(bool')]
 source += plot[plot.index('void CvPlot::updateWaterFlags() const'):plot.index('m_bIsAdjacentToWater = bAdjacentToWater;')]
 source += r"""
 }
 int main(){
+ for(int d=0;d<6;++d){
+  grid.clear();
+  for(int x=-3;x<=3;x++)for(int y=-3;y<=3;y++)at(x,y);
+  auto& c=at(0);
+  assert(!CanalSiteValid(c));
+  auto& inlet=*CanalNeighbor(c,d);
+  auto& out=*CanalNeighbor(c,(d+3)%6);
+  auto& side=*CanalNeighbor(c,(d+1)%6);
+  inlet.ocean=true;
+  assert(CanalSiteValid(c));c.place(9);assert(!c.canalOpen());
+  out.ocean=true;side.lake=true;c.refreshWaterworks();
+  assert(c.canalOpen() && !c.canalFresh() && !c.canalEdge(side));
+  assert(inlet.canalEdge(c) && c.canalEdge(out));
+  out.ocean=false;out.river=true;c.refreshWaterworks();
+  assert(c.canalFresh() && !c.waterworkSupplied() && out.isGreatRiverSeaway());
+  assert(!WaterSiteValid(*CanalNeighbor(c,(d+4)%6),2));
+  c.pillage(true);assert(!c.canalOpen() && !inlet.canalEdge(c) && !out.isGreatRiverSeaway());
+  assert(c.canalEdge(inlet,&c));c.pillage(false);assert(c.canalFresh() && out.isGreatRiverSeaway());
+  c.imp=-1;side.lake=false;inlet.ocean=false;inlet.progress=2;side.imp=9;
+  assert(!CanalSiteValid(c));
+  side.imp=-1;out.river=false;out.imp=9;
+  CanalNeighbor(inlet,d)->ocean=true;
+  assert(CanalSiteValid(c));
+  auto& third=*CanalNeighbor(c,(d+2)%6);
+  third.imp=9;assert(!CanalSiteValid(c));
+  third.imp=-1;out.imp=-1;third.imp=9;
+  assert(CanalSiteValid(c));
+ }
+ grid.clear();
+ at(-2).ocean=true;at(2).ocean=true;at(-1).imp=9;at(1).imp=9;at(0,1).river=true;at(0).place(9);
+ assert(!at(0).canalFresh() && !at(0,1).isGreatRiverSeaway());
+ grid.clear();
+ at(-1).lake=true;at(500).ocean=true;
+ for(int i=0;i<500;i++)at(i).imp=9;
+ assert(at(499).canalFresh() && at(0).canalOpen());
+ assert(at(255).canalEdge(at(256)));
+ at(250).pillage(true);
+ assert(!at(0).canalOpen() && !at(499).canalFresh());
+ assert(!at(-1).canalEdge(at(0)) && at(249).canalEdge(at(250),&at(240)));
+ at(250).pillage(false);assert(at(499).canalFresh());
+ at(250).place(-1);assert(!at(0).canalOpen() && !at(499).canalOpen());
+ grid.clear();
  for(int x=-3;x<=8;x++)for(int y=-3;y<=3;y++)at(x,y);
  auto& w=at(0);w.river=true;
  assert(WaterSiteValid(w,1));assert(!WaterSiteValid(at(1),2));
@@ -117,6 +185,6 @@ with TemporaryDirectory() as folder:
     cpp = Path(folder)/'water.cpp'
     exe = cpp.with_suffix('.exe')
     cpp.write_text(source, encoding='utf8')
-    subprocess.run(['g++','-std=c++17','-O1',str(cpp),'-o',str(exe)],check=True)
+    subprocess.run(['g++','-I.','-std=c++17','-O1',str(cpp),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
-print('Waterworks placement, triangle rotations, supply, fallback, adjacency and 500 tiles passed')
+print('Canal ports, freshwater, evacuation, waterworks placement, triangle rotations, supply, fallback, adjacency and 500 tiles passed')

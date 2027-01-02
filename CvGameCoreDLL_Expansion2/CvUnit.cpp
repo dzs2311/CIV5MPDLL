@@ -3896,7 +3896,7 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 	switch(eDomain)
 	{
 	case DOMAIN_SEA:
-		if(!enterPlot.isWater() && !enterPlot.isBigRiver() && !canMoveAllTerrain())
+		if(!enterPlot.isWater() && !enterPlot.isBigRiver() && !enterPlot.canalOpen() && !(enterPlot.isCanal() && plot() && plot()->isCanal()) && !canMoveAllTerrain())
 		{
 #if defined(MOD_GLOBAL_PASSABLE_FORTS)
 			bool bCanEnter = (enterPlot.isFriendlyCityOrPassableImprovement(*this, true) && (MOD_GLOBAL_PASSABLE_FORTS_ANY || enterPlot.isCoastalLand() || plot()->isLake()));
@@ -4169,6 +4169,9 @@ bool CvUnit::willRevealByMove(const CvPlot& plot) const
 //	--------------------------------------------------------------------------------
 bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 {
+	if(getDomainType()==DOMAIN_SEA && this->plot() && (plot.isCanal() || this->plot()->isCanal()) &&
+		this->plot()->isAdjacent(&plot) && !this->plot()->canalEdge(plot,this->plot())) return false;
+
 	VALIDATE_OBJECT
 	TeamTypes ePlotTeam;
 

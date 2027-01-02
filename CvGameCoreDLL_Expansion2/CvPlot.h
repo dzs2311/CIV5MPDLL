@@ -463,7 +463,7 @@ public:
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 	bool isTerraFirma(const CvUnit* pUnit)     const
 	{
-		bool bTerraFirma = !isWater() && !(pUnit->getDomainType() == DOMAIN_SEA && isGreatRiverWater());
+		bool bTerraFirma = !isWater() && !(pUnit->getDomainType() == DOMAIN_SEA && (isGreatRiverWater() || isCanal()));
 		
 		if (pUnit->getDomainType() == DOMAIN_LAND) {
 #if defined(MOD_PROMOTIONS_CROSS_ICE)
@@ -538,6 +538,11 @@ public:
 	bool flowsInto(const CvPlot& other) const;
 	bool isGreatRiverBank() const;
 	bool waterworkSupplied() const;
+	bool isCanal() const;
+	bool canalOpen() const;
+	bool canalFresh() const;
+	void resolveCanal() const;
+	bool canalEdge(const CvPlot& to, const CvPlot* origin = NULL) const;
 	void refreshWaterworks();
 	int waterworksBonus(ImprovementTypes imp, YieldTypes yield, PlayerTypes player, bool city) const;
 	bool isGreatRiverSeaway(int minSize = -1) const;
@@ -1163,6 +1168,8 @@ protected:
 	mutable int m_riverSeaSize;
 	mutable int m_riverOutletPlot;
 	mutable int m_riverBank;
+	mutable unsigned m_canalStatus:3;
+	mutable unsigned m_canalPorts:6;
 	mutable bool m_waterSupplyKnown:1;
 	mutable bool m_waterSupplied:1;
 	mutable unsigned m_adjacentWaterworks:2;

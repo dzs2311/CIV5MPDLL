@@ -1253,6 +1253,10 @@ void CvBuilderTaskingAI::AddImprovingPlotsDirectives(CvUnit* pUnit, CvPlot* pPlo
 
 		CvImprovementEntry* pImprovement = GC.getImprovementInfo(eImprovement);
 
+		// Navigation canals require a complete route plan, never a local gold score.
+		if ((pImprovement && pImprovement->GetRiverWaterwork()==4 && !pPlot->isCanal()) ||
+			(pPlot->isCanal() && eImprovement!=pPlot->getImprovementType())) continue;
+
 		// if this improvement has a defense modifier, ignore it for now
 		//if(pImprovement->GetDefenseModifier() > 0)
 		//{

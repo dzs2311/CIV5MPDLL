@@ -144,7 +144,7 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 	const bool bFromRoute = pFromPlot->isGreatRiverWater() ? eFromRoute != NO_ROUTE : pFromPlot->isValidRoute(pUnit);
 	const bool bToRoute = pToPlot->isGreatRiverWater() ? eToRoute != NO_ROUTE : pToPlot->isValidRoute(pUnit);
 	// A bridge carries traffic over the water. Its road must not speed up ships.
-	const bool riverShip = pUnit->getDomainType() == DOMAIN_SEA && (pFromPlot->isGreatRiverWater() || pToPlot->isGreatRiverWater());
+	const bool riverShip = pUnit->getDomainType() == DOMAIN_SEA && (pFromPlot->isCanal() || pFromPlot->isGreatRiverWater() || pToPlot->isGreatRiverWater());
 	if(!riverShip && bFromRoute && bToRoute && ((kUnitTeam.isBridgeBuilding() || !(pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot))))))
 	{
 		CvRouteInfo* pFromRouteInfo = GC.getRouteInfo(eFromRoute);
@@ -364,6 +364,8 @@ bool CvUnitMovement::ConsumesAllMoves(const CvUnit* pUnit, const CvPlot* pFromPl
 //	---------------------------------------------------------------------------
 bool CvUnitMovement::CostsOnlyOne(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot)
 {
+	if(pUnit->getDomainType()==DOMAIN_SEA && pToPlot->isCanal()) return true;
+
 	if(!pToPlot->isValidDomainForAction(*pUnit))
 	{
 		// If we are a land unit that can embark, then do further tests.
