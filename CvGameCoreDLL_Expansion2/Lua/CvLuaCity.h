@@ -465,6 +465,7 @@ protected:
 
 	static int lGetBaseYieldRateModifier(lua_State* L);
 	static int lGetYieldRate(lua_State* L);
+	static int lGetRiverTradeGold(lua_State* L);
 	static int lGetYieldRateTimes100(lua_State* L);
 	static int lGetYieldRateModifier(lua_State* L);
 

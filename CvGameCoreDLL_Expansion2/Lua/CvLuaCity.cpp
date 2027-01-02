@@ -599,6 +599,7 @@ void CvLuaCity::PushMethods(lua_State* L, int t)
 
 	Method(GetBaseYieldRateModifier);
 	Method(GetYieldRate);
+	Method(GetRiverTradeGold);
 	Method(GetYieldRateTimes100);
 	Method(GetYieldRateModifier);
 
@@ -4266,6 +4267,11 @@ int CvLuaCity::lGetYieldRate(lua_State* L)
 }
 //------------------------------------------------------------------------------
 //int getYieldRateTimes100(YieldTypes eIndex);
+int CvLuaCity::lGetRiverTradeGold(lua_State* L)
+{
+	return BasicLuaMethod(L, &CvCity::GetRiverTradeGold);
+}
+
 int CvLuaCity::lGetYieldRateTimes100(lua_State* L)
 {
 	CvCity* pkCity = GetInstance(L);

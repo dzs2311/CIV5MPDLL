@@ -3315,9 +3315,44 @@ void CvPlayerTrade::UpdateTradeConnectionValues (void)
 }
 
 //	--------------------------------------------------------------------------------
+// Flat origin-city income, independent of route modifiers. Count live
+// routes rather than awarding gold when a route is created or previewed.
+int CvCity::GetRiverTradeGold() const
+{
+	if (!GC.getGame().isOption("GAMEOPTION_SP_GREAT_RIVER")) return 0;
+	const BuildingClassTypes canal = (BuildingClassTypes)GC.getInfoTypeForString("BUILDINGCLASS_INLAND_CANAL", true);
+	if (canal == NO_BUILDINGCLASS || !GetNumBuildingClassActive(canal)) return 0;
+
+	CvGameTrade* trade = GC.getGame().GetGameTrade();
+	int gold = 0;
+	for (uint i = 0; i < trade->m_aTradeConnections.size() && gold < 3; ++i)
+	{
+		const TradeConnection& route = trade->m_aTradeConnections[i];
+		if (route.m_eOriginOwner != getOwner() || route.m_iOriginX != getX() || route.m_iOriginY != getY()
+			|| route.m_eDomain != DOMAIN_SEA || route.m_eConnectionType != TRADE_CONNECTION_INTERNATIONAL
+			|| route.m_iCircuitsCompleted >= route.m_iCircuitsToComplete || trade->IsTradeRouteIndexEmpty(i))
+			continue;
+
+		const TradeConnectionPlotList& path = route.m_aPlotList;
+		const CvPlot* first = NULL;
+		for (uint j = 1; j + 1 < path.size(); ++j)
+		{
+			const CvPlot* tile = GC.getMap().plot(path[j].m_iX, path[j].m_iY);
+			if (!tile || (!tile->isGreatRiverWater() && !tile->canalOpen())) continue;
+			if (!first) first = tile;
+			else if (tile != first)
+			{
+				++gold;
+				break;
+			}
+		}
+	}
+	return gold;
+}
+
 int CvPlayerTrade::GetTradeValuesAtCityTimes100 (const CvCity *const pCity, YieldTypes eYield)
 {
-	int iResult = 0;
+	int iResult = eYield == YIELD_GOLD ? 100 * pCity->GetRiverTradeGold() : 0;
 	int iCityX = pCity->getX();
 	int iCityY = pCity->getY();
 
