@@ -660,6 +660,12 @@ private:
         if (!ship_fight_ || (pi != 0 && pi != 1) || f.flyer || parts_[pi].figureless) return false;
         return pi == 0 ? stockShip(pi, f) : mem(pi, f).domain == "Sea";
     }
+    // 6xxx (SP64 gap audit): the naval broadside turn is HasLeftRightAttack's. The EXE's Groups::Turn (0x6371d0)
+    // skips a figure whose member+0x4a is clear: it turns neither its heading nor its side A/B. What makes a Sea
+    // member stand rather than charge is its HasShortRangedAttack (all of the mod's combat-capable Sea rows have it,
+    // and 0x63cafc..0x63cb14 sets figure+0x98 bit 8 for a short/long-ranged member or an air side), not its domain:
+    // the no-approach and ship-advance rules stay every Sea member's, and the flag only decides the quarter turn.
+    bool broadsideShip(int pi, const Fig& f) const { return shipSide(pi, f) && mem(pi, f).left_right; }
     bool shipAdvance(int pi, int fi, double t);   // 0987 (2): the run into the plot of the attacker's advance
     bool advanceStay(int pi, int fi, double t);   // 5088 F5: a rider stays at a slot after a kill
     bool stay_set_ = false;                       // 5088 F5: the survivors' slots are given out (once)
@@ -844,9 +850,14 @@ CombatStatus Sim::setup(const CombatUnitFigures& a, const CombatUnitFigures& d,
             }
             P.placed = true;
         }
-        for (auto& m : u.members)
+        for (auto& m : u.members) {
+            // 6xxx: a ranged member by its table flag (HasShortRangedAttack / HasLongRangedAttack) is the EXE's bit 0x100
+            // and its part can answer; a member whose weapons have no Index 0 row (ATGM_VEHICLE, NUCLEAR_ARTILLERY,
+            // REITER) or whose only Index 0 row is not a projectile would otherwise lose the answer [C 0x63cafc..0x63cb14]
+            if (m.ranged) P.can_answer = true;
             for (auto& w : m.weapons)
                 if (w.projectile && !w.vs_city) P.can_answer = true;
+        }
         if (P.air) P.can_answer = true;   // 4777 [C 13.3]: +0x2D3E is set for an air side too
         // Deaths [C 13.4]: figures x damage percent / 100 (the 0x4B4B80 rule, units::livingFigures), minus those out.
         uint32_t living = 0;
@@ -1508,8 +1519,13 @@ bool Sim::turnFirst(int pi, int fi, double t) {
     if (P.role != Role::Attacker && P.role != Role::Defender) return false;
     const CombatMemberArt& m = mem(pi, f);
     const bool ranged = (in_.flags & kCombatRanged) != 0 || parts_[0].city;
-    const bool ship = P.role == Role::Attacker && m.domain == "Sea" && !p_.ships_approach;
-    const bool broadside = shipSide(pi, f);   // 0987: stock's phase 2 turns both ships broadside
+    // 0987: stock's phase 2 turns both ships; 6xxx: only a member with HasLeftRightAttack takes the quarter turn off
+    // the target (0x6371d0). The other ships of a stock naval melee take the same phase as an ordinary face-target
+    // turn to 0 degrees: the EXE puts both groups into 0xF (0x640f70 choice 2), so an unflagged ship must not skip
+    // the phase and strike early. keep_yaw stays the broadside's only.
+    const bool knobShip = P.role == Role::Attacker && m.domain == "Sea" && !p_.ships_approach;
+    const bool ship = shipSide(pi, f) || knobShip;
+    const bool broadside = broadsideShip(pi, f);
     if (!ranged && !ship && !broadside) return false;
     const Part& O = parts_[P.role == Role::Attacker ? 1 : 0];
     if (!O.placed) return false;
@@ -1533,7 +1549,8 @@ bool Sim::turnFirst(int pi, int fi, double t) {
         want = std::fabs(l) <= std::fabs(r) ? want + kQuarter : want - kQuarter;
     }
     const float off = std::remainder(want - P.unit->facing_yaw, kTwoPi);
-    if (!broadside && !(std::fabs(off) > p_.turn_threshold)) return false;   // 0987: a ship turns even on its heading
+    // 0987: a ship turns even on its heading; 6xxx: an unflagged ship faces its target (offset 0) the same way
+    if (!broadside && !ship && !(std::fabs(off) > p_.turn_threshold)) return false;
     if (!has(m, "Run") || !timing(pi, f, 1400).found) return false;   // no run clip: no turn (no hold through it)
     // M5 [C]: TurnRateMin + (TurnRateMax - TurnRateMin) x a fraction turns per second; the fraction 0.5 [I]
     const double rate = m.motion.turn_rate_min + 0.5 * (std::max(m.motion.turn_rate_max, m.motion.turn_rate_min) -

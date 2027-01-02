@@ -1664,6 +1664,14 @@ AnimStatus Controller::combatFigures(int32_t player, int32_t id, const CombatArt
             m.enable = row->second.enable;
             m.rush = row->second.rush;
             m.last_to_die = row->second.last_to_die;
+            m.ranged = row->second.ranged;
+            m.left_right = row->second.left_right;
+            m.stationary_melee = row->second.stationary_melee;
+            m.stationary_ranged = row->second.stationary_ranged;
+            m.independent_weapon_facing = row->second.independent_weapon_facing;
+            m.reface_after_combat = row->second.reface_after_combat;
+            m.opponent_tracking = row->second.opponent_tracking;
+            m.only_turn_in_movement = row->second.only_turn_in_movement;
             m.weapons = row->second.weapons;
             m.motion = row->second.motion;   // 4776: the member's motion columns
         }

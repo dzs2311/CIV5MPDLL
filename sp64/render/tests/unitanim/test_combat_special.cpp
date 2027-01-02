@@ -92,6 +92,7 @@ CombatMemberArt ship(const std::string& name, int anti_air) {
     m.domain = "Sea";
     m.enable = words(kShip);
     m.anti_air = anti_air;
+    m.left_right = true;   // 6xxx: the ships these cases model have HasLeftRightAttack (the DB's DESTROYER/FRIGATE/...)
     CombatWeapon gun;
     gun.projectile = true;
     gun.effect = "TEST_SHELL_IMPACT";
@@ -2873,6 +2874,80 @@ C5R_TEST(a_answering_attacker_strikes_from_where_it_stands_and_type_4_defenders_
         onNoReach.melee_reach = offNoReach.melee_reach = false;
         CHECK(sameResult(choreograph(in, A, D, clips, onNoReach), choreograph(in, A, D, clips, offNoReach)));
     }
+}
+
+// 6xxx (SP64 gap audit): HasLeftRightAttack gates the naval broadside turn. A Sea member without it (the current mod
+// DB's submarines and several modern/custom ships have the column empty or 0) still stands and strikes from where it
+// is, and takes the phase-2 turn of a stock naval melee, but it turns to FACE its target (0 degrees off it) instead of
+// swinging a quarter turn; neither does an unflagged defender. The flagged case is p8 above, which keeps its
+// broadside turns. (FightMotion poses a standing figure at the target, so "faces", not "keeps its pre-fight heading".)
+C5R_TEST(p8c_a_ship_without_left_right_attack_faces_its_target_without_the_quarter_turn) {
+    Clips clips;
+    clips.t[1440] = Clips::timing(0.6f, {});
+    const CombatParams p;
+    CombatMemberArt boat = ship("MISSILE_BOAT", -1);
+    boat.left_right = false;
+    CombatMemberArt guard = ship("FRIGATE", -1);
+    guard.left_right = false;
+    auto A = placed(unit(0, 1, {boat}), 0, 0);
+    auto D = placed(unit(63, 2, {guard}), 64, 0);
+    A.has_facing = D.has_facing = true;
+    A.facing_yaw = yawFacing(64, 20);    // off the target: the unflagged turn ends on the bearing, not 90 degrees off it
+    D.facing_yaw = yawFacing(-64, 20);
+    CombatInput in = record(5, 100, kCombatDefenderRetaliates | kCombatAttackerAdvances);
+    in.has_attacker_end_home = true;
+    in.attacker_end_x = 64;
+    in.attacker_end_y = 0;
+    const CombatResult r = choreograph(in, A, D, clips, p);
+    CHECK(r.status.ok() && !r.at_limit);
+    // no broadside (keep_yaw) turn on either side; the turn that happens ends facing the target, not a quarter off it
+    const FigureMove* aturn = nullptr;
+    const FigureMove* dturn = nullptr;
+    for (const FigureMove& mv : r.moves) {
+        if (mv.turn && mv.keep_yaw)
+            c5r::test::fail(__FILE__, __LINE__, std::string("a ship without HasLeftRightAttack turned broadside"));
+        if (mv.player == 0 && mv.turn && !aturn) aturn = &mv;
+        if (mv.player == 63 && mv.turn && !dturn) dturn = &mv;
+        if (mv.player == 63 && !mv.turn)
+            c5r::test::fail(__FILE__, __LINE__, std::string("the unflagged defender moved"));
+    }
+    const float kTwoPi = 6.2831853f;
+    CHECK(aturn && dturn);
+    CHECK(aturn && std::fabs(std::remainder(aturn->yaw1 - yawFacing(64, 0), kTwoPi)) < 1e-4f);
+    CHECK(dturn && std::fabs(std::remainder(dturn->yaw1 - yawFacing(-64, 0), kTwoPi)) < 1e-4f);
+    CHECK(aturn && aturn->x0 == aturn->x1 && aturn->y0 == aturn->y1);   // a turn in place
+    // it still strikes from where it stands (no approach, no charge)
+    CHECK_EQ(countSteps(r, 0, FigState::Approach), 0u);
+    CHECK_EQ(countSteps(r, 0, FigState::Charge), 0u);
+    CHECK(countSteps(r, 0, FigState::Strike) > 0u);
+    CHECK_EQ(countSteps(r, 63, FigState::Approach), 0u);
+    CHECK_EQ(countSteps(r, 63, FigState::Charge), 0u);
+    CHECK(countSteps(r, 63, FigState::Strike) > 0u);
+}
+
+// 6xxx (SP64 gap audit): a member marked HasShortRangedAttack / HasLongRangedAttack can answer even when its table rows
+// give it no Index 0 projectile (the DB's ATGM_VEHICLE has only Index 1, NUCLEAR_ARTILLERY and REITER no weapon rows
+// at all). The table flag itself must set Part::can_answer: the melee attacker then strikes from where it stands and
+// the defender steps in (type 4), instead of the attacker charging as a type-2 melee.
+C5R_TEST(p8d_a_ranged_member_without_a_projectile_weapon_still_answers) {
+    Clips clips;
+    clips.t[1440] = Clips::timing(0.6f, {});
+    CombatMemberArt gun = soldier("G", 2);
+    gun.ranged = true;   // its weapon has no projectile flag (as the DB's ATGM vehicle / rocket artillery)
+    const CombatInput in = record(0, 40, kCombatDefenderRetaliates);
+    const CombatResult r = choreograph(in, placed(unit(0, 1, {gun}), 0, 0),
+                                       placed(unit(63, 2, {soldier("W", 5)}), 64, 0), clips, CombatParams());
+    CHECK(r.status.ok() && !r.at_limit);
+    CHECK_EQ(countSteps(r, 0, FigState::Approach), 0u);
+    CHECK_EQ(countSteps(r, 0, FigState::Charge), 0u);
+    CHECK_EQ(countSteps(r, 63, FigState::Approach), 0u);
+    CHECK(countSteps(r, 63, FigState::Charge) > 0u);   // the type-4 defender runs to the attacker's reach
+    // the control: the same member without the flag is a type-2 melee attacker and charges
+    CombatMemberArt melee = soldier("G", 2);
+    const CombatResult c = choreograph(in, placed(unit(0, 1, {melee}), 0, 0),
+                                       placed(unit(63, 2, {soldier("W", 5)}), 64, 0), clips, CombatParams());
+    CHECK(c.status.ok() && !c.at_limit);
+    CHECK(countSteps(c, 0, FigState::Charge) > 0u || countSteps(c, 0, FigState::Approach) > 0u);
 }
 
 C5R_TEST_MAIN

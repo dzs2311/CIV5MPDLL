@@ -146,6 +146,19 @@ struct CombatMemberArt {
     bool rush = false;               // RushAttackFormation set (DefaultCavalry, ChariotElephant): approaches by run
                                      // charge (1120) and strikes with charge attack (1140) [I: 0321 5.5]
     bool last_to_die = false;        // LastToDie: its figure is the protected survivor first (0321 13.4)
+    bool ranged = false;             // HasShortRangedAttack or HasLongRangedAttack: a ranged member of the side (the EXE's
+                                     // figure+0x98 bit 8 / part+0x2D3E; Part::can_answer no longer rests on a weapon row alone)
+    // 6xxx (SP64): the remaining ArtDefine_UnitMemberCombats flags. left_right is consumed by the naval broadside
+    // turn (HasLeftRightAttack: the EXE's Groups::Turn, 0x6371d0, skips a figure whose member+0x4a is clear); the
+    // others are carried from the table so that a rule can use them without another pass through the database. They
+    // do not change the choreography yet: see sp64/docs/unit-combat-gap-audit.md.
+    bool left_right = false;         // HasLeftRightAttack
+    bool stationary_melee = false;   // HasStationaryMelee
+    bool stationary_ranged = false;  // HasStationaryRangedAttack
+    bool independent_weapon_facing = false;   // HasIndependentWeaponFacing
+    bool reface_after_combat = false;         // HasRefaceAfterCombat
+    bool opponent_tracking = false;           // HasOpponentTracking
+    bool only_turn_in_movement = false;       // OnlyTurnInMovementActions
     std::vector<CombatWeapon> weapons;   // Index order; the first is the one used (Vs_City for a city target)
     CombatMotion motion;             // 4776 (additive)
     // 4777 (additive): whether the member's machine takes the anti-air request 1130 (0321 13.5): 1 yes, 0 no (the
@@ -1534,6 +1547,15 @@ struct CombatArtRow {
     bool last_to_die = false;        // LastToDie = 1
     bool ranged = false;             // HasShortRangedAttack or HasLongRangedAttack = 1 (the weapon of Index 0 is a
                                      // projectile weapon) [I: the weapon record's kind 1 is not a column]
+    // 6xxx: the flags the loader used to leave unread. left_right gates the naval broadside turn; the rest are the
+    // ArtDefine_UnitMemberCombats values, read for the rules that still need evidence (SP64 gap audit).
+    bool left_right = false;         // HasLeftRightAttack
+    bool stationary_melee = false;   // HasStationaryMelee
+    bool stationary_ranged = false;  // HasStationaryRangedAttack
+    bool independent_weapon_facing = false;   // HasIndependentWeaponFacing
+    bool reface_after_combat = false;         // HasRefaceAfterCombat
+    bool opponent_tracking = false;           // HasOpponentTracking
+    bool only_turn_in_movement = false;       // OnlyTurnInMovementActions
     CombatMotion motion;             // 4776: MoveRadius, ShortMoveRadius, MoveRate, ShortMoveRate, TurnRateMin / Max,
                                      // ReformBeforeCombat with the EXE's defaults (CombatMotion); 4777: AttackAltitude
     bool collision = false;          // 4777: HasCollisionAttack (0321 5.3, M6): every weapon of the member is one-shot

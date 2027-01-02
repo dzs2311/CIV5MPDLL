@@ -124,6 +124,28 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
         m.turn_facing_rate_min = num(r[1], m.turn_facing_rate_min);
         m.turn_facing_rate_max = std::max(num(r[2], m.turn_facing_rate_max), m.turn_facing_rate_min);
     }
+    // 6xxx (SP64 gap audit): the remaining combats-table flags. A database without the columns (a hand-made test
+    // table, an older mod) keeps the defaults: false, which is also the EXE's construction value. The EXE reads them
+    // at 0x00500730 (HasLeftRightAttack..OnlyTurnInMovementActions); left_right is the one the choreography consumes
+    // here (the naval broadside turn, 0x006371d0).
+    rows.clear();
+    if (!db.rows("ArtDefine_UnitMemberCombats",
+                 {"UnitMemberType", "HasLeftRightAttack", "HasStationaryMelee", "HasStationaryRangedAttack",
+                  "HasIndependentWeaponFacing", "HasRefaceAfterCombat", "HasOpponentTracking",
+                  "OnlyTurnInMovementActions"},
+                 rows, &e))
+        rows.clear();
+    for (auto& r : rows) {
+        if (r.size() != 8 || r[0].null) continue;
+        CombatArtRow& row = out[r[0].text];
+        row.left_right = truthy(r[1]);
+        row.stationary_melee = truthy(r[2]);
+        row.stationary_ranged = truthy(r[3]);
+        row.independent_weapon_facing = truthy(r[4]);
+        row.reface_after_combat = truthy(r[5]);
+        row.opponent_tracking = truthy(r[6]);
+        row.only_turn_in_movement = truthy(r[7]);
+    }
     // 4777: the weapon columns the special cases read, by (member, Index)
     rows.clear();
     if (!db.rows("ArtDefine_UnitMemberCombatWeapons",

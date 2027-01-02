@@ -1,0 +1,352 @@
+# SP64 单位战斗绘制缺口审计
+
+审计日期：2027-01-02（Asia/Shanghai）。对照：`sp64/docs/combat-parity-handoff.md`、当前工作区与
+`ArtDefine_UnitMemberCombats` 实际数据、原版 `CivilizationV_DX11.exe`（SHA256 `A7B4F520...`）及反编译仓库
+`D:\Civ5Projects\projects\civ5-decomp`。
+
+本文件记录**这轮审计的结论**：哪些已经修了、哪些还没修、每条判断的原版代码证据。工作底稿（数据库事实、
+反汇编摘录、构建与测试日志、三份专题报告）在 `BuildTemp/audit/`，该目录被 git 忽略；施工时请以本文件为入口。
+
+---
+
+## 0. 结论摘要
+
+### 已修（本轮，未部署）
+
+1. **`HasLeftRightAttack` 接入并门控舰船横转**：此前 VP64 0.1b10 移植把所有 `Domain="Sea"` 的成员都当成
+   侧舷开火舰；当前数据库有 **25 个 Sea 成员没有这个标志**（12 个 0 + 13 个 NULL），其中 **21 个可参战**：
+   9 艘潜艇（含核潜艇、U 艇、SSGN、水下航母等）和 12 艘现代/自定义水面舰（`MODERNDESTROYER`、
+   `MISSILECRUISER`、`SP_052D`、`SPGR_MISSILE_BOAT`、`SPGR_NM02`、`SPUE_ABSALON`、`SPUE_SUPER_055_WARSHIP` 等）。
+   原版 `Groups::Turn`（`0x6371d0`）只对 `member+0x4a`（`HasLeftRightAttack`）置位的图旋转 90°；未置位者
+   保持 0° 偏移（朝向目标）。现在只有带标志的船横转，不带标志的船按普通"面向目标"转向并走完第二阶段、不会
+   提前开火。
+2. **`HasShortRangedAttack` / `HasLongRangedAttack` 直接参与 `Part::can_answer`**：此前只靠"是否有
+   projectile 武器"推断。`ATGM_VEHICLE`（只有 Index 1 武器）、`NUCLEAR_ARTILLERY`、`REITER`（无武器行）
+   在原版属于远程标志、SP64 却判成近战；现在按表标志计入。
+3. **把交接表里剩余 7 个标志读入** `CombatArtRow` / `CombatMemberArt`：`HasLeftRightAttack`、
+   `HasStationaryMelee`、`HasStationaryRangedAttack`、`HasIndependentWeaponFacing`、`HasRefaceAfterCombat`、
+   `HasOpponentTracking`、`OnlyTurnInMovementActions`。表缺列时保持 `false`，不破坏旧模组/手写测试表。
+   目前只有 `left_right` 改变动作，其余为后续规则提供数据。
+
+### 仍需修（按优先级）
+
+| 优先级 | 缺口 | 影响 |
+|---|---|---|
+| **P1** | `HasRefaceAfterCombat` 读到了但没有消费；SP64 仍然对所有人统一转向 | 150 行为 0 的单位（坦克、现代装甲、机动 SAM/ATGM、反坦克步兵，以及全部舰船/飞机）战后会被强制转向；原版按住处朝向保留。**这是真实且可见的差异**。详见 §4.1 |
+| **P1** | `RangedAttackRadius` 未读取 | 原版战斗动画用它（状态 5 的重新索敌半径，`SetItemState`/`Continue`），不是纯 AI 数据；默认 `3×AttackRadius`，另有 9 行显式 72/265。SP64 目前完全没有这个半径。详见 §4.2 |
+| **P1** | 武器表按 `(member, Index)` 存，丢弃 `SubIndex`/`ID` | 28 组同 Index 双行被折叠成最后一行：空战/直升机拿到炸弹行（`VisKill 25/50`、`EXPLOSIVE` 音效、`IsDropped=1`）而不是机枪（`1/1`、`BULLETHC`）；`MECH`/`SPMECH` 的 `VisKill 5/12` 变 0。详见 §4.3 |
+| **P2** | `HasIndependentWeaponFacing` 没有对应"武器/上身瞄准"通道 | 原版状态 10 坦克车体不转、只有瞄准通道跟踪目标；SP64 没有单独的 weapon yaw，当前数据下保持 data-only 即可。详见 §4.4 |
+| **P2** | `HasOpponentTracking` 未消费 | 原版只在**对手编队含 Sea 成员**的 look 状态下生效；7 行中 6 行是陆战防空/机枪，普通陆战不触发；SP64 站立时默认朝目标已近似。详见 §4.5 |
+| **P2** | `HasStationaryMelee` 未消费（但**不需要**新规则） | 131 行中 92 行同时有短/远程标志（含坦克、火炮、防空、机枪、机械化/反坦克步兵），冗余；其余 39 行是纯近战骑乘，仍会被整队置 0xC 冲锋。**不要**把它折进 `can_answer`，也不要映射成"原地攻击"。详见 §4.6 |
+| **P2** | `OnlyTurnInMovementActions` 未消费 | 63 行；39 行 rush 骑乘已由 `rider_run_stand` / `rider_stand_by_turn` 覆盖；其余 24 行（Cavalry、Cossack、Hussar、Camel Archer、Keshik、Bombard 等）未覆盖，但 SP64 移动即朝行进方向，暂无可见差异。详见 §4.7 |
+| **P2** | 鱼雷/特效剩余核对 | 子特效 `0.14`、`HitEffectScale→成员倍率`、`ProjectileSpeed=2.0` 默认都已落实；剩 `figureScale` 在 art/member 未知时回退 1.0（`heldScaleUnknown`/`artFails`）与 held→flight 的 Start 交接，需实机/日志确认 |
+| **P2** | 空袭 `kCombatAirSweep` 未消费；城市齐射 0.5/0.1/0.6 仍是推定；陆战进占/俘获由 DLL 处理 | 见 §4.8、§4.9；需要实机对照 |
+
+---
+
+## 1. 当前状态与验证
+
+- 工作区 HEAD：`e9c78b50`（渲染内容与 `dc061404` 相同；移植提交 `95c53c78`，子特效修复 `6650b2bd`）。
+- 本轮未提交改动：`sp64/render/include/c5r/unitanim/combat.h`、`sp64/render/src/unitanim/{combat,combat_tables,controller}.cpp`、
+  `sp64/render/tests/unitanim/{test_combat_controller,test_combat_special}.cpp`，新增
+  `sp64/render/tests/unitanim/test_combat_flags.cpp`。
+- 构建：干净构建在 `BuildTemp/audit-build`（Ninja + clang-cl 19.1.7 + lld-link，Release `/W4 /WX`）**通过，0 警告**。
+  命令：`C5_EXE_TABLES=D:\Civ5Projects\SP\MPDLL\exe-tables`，PATH 加 VS2022 的 CMake/Ninja 与 `C:\Program Files\LLVM\bin`，
+  `python -I sp64\render\build.py --build-dir D:/Civ5Projects/SP/MPDLL/BuildTemp/audit-build --config Release`。
+- 测试（本轮改动后重跑）：**42 个测试程序全部通过**；**388 个 run case + 8,399 条 trigger_record 检查，0 失败**
+  （`BuildTemp/audit/test-results-after-fix.tsv`）。基线（改动前）为 41 个程序、384 case，全过。
+  新增/扩展：`test_combat_flags`（2 项加载/缺列回退）、`p8c`（未设舷舰 face-target）、`p8d`（无 projectile 武器的
+  远程成员仍能 answer）、controller 的 7 个标志透传断言。
+- 已安装的 `server.exe`（`MODS\(1) CIV5MPDLL (v 72)\DLL\SP64\server.exe`，MD5 `F7D485ED32E57A1082043358A57502EC`）
+  是 15:03 的 `guard-server` 构建，**包含已提交的 unitanim 移植（95c53c78），不包含本轮未提交改动**；
+  本轮未重新部署，避免与并行的大河改动/安装流程冲突。游戏/服务器当前未运行。
+
+---
+
+## 2. 本轮改动说明
+
+### 2.1 表读取（`combat_tables.cpp` / `combat.h` / `controller.cpp`）
+
+- 新增一次独立查询读取上述 7 个标志；列缺失时静默回退默认值，不影响既有列。
+- `CombatArtRow` 与 `CombatMemberArt` 各加 7 个 `bool`；`CombatMemberArt` 另加 `ranged`（短/远程标志），
+  在 `Controller::combatFigures()` 里逐一透传。
+- 这样后续规则（reface、RangedAttackRadius、瞄准通道）可以直接消费，不必再查库。
+
+### 2.2 `HasLeftRightAttack` 门控（`combat.cpp`）
+
+- 新增 `broadsideShip(pi, f) = shipSide(pi, f) && mem(pi,f).left_right`：
+  - **只门控**四分之一转向、`keep_yaw`、按角度计时的 `0xF` 阶段；
+  - `stockShip`/`shipSide` 的"不接敌、不冲、进占终点"行为保留给所有 Sea 成员（当前 DB 中所有可战 Sea
+    成员都有 `HasShortRangedAttack=1`，故原版的 stay 位 `0x100` 仍然成立；这不是由 `Domain` 本身推出的，
+    若将来有既无短/远程又无原地近战的 Sea 行，需要重新核对）。
+- 未设舷的舰船在海军近战里**不再直接 `Look→Ready`**，而是像原版一样进入第二阶段：做一个朝向目标的
+  `0xF` 转向（0° 偏移，`keep_yaw=false`），然后走 `1440` 停步与 `1600` 入场。这样混合编队（带舷 + 不带舷）
+  不会让未设舷舰提前开火。`ships_approach=false` 的旧旋钮分支已恢复（`knobShip`），避免旋钮行为回退。
+- 注意：`FightMotion::pose` 对站立图本来就朝目标/对手中心，所以"不横转"不等于"保持战前朝向"；测试按
+  "面向目标且无 90° 横转"断言（`p8c`），避免旧的错误措辞。
+
+### 2.3 `can_answer` 改用表标志（`combat.cpp`）
+
+- 在成员循环里 `if (m.ranged) P.can_answer = true;`，同时保留 projectile 武器推断（兼容手写表/其它数据）。
+- 影响 `type2_` / `answer4_` / `holds()` / `owed`：ATGM_VEHICLE、NUCLEAR_ARTILLERY、REITER 这类"有远程标志
+  但没有 Index 0 projectile"的成员现在按原版归为可应答侧；测试 `p8d` 覆盖"有 ranged 无 projectile"的
+  攻击方原地开火、防守方按 type 4 上步，并用去掉标志的对照组确认其会重新变成 type 2 冲锋。
+- **不**把 `HasStationaryMelee` 并入 `can_answer`：39 行纯近战骑乘只有 `+0x4b`，折进去会把骑兵从冲锋改成
+  原地，和原版整队 `0xC` 的实测相反。
+
+---
+
+## 3. 字段覆盖总表（`ArtDefine_UnitMemberCombats`，36 列 / 501 行）
+
+完整逐列说明见 `BuildTemp/audit/port-gaps.md` §1；这里只列有结论的项。
+
+| 字段 | 当前数据 | 本轮/现状 | 结论 |
+|---|---|---|---|
+| HasShortRangedAttack / HasLongRangedAttack | 259 / 89 行为 1 | 读取 → `ranged`、武器 projectile、`can_answer` | 本轮修正 `can_answer` 仅靠武器的偏差 |
+| **HasLeftRightAttack** | 78=1；Sea 75=1 / 12=0 / 13=NULL | **本轮读取并消费**（横转门控） | 已修 |
+| **HasStationaryMelee** | 131=1（92 行同时短/远程；39 行纯 near/骑乘） | 本轮读取，data-only | 当前数据无行为缺口；见 §4.6 |
+| **HasStationaryRangedAttack** | 0 | 读取，data-only | 无数据；仅影响瞄准分支 |
+| **HasIndependentWeaponFacing** | 101=1（Sea 76 行，含全部 75 个带舷行） | 读取，data-only | 武器/上身瞄准门，不是横转门；见 §4.4 |
+| **HasRefaceAfterCombat** | 351=1 / 150=0（Sea 3/100，Air 1/29，Hover 7/10，land 340/362） | 读取，**未消费** | **P1 真实缺口**；见 §4.1 |
+| **HasOpponentTracking** | 7=1（6 行陆战防空/机枪 + `SPGR_NM02`） | 读取，未消费 | 仅对 Sea 对手生效；见 §4.5 |
+| **OnlyTurnInMovementActions** | 63=1（39 rush + 24 非 rush） | 读取，未消费 | rush 已覆盖；见 §4.7 |
+| RangedAttackRadius | 9 行显式（72/265），其余默认 `3×AttackRadius` | **未读取** | **P1 真实缺口**；见 §4.2 |
+| AttackRadius | 28 行（全 Air 45/64/135） | 读取 → `melee_reach` | 近战 reach 正确；空战不使用 |
+| MoveRadius / ShortMoveRadius / MoveRate / ShortMoveRate / TurnRateMin/Max / ReformBeforeCombat | 有值 | 读取 | 移植已用；TurnRateMin/Max 用于战斗转向 |
+| TurnFacingRateMin/Max | 63 行 15/20 | 读取 | **战斗代码不读**；SP64 用于行走 yaw；无战斗缺口 |
+| ChargeRadius | 0 显式（默认 9） | 未读取 | 全 EXE 无读者，死数据 |
+| RollRate* / LOSRadiusScale / AltitudeDecelerationDistance | 全 0 | 未读取 | 无数据 |
+| PitchRate* | 1/1 | 未读取 | 可忽略 |
+| TargetRadius / TargetHeight | 3 / 199 | server 的 `srv_fight_geometry` 读取 | 命中几何已用 |
+| DisableActions | 383 全空串 | 未读取 | 无影响 |
+| LastToDie / RushAttackFormation / HasCollisionAttack / AttackAltitude | 有值 | 读取 | 移植已用 |
+
+武器表另见 §4.3（`SubIndex`/`ID` 丢失）；`ProjectileChildEffectScale=0.14`、`HitEffectScale→成员倍率`、
+`ProjectileSpeed` 默认 2.0 已在 `6650b2bd` 及 effects 路径落实。
+
+---
+
+## 4. 仍需修的项（证据与建议）
+
+### 4.1 P1：`HasRefaceAfterCombat`（战后朝向 / 归位排列方向）
+
+**原版证据**（详见 `BuildTemp/audit/flags-reface-range.md` §2）：
+
+- `0x63d3a0`（`FUN_0063d2d0` / `StartAll`）与 `0x6418cc`、`0x641a7f`（`FUN_006417e0` / `Prepare`，
+  由 `Battle::Step` 在战斗结束时 `0x643a4d` 调用）两处读取 `Kind+0x4f`。
+- 每个幸存者战后朝向：`Prepare` 在**自身** `Kind+0x4f` 置位时把朝向设为 `atan2(front)+π/2`；否则保持已有朝向
+  （`0x10` 标志/进占特例强制）。
+- 归位槽方向：`StartAll` 仅当编队 `member[0]` 的 `+0x4f` 置位时沿 `group.m_kFront`（对手方向）排槽；
+  否则沿编队当前 `m_fAngle`。
+- 进占情形（`bAll` / 0x10 标志）两者都强制朝对手方向。
+- 当前 DB：**351 行 = 1，150 行 = 0**（按域：Sea 3/100、Air 1/29、Hover 7/10、land 340/362 为 1/总数）。
+  0 的行覆盖绝大多数舰船与飞机（Sea 97/100、Air 28/29），以及坦克/现代装甲、机动 SAM/ATGM/反坦克步兵等陆战单位。
+
+**SP64 现状**：`reface_after_combat` 读进 `CombatMemberArt` 后无人读取；`homeTurn()`、`homeTable()`、
+`motion.cpp` 的 `Reface` 目标统一按"面向对手/转向后的槽位"处理。结果是 150 行 reface=0 的单位（典型是
+坦克近战、机动防空/反坦克）战后会被强行转向；原版保留其进入战斗时的朝向。
+
+**建议改动**（按顺序，带实机 A/B）：
+
+1. `Sim::homeTurn()` 里对 `member[0].reface_after_combat == false` 且不是进占（attacker wiped defender /
+   `bAll`）的参与者返回 `false`：不生成 `CombatResult::turns`，归位槽不旋转；
+2. `homeTable()` 的旋转门控与 `homeTurn` 一致（成员 0 的标志；进占强制）；
+3. `FightMotion` 的 `Reface` 对 reface=0 的行保持上一朝向（或维持 placement heading 但确保服务器不更新
+   单位朝向）；reface=1 保持现有逻辑；
+4. 进占特例要单独映射（`kCombatAttackerAdvances` / 进占终点），先确认原版 `bAll` 与 SP64 的哪些战斗对应。
+
+**为什么本轮没直接改**：`walk_home_turned` / `homeTable` 是 VP64 在大量实机录像上逐条校准出来的（5508/5591/
+5968/5069），贸然对所有 150 行关闭转向可能同时破坏进占、ranged 防守方转向等已对上的行为；需先用一局
+坦克近战 + 一局步兵近战做 A/B 确认，再落代码。当前只把标志接进内存，方便下一步直接加门。
+
+### 4.2 P1：`RangedAttackRadius`（状态 5 的重新索敌半径）
+
+**原版证据**（`flags-reface-range.md` §3）：
+
+- `0x63d939`（`SetItemState` 状态 5）把 `Kind+0x10` 拷到 `item+0x44`；
+- `0x6435ef`（`Continue` 状态 5）把它平方后作为 `FindNear` 半径（`0x64361d` → `0x648d60`）找最近的对手图；
+  找到后 `SetItemState(item, 10)`（`0x643689`）并 `SetStateWhere9c(2,5,10)`。
+- 加载默认：`3 × AttackRadius`；当前 DB 9 行显式值（72 / 265），其余按默认（24，或 135/192/405）。
+- 这是战斗动画的目标再获取/何时进入攻击，不是 DLL 的射程/AI；此前把它当"纯 AI 数据"的判断是错的。
+
+**SP64 现状**：`combat_tables.cpp` 没有该列；`look()`/`pickTarget()` 没有这个半径，近战 reach 只用
+`attack_radius`。
+
+**建议改动**：在 `CombatMotion` 增加 `ranged_attack_radius`（加载顺序要在 `AttackRadius` 之后；缺省
+`3*attack_radius`，正值覆盖），在 `look()` 的"状态 5 再获取"逻辑里用作"最近对手是否在可攻击范围"的半径；
+先对 72/265 的 9 行单位（MECH、ATGM、SPMECH、XCOM、UJV 等）做原版/SP64 的开火时刻对比，再决定是否用它
+截断 `pickTarget`。风险中等：可能改变部分单位首次开火时间。
+
+### 4.3 P1：武器 `SubIndex` / `ID` 丢失（空战 / 直升机 / MECH）
+
+**原版证据**：`f_00500730.cpp:470-482` 按 `(Index, SubIndex)` 逐行读入 `m_aakWeapons[6][2]`；
+`LoadWeapon`（`f_004fd4a0.cpp:211-225`）把 `ID`（字符串 CRC/数值）存进 `m_iId`。当前 DB 有 **28 组**
+`(member, Index)` 两行（SubIndex 0/1）：
+
+- 25 个 Air/Hover 成员（`FIGHTER`、`JETFIGHTER`、`INTERCEPTER`、`UAV`、`ATTACKAIRCRAFT`、`DIVEBOMBER`、
+  `AMERICAN_APACHE`、`COBRA_GUNSHIP`、`HELICOPTERGUNSHIP`、`CARRIER_FIGHTER_*` 等），Index 0：
+  Sub0 = `BULLETHC` 机枪（VisKill 1/1、`FIGHTER_MACHINE_GUN_HIT`、非 dropped）；Sub1 = `EXPLOSIVE` 炸弹/火箭
+  （`ID=PROJECTILE`、`IsDropped=1`、`TargetGround=1`、ProjectileSpeed 3.0、VisKill 25/50、`EXPLOSION200POUND`）。
+- 3 个陆战成员 `MECH`、`SPMECH`、`SPUE_JUFORTRESSHEAD`：Sub0 VisKill 5/12，Sub1 VisKill NULL。
+
+**SP64 现状**（`port-gaps.md` §4 的轨迹）：
+
+- `combat_tables.cpp` 用 `map<Index, WeaponTypeTag>` 覆盖写；SQLite 按 rowid 返回，SubIndex 1 获胜；
+- `srv_trigger_stream.cpp:298-310` 的 `$(WEAPON)` 也只取 Index 0 的最后一行；
+- 结果：战斗机空对空仍拿到"炸弹行"（`VisKill 25/50`、dropped、`EXPLOSION200POUND`），命中时机按投弹算；
+  `MECH` 的 VisKill 变 0（每次只杀 1 图）；直升机拿到火箭行而非机枪；effects 侧却已按 `ID=PROJECTILE`
+  正确选行，两边不一致。
+
+**建议改动**：读取 `SubIndex` 与 `ID`，内部按 `(Index, SubIndex)` 保存；`weapon()`/`strikeCode` 根据目标选择
+行动行（空对空取非 dropped 机枪、空对地取 dropped 炸弹；MECH 取 Sub0 或按原版实测），`$(WEAPON)` 用实际
+行动行。**先要确定原版在每种目标下选哪个 SubIndex**（可用原版实机录像/日志，或继续反编译武器选择处），
+不能仅按"最后一个"或"第一个"猜。测试需覆盖真实 DB 的 28 组，而不是目前的手写单武器表。这是本轮发现的
+最高影响、但改动面也最大的数据层缺口。
+
+### 4.4 P2：`HasIndependentWeaponFacing` 与武器瞄准通道
+
+**原版证据**（`flags-facing.md` §1）：
+
+- `0x6371d0` 的 `+0x4d` 是 `m_bBothSides`（同时写 side A/B 符号），不是横转门；横转门是 `+0x4a`。
+- `FUN_0063fbe0`（`Turn`）在 `0x63fbeb` 检查 `+0x4d`，不置位立即返回；它写入的是转向指令 `item+0x38`。
+- `FUN_0063e7e0`（`SetHeading`）把**车体** yaw（`item+0x4c`，按 `TurnRateMin/Max`）与**武器/上身瞄准**
+  （`item+0x38`→`item+0x34`，按 `TurnFacingRateMin/Max` / `RollRate`）分开积分；`item+0x34` 是独立瞄准偏角。
+- 状态 10（Strike）块 `0x641ff6..0x6420e0`：带 `+0x4d` 的坦克开火时车体朝向不变，只有瞄准通道跟踪目标；
+  5、11 等状态也走该通道。
+
+**SP64 现状**：没有独立 weapon yaw；`turnFirst` 只做开战前的整图转向；`combat.h` 里 `motion` 的
+`turn_facing_rate_*` 目前只被服务器的行走 yaw 使用，战斗代码没人读。
+
+**结论**：**保持 data-only**。想要"坦克炮塔/上身独立瞄准"需要新增一条 weapon/upper-body yaw 通道（输出到
+控制器/姿态，而不是改 `FigState`/`FigureMove`）。在此之前，`left_right` 门控绝不能用
+`independent_weapon_facing` 替代。当前 DB 中 75 个带舷 Sea 行全部同时有 `+0x4d`，所以船只侧舷横转不受影响。
+
+### 4.5 P2：`HasOpponentTracking`
+
+**原版证据**：唯一读者 `0x64216a`，位于 `TurnUnits` 的状态 1/2/3/4/14/15 的 look 块，且先决条件是
+**对手编队**有 Sea 成员（`0x642127` 读对手 `group+0x2d41`）。命中时调用 `Face(item, group+0x2b78 目标向量)`；
+否则保持当前朝向。7 行中 6 行是陆战 AA/机枪（Flak88、Volley Gun、AA Gun、Bazooka、Gatling、Machinegun），
+普通陆战不执行；`SPGR_NM02` 仅在对海时可能触发。
+
+**SP64 现状**：未消费；站立时默认朝目标（`motion.cpp`）已与"tracking 后的朝向结果"一致。**暂不需要改**；
+若后续实机看到防空/机枪在对手为舰船时的持续朝向偏差，再按 `FigureMove::turn` 在 look 状态做目标朝向。
+
+### 4.6 P2：`HasStationaryMelee`（交接材料的误读要纠正）
+
+**原版证据**：
+
+- `0x63e310`：`IsFlagged = Kind+0x4b（HasStationaryMelee）|| (figure+0x98 & 0x100)`。
+- `0x63f6b0` 的 `UpdateTarget`：近战出界时，flagged → state 4（不发请求），否则 → state 12（0xC 冲锋）；
+  state 4 还有"当前在 4 且对手 flagged → 10"的分支。
+- 但 `FUN_00640f70` 的 `step==3` 在 `0x6412b2` 调 `SetStateOnFree(group0, 0xC)`，会把整支进攻方（未被 0x14
+  跳过）强制置 12，所以**39 行纯近战骑乘（Knight/Cavalry/Lancer/Horseman 等）仍然会冲**。
+
+**数据事实（当前 DB，已直接查询核对）**：
+
+- `HasStationaryMelee=1` 共 131 行；其中 92 行同时 `HasShortRangedAttack=1` 或 `HasLongRangedAttack=1`
+  （含 `TANK`：short=1、sm=1；`M4A3a`、`MAIN_BATTLE_TANK`、`ARTILLERY`、`MACHINEGUN`、`GATLINGGUN`、
+  `ATGM_VEHICLE`、`MECH`、`MECHANIZEDINFANTRY` 等）；其余 **39 行是纯近战骑乘**（`RushAttackFormation` 非空）。
+- `INFANTRY`：short=1、sm=NULL。**不要**把 `HasStationaryMelee` 当作"坦克 vs 步兵"的区分位——两者都靠
+  `HasShortRangedAttack` 进入远程/type 1/4 分支（SP64 的 `holds()`/`answer4_` 已让攻击方原地、防守方上步）。
+- 注意：`BuildTemp/audit/flags-facing.md` §3.4/§5 写"TANK sm=NULL"有误；实际 `TANK`/`M4A3a` 当前 DB 为
+  `sm=1, short=1`（`ART_DEF_UNIT_MEMBER_TANK [(1, None, None, 1, None, 1, 0, None, None)]`）。这不改变
+  "92 行冗余、39 行仍冲"的结论。
+
+**SP64 现状/建议**：已读入 `stationary_melee` 但保持不消费。**不要**把它并入 `can_answer`（会把 39 行骑兵
+变成原地）；若将来要模拟 look 阶段的 per-figure hold，可把 `flagged = stationary_melee || short_ranged ||
+long_ranged || group_has_sea` 用于状态 4，但必须先确认整队 0xC 优先的时序。
+
+### 4.7 P2：`OnlyTurnInMovementActions`
+
+**原版证据**（`flags-facing.md` §4）：`SetHeading` 在 `0x63e85c`：若当前动作 != 1400 且请求动作
+∈ {1400,1450,1120}（`0x6367b0`），整段转向更新跳过——等真正进入 1400 后才转。另一处 `0x64080a` 只跳过
+`FUN_0063edd0`（副作用/触发类，不写朝向）。当前 DB 63 行：39 行 rush（恰为全部 rush 行）+ 24 行非 rush
+（Cavalry、Cossack、Hussar、Camel Archer、Keshik、Bombard 等）。SP64 已用 `m.rush` 的
+`rider_run_stand`/`rider_stand_by_turn` 复现 39 行"先站后跑"；24 行非 rush 未覆盖，但移动模型当前是
+"移动即朝行进方向"，没有可延后的平滑转向项——**暂不加规则**。若将来加入平滑移动转向，用
+`only_turn_in_movement && !ranged` 作为数据式子集。
+
+### 4.8 P2：鱼雷/特效剩余核对
+
+已确认（`port-gaps.md` §5）：`ProjectileChildEffectScale` 空/≤0 → 0.14（`projectile.h`）；普通潜艇成员倍率
+0.16、核潜艇 0.10 来自 `ArtDefine_UnitMemberInfos.Scale`；`HitEffectScale` 未设时取发射成员倍率；
+`ProjectileSpeed` 空 → 2.0；`srv_effect_routes.cpp` 注释与 `6650b2bd` 一致。剩余风险：
+
+- `srv_fight_geometry.cpp` / `srv_trigger_stream.cpp` 在 art/member 未知（`arts_` 只含攻守双方，拦截者/
+  others 不在其中）时 `figureScale` 回退 **1.0**；需看 `pp=…heldScaleUnknown` / `artFails` 计数与实机。
+- 挂载 → 飞行移交时可能只发移动记录，需确认首个 Start 及倍率；`srv_effect_routes.cpp:110-162` 有
+  `heldScaleMember`/`heldScaleUnknown` 计数。
+
+### 4.9 P2：空袭/城市/进占/俘获
+
+- `kCombatAirSweep` 在 `srv_remote_feed.cpp:1634-1636` 采集但 choreography 未消费；制空扫荡目前按
+  "melee + air，防守方为拦截单位" 处理，拦截者没有 `BATTLE_UNIT_INTERCEPTOR`，防守方飞机不算 flyer。
+  需要实机确认扫荡是否独立还原；不要仅凭通用空战流程认定。
+- 城市齐射 `city_strike_at=0.5` / `city_flight=0.6` / `city_stagger=0.1` 仍是推定值（`combat.h` 注释），
+  `Eras.CityBombardEffectTag` 已有；按时代实机核对首发、间隔、命中与反击。
+- `AttackerAdvances` / `DefenderCaptured` 由 DLL 的 `UnitMove` 与后续移动队列处理（`CvUnitCombat.cpp`
+  400-411/448/624/703-712）；渲染只消费了船的 end-home 进占（`shipAdvance`）。陆战进占/俘获应在实机看
+  移动队列与进占时机，不要从"渲染没消费位"推断游戏没进占。
+
+---
+
+## 5. 对交接材料（`combat-parity-handoff.md`）的纠正
+
+1. **`0x100` 位不是 "Sea 成员"**：`0x63cafc..0x63cb14` 合并的是 `HasShortRangedAttack || HasLongRangedAttack ||
+   参与方 +0x2D41`；`+0x2D41` 来自 `f_00500730:355-363` 的 `Domain==1`，即 **AIR**（`0=SEA，2=LAND/Hover`）。
+   Sea 的位是 `+0x2D42`（`m_bOnWater`）。本 DB 中所有可战 Sea 行碰巧都有 `HasShortRangedAttack=1`，所以
+   "未设舷也原地"在当前数据成立，但规则来源是短程标志，不是 Domain。
+2. **`HasIndependentWeaponFacing` 不是横转门**：`0x6371d0` 读 `+0x4a`（`HasLeftRightAttack`）决定四分之一转；
+   `+0x4d` 只写 `item+0x34`（以及 side A/B 符号）。本轮 `left_right` 门控正确，**不要**换成 `independent_weapon_facing`。
+3. **"HasStationaryMelee = 坦克原地攻击"是误导**：坦克族在当前 DB 同时有 `HasShortRangedAttack=1` 和
+   `HasStationaryMelee=1`（`TANK` 实为 short=1、sm=1；`INFANTRY` short=1、sm=NULL），原地行为来自
+   短/远程分类（type 1/4、`answerer_holds`），不是 +0x4b；+0x4b 只有在 39 行纯近战骑乘上是唯一来源，而
+   它们由整队 0xC 冲锋。
+4. **`RangedAttackRadius` 是战斗动画参数**（状态 5 重新索敌半径），不是纯 AI；**`ChargeRadius` 全 EXE 无读者**
+   （死数据）；`TurnFacingRateMin/Max` 在战斗代码中无人读（战斗转向用 `TurnRateMin/Max`，SP64 已对）；
+   `HasStationaryRangedAttack` 当前 DB 全 0。
+5. **`HasOpponentTracking` 以"对手有 Sea 成员"为前提**（`0x642127`），不是普通陆战标志；6/7 行为陆战
+   防空/机枪。
+6. **`OnlyTurnInMovementActions` 不只 rush 行**：63 行 = 39 rush + 24 非 rush；SP64 当前只按 rush 代理。
+7. **`ships_approach=false` 旋钮**：本轮已恢复 `knobShip` 分支（此前一次未提交版本在 `turnFirst` 丢了它），
+   默认值下不影响生产行为。
+
+---
+
+## 6. 实机复测建议（按优先顺序）
+
+| 场景 | 观察点 | 对应缺口 |
+|---|---|---|
+| `MODERNDESTROYER` / `MISSILECRUISER` / `SP_052D` / `SPGR_MISSILE_BOAT` 近战（含被近战） | 不再 90° 横转，船头/舰体朝目标；开火时机不早于带舷舰（第二阶段） | 本轮 HasLeftRightAttack |
+| `BATTLESHIP` / `GALLEASS` / `SPGR_GALLEY` 对潜艇/现代驱逐舰（混合编队） | 带舷舰仍横转，未设舷舰面向目标；双方开火顺序一致 | 本轮 + §4.4 |
+| `ATGM_VEHICLE` / `NUCLEAR_ARTILLERY` / `REITER` 近战 | 攻击方原地、防守方上步（type 4），不再冲锋 | 本轮 can_answer |
+| 坦克/现代装甲/机动 SAM 近战击杀；步兵近战 | 坦克战后保留车体朝向（不强制转向）；步兵面向对手；进占时两者都朝对手 | §4.1 HasRefaceAfterCombat |
+| MECH / ATGM / XCOM（72/265 半径）远程与近战 | 首次开火/再索敌时刻是否与之前不同 | §4.2 RangedAttackRadius |
+| 战斗机拦截、战轰对地、武装直升机、MECH 近战 | 空对空用机枪（1/1、BULLETHC、不 dropped）；空对地用炸弹；MECH 5/12 | §4.3 SubIndex/ID |
+| 坦克/火炮开火 | 车体是否保持朝向、只有炮塔/上身/瞄准跟踪（SP64 目前无此通道，预期仍有差异） | §4.4 IndependentWeaponFacing |
+| 潜艇/核潜艇鱼雷发射→命中 | 本体/尾迹/水花倍率、首个 Start、`heldScaleUnknown`/`artFails` 计数 | §4.8 |
+| 制空扫荡、城市齐射、陆战进占/俘获 | 动作码、路径、命中时间、进占/俘获时机 | §4.9 |
+
+建议实机采用同一存档、同一镜头、关闭快速战斗，分别记录"原始安装（15:03 server）"与"本轮构建（若部署）"
+的时间线；本轮未部署，因此实机对照前需先按 §1 命令构建并走安装流程。
+
+---
+
+## 7. 工作产物与证据索引
+
+- `BuildTemp/audit/baseline.md`：干净构建、41 个测试程序的基线、安装包 hash 对照、真实构建目录
+  `BuildTemp/RiverNativeProbe/render` 与 `guard-server/render` 的定位。
+- `BuildTemp/audit/flags-facing.md`：HasIndependentWeaponFacing / HasOpponentTracking / HasStationaryMelee /
+  OnlyTurnInMovementActions 的逐条反汇编证据与映射建议（含 §5 对交接的纠正）。
+- `BuildTemp/audit/flags-reface-range.md`：HasRefaceAfterCombat / RangedAttackRadius / ChargeRadius /
+  HasStationaryRangedAttack / TurnFacingRate 的证据与改动清单。
+- `BuildTemp/audit/port-gaps.md`：36 列覆盖表、HasLeftRightAttack 与海军细节、can_answer 偏差、武器 SubIndex、
+  鱼雷/空战/城市/进占、SP64 专有项（大河船、embarked、placement、server params）与优先级表。
+- `BuildTemp/audit/test-results-after-fix.tsv`：本轮改动后 42 个测试程序的结果（388 run cases + 8,399
+  trigger_record checks，全过）。
+- 反编译/反汇编产物：`D:\Civ5Projects\projects\civ5-decomp\build\exe\dump\`
+  （`0063d550`、`0063c890`、`00641eb0` 等，由 `python tools/c5d.py dump 0xADDR` 生成）。
+
+关键地址速查：`00500730` 成员读取；`0063e310` IsFlagged；`0063f6b0` UpdateTarget；`0063d550` SetItemState；
+`0063c890` 战斗初始化（0x100 位）；`006371d0` Groups::Turn（横转门 `+0x4a`）；`00640f70` EndTurns；`0063d2d0`
+StartAll（`+0x4f`）；`006417e0` Prepare（`+0x4f`）；`0063fbe0` Turn；`0063e7e0` SetHeading（车体/瞄准双通道）。

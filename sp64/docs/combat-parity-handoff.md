@@ -94,3 +94,24 @@
 - 63821C 至 6382C4 写入并归一化参与方方向。SP64 用双方根坐标近似，缺失时回退到站立成员中心。沿用单位初始 yaw，未还原逐成员历史偏角或重选时机。此次仅调整选舷，未据此推断接敌距离或炮口映射。
 - 63CAFC 至 63CB14 将短程、长程或参与方 +2D41（见 63CAA2 域值 1）合并到 figure +98 的 0x100 位。63E310 返回该位或 +4B。63FA80 判断为假时经 63FBBC 请求状态 0xC，真时还要判断当前状态及对手。另有 6412B2 等整队进入 0xC 的入口，不能直接全局禁止原地近战成员移动。当前库坦克、步兵及四种对照舰均开启短程。下一步查 63D550 的状态分派及后续逐帧移动。
 - 五个 combat 程序 81 项全过，含带朝向且不反击、正前和近正前、编队位置偏移。尚未部署或实机对照。
+
+## 第三轮（VP64 0.1b10 移植之后，2027-01-02）
+
+前两轮之后，`95c53c78` 把 VP64 0.1b10 的 combat controller / unit animation 整体移植到 SP64，`6650b2bd`
+恢复了未设值的 `ProjectileChildEffectScale`（0.14）。移植后的完整缺口审计、证据与实机复测矩阵见
+[unit-combat-gap-audit.md](unit-combat-gap-audit.md)。要点：
+
+- 已修（本轮，未部署）：`HasLeftRightAttack` 读取并门控舰船四分之一横转（未设舷的潜艇/现代舰不再横转，
+  按普通面向目标走第二阶段）；`HasShortRangedAttack` / `HasLongRangedAttack` 直接进入 `Part::can_answer`
+  （ATGM_VEHICLE、NUCLEAR_ARTILLERY、REITER 不再被误判为纯近战）；剩余 7 个 ArtDefine 标志已读入
+  `CombatArtRow` / `CombatMemberArt`，表缺列时回退 false。
+- 仍需修（P1）：`HasRefaceAfterCombat` 未消费（150 行 reface=0，坦克/现代装甲/机动防空/ATGM 等战后被
+  强制转向）；`RangedAttackRadius` 未读取（原版状态 5 的重新索敌半径，默认 3×AttackRadius，9 行显式
+  72/265）；武器表按 `(member, Index)` 覆盖导致 `SubIndex`/`ID` 丢失（28 组，空战/直升机/MECH 的弹种、
+  VisKill、音效与命中时机错）。
+- 对交接材料的纠正：`0x100` 位是"短程/长程或 AIR 参与方"，不是 Sea；`HasIndependentWeaponFacing` 不是
+  横转门（横转门是 `+0x4a`，`+0x4d` 只写瞄准偏角/左右舷符号）；"HasStationaryMelee = 坦克原地攻击"不成立
+  （当前库 `TANK` 同时 short=1、sm=1，原地来自短程分类；39 行纯近战骑乘仍整队 0xC 冲锋）；`ChargeRadius`
+  全 EXE 无读者，`TurnFacingRate*` 不用于战斗转向。详见审计文档 §5。
+- 验证：干净构建通过，42 个测试程序全过（388 run case + 8,399 trigger_record 检查）。已安装的 15:03
+  server 只含已提交移植，不含本轮未提交改动。

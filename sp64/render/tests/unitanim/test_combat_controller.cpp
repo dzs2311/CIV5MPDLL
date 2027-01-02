@@ -61,6 +61,10 @@ struct CombatRig {
         CombatWeapon blade, torch;
         torch.projectile = torch.vs_city = true;
         row.weapons = {blade, torch};
+        // 6xxx: the flags the combat table now loads travel through combatFigures to the choreography's member art
+        row.ranged = true;
+        row.left_right = row.stationary_melee = row.independent_weapon_facing = row.reface_after_combat =
+            row.opponent_tracking = row.only_turn_in_movement = true;
         tables["M"] = row;
         c5r::units::UnitScene sc;
         for (int32_t pl : {0, 63}) {
@@ -149,6 +153,9 @@ C5R_TEST(figures_of_a_held_unit) {
     CHECK(f.members[0].enable.count("Attack"));
     CHECK(!f.members[0].victory);   // the idle machine reads no 1800
     CHECK_EQ(f.members[0].anti_air, 0);   // 4726: ... and no 1130 (as the submarines' 1_omni machine)
+    CHECK(f.members[0].ranged && f.members[0].left_right && f.members[0].stationary_melee && f.members[0].independent_weapon_facing &&
+          f.members[0].reface_after_combat && f.members[0].opponent_tracking && f.members[0].only_turn_in_movement);
+    CHECK(!f.members[0].stationary_ranged);
     CHECK_EQ(f.standing.size(), 4u);
     // a kill takes figure 3 out of the standing ones
     TimelineFrame fr = Rig::frame(2, kH);
