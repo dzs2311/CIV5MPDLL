@@ -836,8 +836,8 @@ int CvLuaPlot::lGetBridgeHitPoints(lua_State* L)
 	const int hp = plot->bridgeHP();
 	if (hp < 0) return 0;
 	lua_pushinteger(L, hp);
-	lua_pushinteger(L, 80);
-	lua_pushinteger(L, 22);
+	lua_pushinteger(L, plot->bridgeMaxHP());
+	lua_pushinteger(L, plot->bridgeDefense());
 	return 3;
 }
 

@@ -4268,19 +4268,27 @@ bool CvPlot::isMilitaryRiverBridge() const
 
 namespace
 {
-	// Zero-initialized and pre-v9 plots have no damage.
-	enum { BridgeMax = 80, BridgeDamageMask = 127, BridgeHit = 128, BridgeHeld = 256 };
+	// Keep v9 hit/held bits in place. Bit 9 extends damage to 255.
+	enum { BridgeHit = 128, BridgeHeld = 256 };
+	int bridgeDamage(int state) { return (state & 127) | ((state & 512) >> 2); }
+	int packDamage(int damage) { return (damage & 127) | ((damage & 128) << 2); }
+
+	struct BridgeStats { int hp, defense; };
+	BridgeStats militaryStats(const CvPlot& plot)
+	{
+		static const BridgeStats tiers[] = {{0,0}, {60,14}, {80,22}, {110,65}, {140,115}};
+		const int tier = plot.isMilitaryRiverBridge() ? plot.riverBridgeLevel() : 0;
+		return tiers[tier >= 1 && tier <= 4 ? tier : 0];
+	}
 }
 
-bool CvPlot::isFortBridge() const
-{
-	return getImprovementType() != NO_IMPROVEMENT && isMilitaryRiverBridge() &&
-		!strcmp(GC.getImprovementInfo(getImprovementType())->GetType(), "IMPROVEMENT_SPGR_FORT");
-}
+int CvPlot::bridgeMaxHP() const { return militaryStats(*this).hp; }
+int CvPlot::bridgeDefense() const { return militaryStats(*this).defense; }
 
 int CvPlot::bridgeHP() const
 {
-	return isFortBridge() ? std::max(0, int(BridgeMax) - (m_bridgeState.get() & BridgeDamageMask)) : -1;
+	const int cap = bridgeMaxHP();
+	return cap ? std::max(0, cap - bridgeDamage(m_bridgeState.get())) : -1;
 }
 
 bool CvPlot::blocksBridgeAttack(const CvUnit& unit) const
@@ -4293,12 +4301,12 @@ void CvPlot::damageBridge(int damage)
 {
 	const int hp = bridgeHP();
 	if (hp <= 0 || damage <= 0) return;
-	m_bridgeState = (BridgeMax - std::max(0, hp - damage)) | BridgeHit;
+	m_bridgeState = packDamage(bridgeMaxHP() - std::max(0, hp - damage)) | BridgeHit;
 }
 
 void CvPlot::recoverBridge()
 {
-	if (!m_bridgeState.get() || !isFortBridge() || getOwner() == NO_PLAYER) return;
+	if (!m_bridgeState.get() || !bridgeMaxHP() || getOwner() == NO_PLAYER) return;
 	bool guarded = false, contested = false;
 	for (int d = -1; d < NUM_DIRECTION_TYPES; ++d)
 	{
@@ -4313,10 +4321,11 @@ void CvPlot::recoverBridge()
 		}
 	}
 	const int state = m_bridgeState.get();
-	int damage = state & BridgeDamageMask;
-	if (!contested && !(state & BridgeHit) && (damage < BridgeMax || (guarded && (state & BridgeHeld))))
+	const int cap = bridgeMaxHP();
+	int damage = bridgeDamage(state);
+	if (!contested && !(state & BridgeHit) && (damage < cap || (guarded && (state & BridgeHeld))))
 		damage = std::max(0, damage - 10);
-	m_bridgeState = damage | ((damage == BridgeMax && guarded) ? BridgeHeld : 0);
+	m_bridgeState = packDamage(damage) | ((damage == cap && guarded) ? BridgeHeld : 0);
 }
 
 int CvPlot::riverDefenseBonus(TeamTypes defender) const
@@ -8661,8 +8670,20 @@ void CvPlot::setImprovementType(ImprovementTypes eNewValue, PlayerTypes eBuilder
 
 		const bool bridgeChanged = isGreatRiverWater() && !IsImprovementPillaged() &&
 			(hasGreatRiverBridge() || (eNewValue != NO_IMPROVEMENT && GC.getImprovementInfo(eNewValue)->IsGreatRiverBridge()));
+		const int oldCap = bridgeChanged ? bridgeMaxHP() : 0;
+		const int oldState = m_bridgeState.get();
 		m_eImprovementType = eNewValue;
 		m_bridgeState = 0;
+		if (oldCap && oldState)
+		{
+			const int cap = bridgeMaxHP();
+			if (cap)
+			{
+				// Preserve the fraction lost, including a full breach. Round damage up.
+				const int lost = (bridgeDamage(oldState) * cap + oldCap - 1) / oldCap;
+				m_bridgeState = packDamage(lost) | (oldState & (BridgeHit | BridgeHeld));
+			}
+		}
 
 		invalidateWaterFlags();
 		if (WaterRole(eOldImprovement) || WaterRole(eNewValue)) refreshWaterworks();
@@ -9043,7 +9064,7 @@ void CvPlot::SetImprovementPillaged(bool bPillaged)
 	if(bPillaged != bWasPillaged)
 	{
 		m_bImprovementPillaged = bPillaged;
-		if (!bPillaged && isFortBridge()) m_bridgeState = BridgeMax - 10;
+		if (!bPillaged && bridgeMaxHP()) m_bridgeState = packDamage(bridgeMaxHP() - 10);
 		if (WaterRole(getImprovementType())) refreshWaterworks();
 		if (isCanal()) { ++sm_riverRevision; refreshCanalRoutes(*this); }
 		if(isGreatRiverWater() && getImprovementType() != NO_IMPROVEMENT &&

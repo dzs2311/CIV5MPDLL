@@ -555,7 +555,8 @@ public:
 	int riverBridgeLevel() const;
 	const char* riverCrossingBlock(ImprovementTypes target) const;
 	bool isMilitaryRiverBridge() const;
-	bool isFortBridge() const;
+	int bridgeMaxHP() const;
+	int bridgeDefense() const;
 	bool blocksBridgeAttack(const CvUnit& unit) const;
 	int bridgeHP() const;
 	void damageBridge(int damage);

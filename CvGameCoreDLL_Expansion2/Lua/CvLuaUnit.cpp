@@ -1626,7 +1626,7 @@ int CvLuaUnit::lGetBridgePassage(lua_State* L)
 	CvUnit* unit = GetInstance(L);
 	CvPlot* site = CvLuaPlot::GetInstance(L, 2);
 	if (!unit || !site || unit->getOwner() != GC.getGame().getActivePlayer() ||
-		unit->getDomainType() != DOMAIN_SEA || !site->isVisible(unit->getTeam()) || !site->isFortBridge())
+		unit->getDomainType() != DOMAIN_SEA || !site->isVisible(unit->getTeam()) || !site->bridgeMaxHP())
 		return 0;
 
 	const char* status = "OPEN";

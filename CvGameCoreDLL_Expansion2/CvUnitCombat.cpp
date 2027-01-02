@@ -3846,7 +3846,7 @@ void CvUnitCombat::ResolveCombat(const CvCombatInfo& kInfo, uint uiParentEventID
 // Fortifications take the entire strike. Never enter unit kill/XP processing.
 void CvUnitCombat::FortBridgeDamage(CvUnit& attacker, CvPlot& target, bool ranged, bool roll, int& damage, int& retaliation)
 {
-	const int defense = 2200; // unit strengths are in hundredths
+	const int defense = target.bridgeDefense() * 100; // unit strengths are in hundredths
 	const int strength = std::max(1, ranged ? attacker.GetMaxRangedCombatStrength(NULL, NULL, true, true) :
 		attacker.GetMaxAttackStrength(attacker.plot(), &target, NULL));
 	damage = attacker.getCombatDamage(strength, defense, attacker.getDamage(), roll, false, false);

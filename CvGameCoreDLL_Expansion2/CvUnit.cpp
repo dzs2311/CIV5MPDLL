@@ -4183,7 +4183,7 @@ int CvUnit::fortTransitCost(const CvPlot& site, const CvPlot& exitPlot) const
 
 bool CvUnit::hasHostileBridgeGuard(const CvPlot& site) const
 {
-	if (getDomainType() != DOMAIN_SEA || !site.isFortBridge() || !site.isVisible(getTeam())) return false;
+	if (getDomainType() != DOMAIN_SEA || !site.bridgeMaxHP() || !site.isVisible(getTeam())) return false;
 	bool guarded = false;
 	for (int i = 0; i < site.getNumUnits(); ++i)
 	{

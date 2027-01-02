@@ -87,4 +87,43 @@ assert(ship:GetPlot()==p,"empty bridge")
 local first=600-ship:GetMoves()
 go(a,600)
 assert(ship:GetPlot()==a and first+600-ship:GetMoves()==reverse,"normal two-step cost")
+ship:Kill(false,-1)
+p:SetImprovementType(-1)
+-- Synthetic straight reach, with the legal four-hex interval between spans.
+local route={}
+for i=1,7 do
+    local q=Map.GetPlot(30+i,20)
+    assert(not q:IsCity() and q:GetNumUnits()==0)
+    q:SetPlotType(PlotTypes.PLOT_LAND,false,false)
+    q:SetTerrainType(GameInfoTypes.TERRAIN_GRASS,false,false)
+    q:SetFeatureType(GameInfoTypes.FEATURE_SP_GREAT_RIVER,-1)
+    assert(river(q))
+    route[i]=q
+end
+local function crossing(i,kind)
+    local q=route[i]
+    q:SetOwner(1,-1)
+    q:SetImprovementType(GameInfoTypes["IMPROVEMENT_SPGR_"..kind])
+    return Players[1]:InitUnit(GameInfoTypes.UNIT_WARRIOR,q:GetX(),q:GetY())
+end
+local g1=crossing(2,"STOCKADE")
+local g2=crossing(6,"BUNKER")
+ship=Players[0]:InitUnit(GameInfoTypes.UNIT_TRIREME,route[1]:GetX(),route[1]:GetY())
+ship:SetMoves(0)
+ship:PushMission(MissionTypes.MISSION_MOVE_TO,route[7]:GetX(),route[7]:GetY(),0,1,0)
+ship:SetMoves(1200)
+local planned=ship:GetActivePath()
+assert(#planned==7,"route length "..#planned)
+for _,i in ipairs({2,6}) do
+    assert(planned[i].X==route[i]:GetX() and planned[i].Y==route[i]:GetY(),"missed bridge "..i)
+end
+ship:PopMission()
+go(route[7],1200)
+assert(ship:GetPlot()==route[7] and g1:GetDamage()==0 and g2:GetDamage()==0,"two crossings")
+g1:Kill(false,-1)
+g2:Kill(false,-1)
+crossing(2,"ARMOUREDRAIL")
+crossing(6,"FORT")
+go(route[1],1200)
+assert(ship:GetPlot()==route[1],"reverse crossings")
 print("CHECK fort transit passed")
