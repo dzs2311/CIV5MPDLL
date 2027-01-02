@@ -1666,6 +1666,7 @@ AnimStatus Controller::combatFigures(int32_t player, int32_t id, const CombatArt
             m.last_to_die = row->second.last_to_die;
             m.ranged = row->second.ranged;
             m.left_right = row->second.left_right;
+            m.fixed_broadside = row->second.fixed_broadside;
             m.stationary_melee = row->second.stationary_melee;
             m.stationary_ranged = row->second.stationary_ranged;
             m.independent_weapon_facing = row->second.independent_weapon_facing;

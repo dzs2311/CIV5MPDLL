@@ -18,6 +18,14 @@ public:
     bool rows(const std::string& table, const std::vector<std::string>& cols, std::vector<c5m::DbRow>& out,
               c5m::Error* err) override {
         out.clear();
+        if (table == "SP64_UnitMemberBroadside" && !hideFlags) {
+            c5m::DbRow r(2);
+            r[0].null = r[1].null = false;
+            r[0].text = "M";
+            r[1].text = "RIGHT";
+            out.push_back(r);
+            return true;
+        }
         if (table == "ArtDefine_UnitMemberCombats") {
             static const std::map<std::string, std::string> vals = {
                 {"UnitMemberType", "M"}, {"EnableActions", "Idle Attack Death"}, {"RushAttackFormation", ""},
@@ -122,6 +130,7 @@ C5R_TEST(combat_flags_load_from_the_database) {
     const CombatArtRow& m = t["M"];
     CHECK(m.ranged);
     CHECK(m.left_right);
+    CHECK_EQ(m.fixed_broadside, -1);
     CHECK(m.stationary_melee);
     CHECK(!m.stationary_ranged);
     CHECK(m.independent_weapon_facing);

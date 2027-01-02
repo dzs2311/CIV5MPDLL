@@ -187,6 +187,18 @@ bool loadCombatTables(c5m::TableSource& db, CombatArtTables& out, std::string& e
         row.opponent_tracking = truthy(r[6]);
         row.only_turn_in_movement = truthy(r[7]);
     }
+    // Optional art extension for asymmetric models. Missing rows retain automatic selection.
+    rows.clear();
+    c5m::Error optional_error;
+    if (db.rows("SP64_UnitMemberBroadside", {"UnitMemberType", "FiringSide"}, rows, &optional_error)) {
+        for (const auto& r : rows) {
+            if (r.size() != 2 || r[0].null || r[1].null) continue;
+            auto it = out.find(r[0].text);
+            if (it == out.end()) continue;
+            if (r[1].text == "RIGHT") it->second.fixed_broadside = -1;
+            if (r[1].text == "LEFT") it->second.fixed_broadside = 1;
+        }
+    }
     // 4777: the weapon columns the special cases read, by (member, Index, SubIndex)
     auto num = [](const c5m::DbValue& v) {
         const double d = v.null || v.text.empty() ? 0.0 : std::atof(v.text.c_str());

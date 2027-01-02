@@ -975,7 +975,9 @@ CombatStatus Sim::setup(const CombatUnitFigures& a, const CombatUnitFigures& d,
                 if (dot >= -1.f && dot < 1.f && fx * uy - fy * ux > 0.f) side = -1;
             }
             for (Fig& f : P.figs) {
-                if (usesBroadside(pi, f)) f.broadside = side;
+                if (!usesBroadside(pi, f)) continue;
+                const int fixed = mem(pi, f).fixed_broadside;
+                f.broadside = fixed ? fixed : side;
             }
         }
     }

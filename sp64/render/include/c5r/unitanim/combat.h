@@ -167,6 +167,7 @@ struct CombatMemberArt {
     // from the table so that a rule can use them without another pass through the database. They do not change the
     // choreography yet: see sp64/docs/unit-combat-gap-audit.md.
     bool left_right = false;         // HasLeftRightAttack
+    int fixed_broadside = 0;         // +1 left, -1 right, 0 chooses the nearer side
     bool stationary_melee = false;   // HasStationaryMelee
     bool stationary_ranged = false;  // HasStationaryRangedAttack
     bool independent_weapon_facing = false;   // HasIndependentWeaponFacing
@@ -1597,6 +1598,7 @@ struct CombatArtRow {
     // 6xxx: the flags the loader used to leave unread. left_right gates the naval broadside turn; the rest are the
     // ArtDefine_UnitMemberCombats values, read for the rules that still need evidence (SP64 gap audit).
     bool left_right = false;         // HasLeftRightAttack
+    int fixed_broadside = 0;         // +1 left, -1 right, 0 chooses the nearer side
     bool stationary_melee = false;   // HasStationaryMelee
     bool stationary_ranged = false;  // HasStationaryRangedAttack
     bool independent_weapon_facing = false;   // HasIndependentWeaponFacing
