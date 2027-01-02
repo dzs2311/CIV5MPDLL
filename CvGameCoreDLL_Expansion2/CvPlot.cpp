@@ -10198,7 +10198,7 @@ int CvPlot::calculateTotalBestNatureYield(TeamTypes eTeam) const
 
 
 //	--------------------------------------------------------------------------------
-int CvPlot::calculateImprovementYieldChange(ImprovementTypes eImprovement, YieldTypes eYield, PlayerTypes ePlayer, bool bOptimal, RouteTypes eAssumeThisRoute) const
+int CvPlot::calculateImprovementYieldChange(ImprovementTypes eImprovement, YieldTypes eYield, PlayerTypes ePlayer, bool bOptimal, RouteTypes eAssumeThisRoute, bool assumeSupplied) const
 {
 	ResourceTypes eResource;
 	int iBestYield;
@@ -10212,7 +10212,7 @@ int CvPlot::calculateImprovementYieldChange(ImprovementTypes eImprovement, Yield
 	if (pImprovement->GetRiverWaterwork()==WATER_CANAL && eImprovement==getImprovementType() && !canalOpen()) return 0;
 	// An intact dry channel retains culture, but not its production.
 	if (eYield == YIELD_PRODUCTION && pImprovement->GetRiverWaterwork() == WATER_CHANNEL &&
-		eImprovement == getImprovementType() && !waterworkSupplied()) return 0;
+		eImprovement == getImprovementType() && !assumeSupplied && !waterworkSupplied()) return 0;
 	iYield = pImprovement->GetYieldChange(eYield);
 	iYield += waterworksBonus(eImprovement, eYield, ePlayer, false);
 

@@ -122,6 +122,7 @@ void CvLuaPlot::PushMethods(lua_State* L, int t)
 	Method(CanHaveImprovement);
 	Method(CanBuild);
 	Method(GetBuildTime);
+	Method(GetSuppliedWaterworkYields);
 	Method(GetWaterworkAdjacency);
 	Method(GetRiverBuildPreview);
 	Method(GetBuildTurnsLeft);
@@ -777,6 +778,30 @@ int CvLuaPlot::lCanBuild(lua_State* L)
 	return BasicLuaMethod(L, &CvPlot::canBuild);
 }
 //------------------------------------------------------------------------------
+// Project a union of newly active wheel/channel roles on one visible tile.
+// The fourth result is the channel's own production if reconnected, separate
+// from adjacent benefits. No improvement or supply state is changed.
+int CvLuaPlot::lGetSuppliedWaterworkYields(lua_State* L)
+{
+	CvPlot* plot = GetInstance(L);
+	const PlayerTypes owner = GC.getGame().getActivePlayer();
+	const int roles = luaL_checkint(L, 2);
+	if (!plot || roles < 0 || roles > 3 || owner == NO_PLAYER || plot->getOwner() != owner ||
+		!plot->isVisible(GET_PLAYER(owner).getTeam())) return 0;
+	const ImprovementTypes imp = plot->getImprovementType();
+	const ImprovementTypes active = plot->IsImprovementPillaged() ? NO_IMPROVEMENT : imp;
+	const YieldTypes yields[] = { YIELD_FOOD, YIELD_PRODUCTION, YIELD_GOLD };
+	for (int i = 0; i < 3; ++i)
+	{
+		const int base = plot->waterworksBonus(active, yields[i], owner, plot->isCity());
+		lua_pushinteger(L, plot->waterworksBonus(active, yields[i], owner, plot->isCity(), roles) - base);
+	}
+	const CvImprovementEntry* info = imp == NO_IMPROVEMENT ? NULL : GC.getImprovementInfo(imp);
+	const bool dry = info && info->GetRiverWaterwork() == 2 && !plot->waterworkSupplied();
+	lua_pushinteger(L, dry ? plot->calculateImprovementYieldChange(imp, YIELD_PRODUCTION, owner, false, NUM_ROUTE_TYPES, true) : 0);
+	return 4;
+}
+
 // Marginal direct adjacency on the receiving tile, assuming a supplied source.
 // Use the same non-stacking role mask as actual yields and worker planning.
 int CvLuaPlot::lGetWaterworkAdjacency(lua_State* L)
