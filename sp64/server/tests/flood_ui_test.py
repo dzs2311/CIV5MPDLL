@@ -4,7 +4,7 @@ d.luaL_newstate.restype=c.c_void_p
 L=c.c_void_p(d.luaL_newstate())
 d.luaL_openlibs(L)
 d.lua_tolstring.restype=c.c_char_p
-root=p.Path('../GreatRiver/SP Great River/Lua')
+root=p.Path('../GreatRiver/SP Great River/UI/FloodLab')
 ids=[e.get('ID') for e in et.parse(root/'SPGRFloodLab.xml').iter() if e.get('ID')]
 code="""
 Controls={}
