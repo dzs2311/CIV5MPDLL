@@ -77,7 +77,7 @@ struct CvPlot {
  bool getAnyBuildProgress()const{return progress>=0;}
  bool waterworkSupplied()const;
  void refreshWaterworks();
- int waterworksBonus(int,int,int,bool)const;
+ int waterworksBonus(int,int,int,bool,int=0)const;
  void dirtyWaterFlags(){m_bWaterFlagsValid=false;}
  void updateWaterFlags()const;
  void updateYield(){updateWaterFlags();}
@@ -161,7 +161,16 @@ int main(){
  assert(both.waterworksBonus(3,0,0,false)==1 && both.waterworksBonus(8,0,0,false)==1);
  assert(both.waterworksBonus(4,1,0,false)==0 && both.waterworksBonus(5,0,0,false)==0);
  assert(both.waterworksBonus(6,2,0,false)==0 && both.waterworksBonus(-1,1,0,true)==1);
+ auto& projected=at(8,2);
+ assert(projected.waterworksBonus(3,0,0,false)==0);
+ assert(projected.waterworksBonus(3,0,0,false,3)==1);
+ assert(projected.waterworksBonus(4,1,0,false,1)==0);
+ assert(projected.waterworksBonus(-1,1,0,true,3)==1);
  team.techs={1,2,3};
+ assert(projected.waterworksBonus(4,1,0,false,1)==1);
+ assert(projected.waterworksBonus(-1,1,0,true,3)==3);
+ assert(projected.waterworksBonus(3,0,0,false)==0 && !projected.m_adjacentWaterworks);
+ assert(both.waterworksBonus(3,0,0,false,3)==both.waterworksBonus(3,0,0,false));
  assert(both.waterworksBonus(4,1,0,false)==1 && both.waterworksBonus(7,1,0,false)==1);
  assert(both.waterworksBonus(5,0,0,false)==1 && both.waterworksBonus(6,2,0,false)==1);
  assert(both.waterworksBonus(-1,1,0,true)==3 && both.waterworksBonus(-1,0,0,true)==1);

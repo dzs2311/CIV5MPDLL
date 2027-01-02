@@ -150,6 +150,10 @@ protected:
 	CvPlotsVector m_aiPlots;
 	bool m_bLogging;
 	int m_iNumCities;
+	void PlanRiverProjects(const std::list<CvPlot*>& plots);
+	int m_riverPlanTurn;
+	// Plot index -> (next action, weight). NO_BUILD reserves a future segment.
+	std::map<int, std::pair<BuildTypes,int> > m_riverProjects;
 
 	std::vector<BuildTypes> m_aePlayerBuilds; // builds the player may use, refilled once per turn in Update()
 	std::vector<BuildTypes> m_aeBuildForImprovement; // reverse lookup, first build that creates an improvement

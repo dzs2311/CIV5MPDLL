@@ -14,6 +14,7 @@
 #include "CvAStar.h"
 #include "CvImprovementClasses.h"
 #include "CvCityConnections.h"
+#include "CvRiverProjects.h"
 #include "CvGameCoreEnumSerialization.h" //toString(const YieldTypes& v)
 
 // include after all other headers
@@ -189,6 +190,8 @@ void CvBuilderTaskingAI::Update(void)
 {
 	UpdateRoutePlots();
 	m_iNumCities = m_pPlayer->getNumCities();
+	m_riverPlanTurn = -1;
+	m_riverProjects.clear();
 
 	// The cached plot scores are only valid within one turn: the city strategies, the
 	// policies, the golden age state and so on also feed them.
@@ -703,6 +706,306 @@ void CvBuilderTaskingAI::UpdateKeepFeatures(CvPlayer* pPlayer)
 	}
 }
 
+namespace {
+using namespace RiverAI;
+
+CvPlot* riverAdjacent(CvPlot* p,int d)
+{
+	return plotDirection(p->getX(),p->getY(),(DirectionTypes)((d+1)%6));
+}
+
+// Label the navigable approaches to our ports and fleets. Unexplored water
+// never supplies a destination or a shortcut. Bound searches per player-turn.
+struct ShippingDemand
+{
+	struct Reach { int target, distance; };
+	TeamTypes team;
+	std::map<int,Reach> reach;
+	std::set<int> trapped;
+	std::vector<CvPlot*> frontier;
+	std::map<std::pair<int,int>,int> distances;
+	int remaining;
+	explicit ShippingDemand(TeamTypes t):team(t),remaining(16000) {}
+	bool navigable(CvPlot* p) const
+	{
+		return p && p->isRevealed(team) && !p->isImpassable() &&
+			(p->getTeam()==NO_TEAM || p->getTeam()==team || GET_TEAM(p->getTeam()).IsAllowsOpenBordersToTeam(team)) &&
+			(p->isNavalWater() || (p->isVisible(team) && p->canalOpen()));
+	}
+	void seed(CvPlot* p,int target,int steps)
+	{
+		if(!navigable(p) || reach.count(p->GetPlotIndex())) return;
+		Reach value={target,steps};
+		reach[p->GetPlotIndex()]=value;
+		frontier.push_back(p);
+	}
+	void expand()
+	{
+		for(size_t i=0;i<frontier.size() && i<8000;++i)
+		{
+			CvPlot* p=frontier[i];
+			Reach from=reach[p->GetPlotIndex()];
+			if(from.distance>=8) continue;
+			for(int d=0;d<6;++d)
+			{
+				CvPlot* q=riverAdjacent(p,d);
+				if(navigable(q) && p->canalEdge(*q)) seed(q,from.target,from.distance+1);
+			}
+		}
+	}
+	int distance(int a,int b)
+	{
+		if(a>b) std::swap(a,b);
+		const auto key=std::make_pair(a,b);
+		if(distances.count(key)) return distances[key];
+		std::vector<std::pair<CvPlot*,int> > queue;
+		queue.push_back(std::make_pair(GC.getMap().plotByIndex(a),0));
+		std::set<int> visited;
+		visited.insert(a);
+		for(size_t j=0;j<queue.size();++j)
+		{
+			if(--remaining<0) return 0; // Unknown, not proof of disconnection.
+			CvPlot* p=queue[j].first;
+			int steps=queue[j].second+1;
+			// All qualifying proposals save at least 30% beyond this horizon.
+			if(steps>48) return distances[key]=48;
+			for(int d=0;d<6;++d)
+			{
+				CvPlot* q=riverAdjacent(p,d);
+				if(!navigable(q) || !p->canalEdge(*q)) continue;
+				if(q->GetPlotIndex()==b) return distances[key]=steps;
+				if(visited.insert(q->GetPlotIndex()).second) queue.push_back(std::make_pair(q,steps));
+			}
+		}
+		return distances[key]=-1;
+	}
+	int operator()(int a,int b,int via)
+	{
+		if(a==b) return 0;
+		// A fleet cut off in a lake or inland river needs a way out even
+		// without an owned port on the open sea. Confirm disconnection.
+		if(trapped.size() && (!reach.count(a) || !reach.count(b) || reach[a].target==reach[b].target))
+		{
+			for(int side=0;side<2;++side)
+			{
+				int in=side?b:a, out=side?a:b;
+				CvPlot* coast=GC.getMap().plotByIndex(out);
+				if(!reach.count(in) || !trapped.count(reach[in].target) ||
+					!coast->isWater() || coast->isLake() || !navigable(coast)) continue;
+				if(distance(reach[in].target,out)<0) return 400-via-reach[in].distance;
+			}
+		}
+		if(!reach.count(a) || !reach.count(b)) return 0;
+		const Reach left=reach[a],right=reach[b];
+		if(left.target==right.target) return 0;
+		int old=distance(left.target,right.target);
+		int proposed=left.distance+right.distance+via;
+		if(old<0) return 450-proposed;
+		if(!shortcut(old,proposed)) return 0;
+		return 200+old-proposed;
+	}
+};
+
+void priceIrrigation(Tile& t,CvPlot* p,PlayerTypes owner)
+{
+	if((!p->isBeingWorked() && !p->isCity()) || p->isWater() || p->isGreatRiverWater()) return;
+	const ImprovementTypes imp=p->getImprovementType();
+	if(p->IsImprovementPillaged()) return;
+	CvTeam& team=GET_TEAM(p->getTeam());
+	const bool fresh=p->isFreshWater();
+	for(int i=0;i<3;++i)
+	{
+		const YieldTypes y=i==0?YIELD_FOOD:i==1?YIELD_PRODUCTION:YIELD_GOLD;
+		const int weight=i==2?1:2;
+		int base=p->waterworksBonus(imp,y,owner,p->isCity());
+		t.wheelGain+=weight*(p->waterworksBonus(imp,y,owner,p->isCity(),Wheel)-base);
+		t.channelGain+=weight*(p->waterworksBonus(imp,y,owner,p->isCity(),Channel)-base);
+		t.bothGain+=weight*(p->waterworksBonus(imp,y,owner,p->isCity(),Wheel|Channel)-base);
+		if(!fresh && imp!=NO_IMPROVEMENT)
+		{
+			const CvImprovementEntry* info=GC.getImprovementInfo(imp);
+			t.freshGain+=weight*(info->GetFreshWaterYieldChange(y)
+				+team.getImprovementFreshWaterYieldChange(imp,y)-team.getImprovementNoFreshWaterYieldChange(imp,y));
+		}
+	}
+}
+}
+
+void CvBuilderTaskingAI::PlanRiverProjects(const std::list<CvPlot*>& plots)
+{
+	using namespace RiverAI;
+	m_riverPlanTurn=GC.getGame().getGameTurn();
+	m_riverProjects.clear();
+	BuildTypes action[5]={NO_BUILD,NO_BUILD,NO_BUILD,NO_BUILD,NO_BUILD};
+	ImprovementTypes improvement[5]={NO_IMPROVEMENT,NO_IMPROVEMENT,NO_IMPROVEMENT,NO_IMPROVEMENT,NO_IMPROVEMENT};
+	for(BuildTypes build:m_aePlayerBuilds)
+	{
+		const ImprovementTypes imp=(ImprovementTypes)GC.getBuildInfo(build)->getImprovement();
+		if(imp==NO_IMPROVEMENT) continue;
+		int roleId=GC.getImprovementInfo(imp)->GetRiverWaterwork();
+		if(roleId==Wheel || roleId==Channel || roleId==Canal)
+		{
+			action[roleId]=build;
+			improvement[roleId]=imp;
+		}
+	}
+	if(action[Wheel]==NO_BUILD && action[Canal]==NO_BUILD) return;
+	const PlayerTypes owner=m_pPlayer->GetID();
+	const TeamTypes team=m_pPlayer->getTeam();
+	const auto tech=[team](const char* name) {
+		TechTypes type=(TechTypes)GC.getInfoTypeForString(name,true);
+		return type!=NO_TECH && GET_TEAM(team).GetTeamTechs()->HasTech(type);
+	};
+	const int stage=tech("TECH_COMBUSTION")?3:tech("TECH_STEAM_POWER")?2:action[Canal]!=NO_BUILD?1:0;
+	int budget=m_pPlayer->calculateGoldRate();
+	Board board;
+	std::set<int> safe,blockedCities;
+	for(CvPlot* p:plots)
+	{
+		if(!p || p->getOwner()!=owner || !p->isRevealed(team)) continue;
+		int id=p->GetPlotIndex();
+		safe.insert(id);
+		Tile& t=board[id];
+		for(int d=0;d<6;++d)
+		{
+			CvPlot* q=riverAdjacent(p,d);
+			if(!q || !q->isRevealed(team)) continue;
+			t.adj[d]=q->GetPlotIndex();
+			board[t.adj[d]];
+		}
+	}
+	bool shore=false;
+	for(auto& entry:board)
+	{
+		const int id=entry.first;
+		Tile& t=entry.second;
+		CvPlot* p=GC.getMap().plotByIndex(id);
+		t.river=p->isGreatRiverWater();
+		t.sea=p->isWater();
+		if(p->getOwner()!=owner && !p->isVisible(team)) continue;
+		const ImprovementTypes imp=p->getImprovementType();
+		if(imp!=NO_IMPROVEMENT) t.existing=GC.getImprovementInfo(imp)->GetRiverWaterwork();
+		if(p->getAnyBuildProgress())
+			for(int k=1;k<=Canal;k*=2) if(action[k]!=NO_BUILD && p->getBuildProgress(action[k])>0) t.pending=k;
+		if(p->getOwner()!=owner) continue;
+		CvCity* city=p->getWorkingCity();
+		if(city && city->getOwner()==owner) t.city=city->GetID();
+		t.damaged=p->IsImprovementPillaged();
+		t.source=t.existing==Wheel && p->waterworkSupplied();
+		t.live=t.existing==Channel && p->waterworkSupplied();
+		priceIrrigation(t,p,owner);
+		if(!safe.count(id) || m_pPlayer->IsPlotUnderImmediateThreat(*p)) continue;
+		if(t.existing && t.damaged && m_eRepairBuild!=NO_BUILD && m_pPlayer->canBuild(p,m_eRepairBuild))
+		{
+			int priority=800000;
+			if(t.existing==Wheel || t.existing==Channel)
+			{
+				// Prioritize cuts that left adjacent intact branches dry.
+				for(int n:t.adj) if(n>=0 && safe.count(n))
+				{
+					CvPlot* q=GC.getMap().plotByIndex(n);
+					if(q->getImprovementType()==improvement[Channel] && improvement[Channel]!=NO_IMPROVEMENT &&
+						!q->IsImprovementPillaged() && !q->waterworkSupplied()) priority+=150000;
+				}
+			}
+			m_riverProjects[id]=std::make_pair(m_eRepairBuild,priority);
+			blockedCities.insert(t.city);
+			continue;
+		}
+		if(budget<=0 || t.sea || p->isCity() || p->IsNaturalWonder(true) || p->isMountain() ||
+			p->isImpassable() || p->getResourceType(team)!=NO_RESOURCE) continue;
+		if(t.existing==Canal && !t.damaged && !p->canalOpen()) { t.allowed=Canal; shore=true; continue; }
+		if(imp!=NO_IMPROVEMENT || (p->getAnyBuildProgress() && !t.pending)) continue;
+		if(t.river)
+		{
+			if(action[Wheel]==NO_BUILD || (t.pending && t.pending!=Wheel) ||
+				(p->GetBuilderAIScratchPadTurn()==m_riverPlanTurn && p->GetBuilderAIScratchPadPlayer()==owner) ||
+				p->hasRiverRoadAccess() || !m_pPlayer->canBuild(p,action[Wheel])) continue;
+			bool bank=false;
+			for(int n:t.adj) if(safe.count(n))
+			{
+				CvPlot* q=GC.getMap().plotByIndex(n);
+				if(!q->isNavalWater() && !q->isMountain() && !m_pPlayer->IsPlotUnderImmediateThreat(*q)) bank=true;
+			}
+			if(!bank) continue;
+			t.allowed=Wheel;
+			if(p->isBeingWorked()) t.wheelValue=2*p->calculateImprovementYieldChange(improvement[Wheel],YIELD_PRODUCTION,owner);
+		}
+		else if(p->isFlatlands() && p->getFeatureType()==NO_FEATURE)
+		{
+			for(int k=Channel;k<=Canal;k*=2)
+				if(action[k]!=NO_BUILD && (!t.pending || t.pending==k) &&
+					GC.getImprovementInfo(improvement[k])->GetTerrainMakesValid(p->getTerrainType())) t.allowed|=k;
+			if((t.allowed&Channel) && p->isBeingWorked())
+				t.fieldValue=2*(p->calculateImprovementYieldChange(improvement[Channel],YIELD_PRODUCTION,owner)-1);
+			if((t.allowed&Canal) && !shore)
+				for(int n:t.adj) if(n>=0 && GC.getMap().plotByIndex(n)->isNavalWater()) {shore=true;break;}
+		}
+	}
+	if(budget<=0) return;
+	std::vector<Project> candidates;
+	irrigation(board,limit(stage,false),budget,candidates);
+	if(shore && action[Canal]!=NO_BUILD && budget>=2)
+	{
+		ShippingDemand demand(team);
+		int loop;
+		for(CvCity* city=m_pPlayer->firstCity(&loop);city;city=m_pPlayer->nextCity(&loop))
+		{
+			CvPlot* anchor=NULL;
+			for(int d=0;d<6;++d)
+			{
+				CvPlot* q=riverAdjacent(city->plot(),d);
+				if(!demand.navigable(q) || q->isCanal()) continue;
+				if(!anchor) anchor=q;
+				demand.seed(q,anchor->GetPlotIndex(),q==anchor?0:1);
+			}
+		}
+		for(CvUnit* u=m_pPlayer->firstUnit(&loop);u;u=m_pPlayer->nextUnit(&loop))
+			if(u->getDomainType()==DOMAIN_SEA && u->IsCombatUnit() && u->plot())
+				{
+				CvPlot* berth=u->plot();
+				const int id=berth->GetPlotIndex();
+				demand.seed(berth,id,0);
+				if(demand.reach.count(id) && (berth->isLake() ||
+					(berth->isGreatRiverWater() && !berth->isGreatRiverSeaway())))
+					demand.trapped.insert(demand.reach[id].target);
+			}
+		demand.expand();
+		shipping(board,limit(stage,true),budget,demand,candidates);
+	}
+	std::sort(candidates.begin(),candidates.end(),better);
+	std::set<int> beneficiaries;
+	for(const auto& plan:candidates)
+	{
+		if(plan.cost>budget || blockedCities.count(plan.city)) continue;
+		bool conflict=false;
+		for(int id:plan.served) if(beneficiaries.count(id)) conflict=true;
+		for(int id:plan.path)
+		{
+			if(m_riverProjects.count(id) || blockedCities.count(board[id].city)) conflict=true;
+			for(int n:board[id].adj) if(m_riverProjects.count(n)) conflict=true;
+		}
+		CvPlot* target=GC.getMap().plotByIndex(plan.next);
+		if(conflict || !m_pPlayer->canBuild(target,action[plan.role])) continue;
+		for(int id:plan.path)
+		{
+			m_riverProjects[id]=std::make_pair(NO_BUILD,0);
+			if(board[id].city>=0) blockedCities.insert(board[id].city);
+		}
+		beneficiaries.insert(plan.served.begin(),plan.served.end());
+		budget-=plan.cost;
+		const int weight=(plan.ongoing?350000:80000)+plan.score*300;
+		m_riverProjects[plan.next]=std::make_pair(action[plan.role],weight);
+		if(m_bLogging)
+		{
+			CvString text;
+			text.Format("River project,%s,%d,%d,score,%d,maintenance,%d",GC.getBuildInfo(action[plan.role])->GetType(),
+				target->getX(),target->getY(),plan.score,plan.cost);
+			LogInfo(text,m_pPlayer);
+		}
+	}
+}
+
 int CorrectWeight(int iWeight)
 {
 	return min(iWeight,0x7FFFFF);
@@ -757,8 +1060,10 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 	{
 		paDirectives[0].m_eDirective = BuilderDirective::BUILD_IMPROVEMENT;
 		paDirectives[0].m_eBuild = pUnit->getBuildType();
-		paDirectives[0].m_sX = pUnit->getX();
-		paDirectives[0].m_sY = pUnit->getY();
+		CvPlot* target = pUnit->currentBuildTarget();
+		if(!target) return false;
+		paDirectives[0].m_sX = target->getX();
+		paDirectives[0].m_sY = target->getY();
 		//inDirective.m_sGoldCost = 0;
 		paDirectives[0].m_sMoveTurnsAway = 0;
 		return true;
@@ -798,6 +1103,10 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 		}
 	}
 
+	const bool useRiverPlans = !m_pPlayer->isHuman() && pUnit->getDomainType()==DOMAIN_LAND;
+	if(useRiverPlans && !bOnlyEvaluateWorkersPlot && m_riverPlanTurn!=GC.getGame().getGameTurn())
+		PlanRiverProjects(lPlayerPlots);
+
 	// go through all the plots the player has under their control
 	for(auto *pPlot : lPlayerPlots)
 	{
@@ -819,6 +1128,35 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 		if(!ShouldBuilderConsiderPlot(pUnit, pPlot, missionPlots))
 		{
 			continue;
+		}
+
+		if(useRiverPlans)
+		{
+			const auto job=m_riverProjects.find(pPlot->GetPlotIndex());
+			if(job!=m_riverProjects.end())
+			{
+				const BuildTypes build=job->second.first;
+				if(build!=NO_BUILD && (kUnitInfo.GetBuilds(build) || pUnit->IsPromotionBuilds(build)) &&
+					!m_pPlayer->IsPlotUnderImmediateThreat(*pPlot) && m_pPlayer->canBuild(pPlot,build))
+				{
+					BuilderDirective order;
+					order.m_eDirective=build==m_eRepairBuild?BuilderDirective::REPAIR:BuilderDirective::BUILD_IMPROVEMENT;
+					order.m_eBuild=build;
+					order.m_eResource=NO_RESOURCE;
+					order.m_sX=pPlot->getX();
+					order.m_sY=pPlot->getY();
+					order.m_sMoveTurnsAway=iMoveTurnsAway;
+					m_aDirectives.push_back(order,CorrectWeight(job->second.second/(1+iMoveTurnsAway)));
+				}
+				continue;
+			}
+			// Never replace a live, dry or damaged utility with a local yield upgrade.
+			ImprovementTypes existing=pPlot->getImprovementType();
+			if(existing!=NO_IMPROVEMENT && GC.getImprovementInfo(existing)->GetRiverWaterwork())
+			{
+				if(!pPlot->isGreatRiverWater()) AddRouteDirectives(pUnit,pPlot,iMoveTurnsAway);
+				continue;
+			}
 		}
 
 		if(pPlot->isGreatRiverWater() && pUnit->getDomainType() == DOMAIN_LAND && !m_pPlayer->isHuman())
@@ -1253,9 +1591,10 @@ void CvBuilderTaskingAI::AddImprovingPlotsDirectives(CvUnit* pUnit, CvPlot* pPlo
 
 		CvImprovementEntry* pImprovement = GC.getImprovementInfo(eImprovement);
 
-		// Navigation canals require a complete route plan, never a local gold score.
-		if ((pImprovement && pImprovement->GetRiverWaterwork()==4 && !pPlot->isCanal()) ||
-			(pPlot->isCanal() && eImprovement!=pPlot->getImprovementType())) continue;
+		// Network sites are selected as complete projects, not isolated tile upgrades.
+		if(pImprovement && pImprovement->GetRiverWaterwork() &&
+			(!m_pPlayer->isHuman() || (pImprovement->GetRiverWaterwork()==RiverAI::Canal && !pPlot->isCanal()))) continue;
+		if(pPlot->isCanal() && eImprovement!=pPlot->getImprovementType()) continue;
 
 		// if this improvement has a defense modifier, ignore it for now
 		//if(pImprovement->GetDefenseModifier() > 0)

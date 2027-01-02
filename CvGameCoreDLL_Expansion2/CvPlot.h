@@ -544,7 +544,7 @@ public:
 	void resolveCanal() const;
 	bool canalEdge(const CvPlot& to, const CvPlot* origin = NULL) const;
 	void refreshWaterworks();
-	int waterworksBonus(ImprovementTypes imp, YieldTypes yield, PlayerTypes player, bool city) const;
+	int waterworksBonus(ImprovementTypes imp, YieldTypes yield, PlayerTypes player, bool city, int projected = 0) const;
 	bool isGreatRiverSeaway(int minSize = -1) const;
 	bool isGreatRiverPortBank(int minSize) const;
 	// Movement only. Great River plots retain their land biome and area.

@@ -1726,13 +1726,14 @@ void CvPlot::refreshWaterworks()
 	for (size_t i = 0; i < affected.size(); ++i) affected[i]->updateYield();
 }
 
-int CvPlot::waterworksBonus(ImprovementTypes imp, YieldTypes yield, PlayerTypes player, bool city) const
+int CvPlot::waterworksBonus(ImprovementTypes imp, YieldTypes yield, PlayerTypes player, bool city, int projected) const
 {
 	if (yield != YIELD_FOOD && yield != YIELD_PRODUCTION && yield != YIELD_GOLD) return 0;
 	if (!m_bWaterFlagsValid) updateWaterFlags();
-	if (!m_adjacentWaterworks) return 0;
-	const bool wheel = (m_adjacentWaterworks & WATER_WHEEL) != 0;
-	const bool channel = (m_adjacentWaterworks & WATER_CHANNEL) != 0;
+	const int active = m_adjacentWaterworks | projected;
+	if (!active) return 0;
+	const bool wheel = (active & WATER_WHEEL) != 0;
+	const bool channel = (active & WATER_CHANNEL) != 0;
 	if (city)
 	{
 		if (yield == YIELD_FOOD) return channel ? 1 : 0;
