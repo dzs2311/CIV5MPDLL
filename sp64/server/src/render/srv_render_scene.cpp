@@ -196,7 +196,7 @@ Scene::~Scene()
 {
 	releaseDevice();
 	detach();
-	if(m_aqFields) CutOverlaySlot().setAqueduct(nullptr);
+	if(m_aqFieldKey) CutOverlaySlot().setAqueduct(nullptr);
 	if(m_farmCutSets && CutOverlaySlot().active())
 		CutOverlaySlot().set(nullptr);   // ticket 4853: this scene's footprints leave the process-wide cut overlay
 	if(m_roadsCutSeen && CutOverlaySlot().roadsActive())
@@ -1156,14 +1156,16 @@ void Scene::updateGreatRiver(uint32_t initialTilePlots)
 	const bool newLoad = m_fieldLoadSeq != m_greatRiverFieldSeq;
 	const int aq=spaq::canalPlot().load(),wheel=spaq::wheelPlot().load();
 	const auto fieldPlacer=srvextras::GetGreatRiverFacilityPlacer();
-	const uint64_t fieldKey=aqfield::signature(p,n,aq,wheel)^(fieldPlacer?fieldPlacer->generation():0);
+	const int guardId=spguard::improvement().load();
+	const uint64_t fieldKey=aqfield::signature(p,n,aq,wheel,guardId)^(fieldPlacer?fieldPlacer->generation():0);
 	if((newLoad || fieldKey!=m_aqFieldKey) && m_fow.tableWidth()*size_t(m_fow.tableHeight())==n) {
 		m_aqFieldKey=fieldKey;
 		auto fields=std::make_shared<c5r::decal::DecalSet>();
 		c5r::farmfields::FarmLayout footprint;
 		auto crops=std::make_shared<spaq::Beds>();
 		aqfield::build(p,int(m_fow.tableWidth()),int(m_fow.tableHeight()),aq,wheel,m_grid,*fields,footprint,crops.get());
-		std::atomic_store(&spaq::crops(),crops);
+		const size_t guardCount=aqfield::guardCuts(p,n,m_fow.tableWidth(),guardId,m_grid,footprint);
+        std::atomic_store(&spaq::crops(),crops);
 		std::shared_ptr<c5r::farmfields::FieldFootprint> cut;
 		if(!footprint.fields.empty()) {
 			cut=std::make_shared<c5r::farmfields::FieldFootprint>();
@@ -1172,6 +1174,7 @@ void Scene::updateGreatRiver(uint32_t initialTilePlots)
 			if(!cut->build(footprint,wr).ok()) cut.reset();
 		}
 		CutOverlaySlot().setAqueduct(cut);
+		RNote("SPGR guard clearings: id=%d plots=%zu cut=%d",guardId,guardCount,cut?1:0);
 		RNote("SPGR aqueduct fields: %zu patches, cut=%d",fields->decals.size(),cut?1:0);
 		if(m_aqFields || !fields->decals.empty()) m_greatRiverDecalsDirty=true;
 		m_aqFields=fields->decals.empty()?nullptr:fields;
@@ -1323,7 +1326,7 @@ void Scene::updateGreatRiver(uint32_t initialTilePlots)
 			srvextras::PublishGreatRiverFacilitySections(std::move(sections), {
 				m[0]*m_grid.sx,m[1]*m_grid.sy,m[4]*m_grid.sx,m[5]*m_grid.sy,
 				m[12]*m_grid.sx-m_grid.ox,m[13]*m_grid.sy-m_grid.oy,
-				(int)m_grid.mapW,(int)m_grid.mapH,m_grid.wrapX!=0},std::move(forts));
+				(int)m_fow.tableWidth(),(int)m_fow.tableHeight(),m_grid.wrapX!=0},std::move(forts));
 		}
 		m_greatRiverLakeBanks = lakeBanks;
 		m_greatRiverRillMask = rillMask;

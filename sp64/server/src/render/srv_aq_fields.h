@@ -1,21 +1,56 @@
 #pragma once
 #include "landmarks/srv_aqueduct.h"
+#include "landmarks/srv_guard_id.h"
 #include "c5r/farmfields/footprint.h"
 #include "c5r/farmfields/farmfields.h"
 #include "srv_greatriver_decals.h"
 #include "../extras/srv_extras.h"
 
 namespace srvrender { namespace aqfield {
-inline uint64_t signature(const SrvFeed::PlotRecord* p,size_t n,int aq,int wheel) {
+inline uint64_t signature(const SrvFeed::PlotRecord* p,size_t n,int aq,int wheel,int guard=-1) {
     uint64_t h=1469598103934665603ull;
-    if(aq<0 || wheel<0) return h;
+    if((aq<0 || wheel<0) && guard<0) return h;
     for(size_t i=0;i<n;++i) {
         const auto& r=p[i];
-        if(!(r.fow&1) || (r.improvement!=aq && r.improvement!=wheel)) continue;
+        if(!(r.fow&1)) continue;
+        if(guard>=0 && r.improvement==guard) {
+            h=(h^i)*1099511628211ull;
+            h=(h^0x47554152u)*1099511628211ull;
+            continue;
+        }
+        if(aq<0 || wheel<0 || (r.improvement!=aq && r.improvement!=wheel)) continue;
         h=(h^i)*1099511628211ull;
         h=(h^(unsigned(r.artType)*16u+(r.flags&2)+(r.improvement==aq)))*1099511628211ull;
     }
     return h;
+}
+
+// The two banks together fill a fort hex. Pad its perimeter for overhanging
+// crowns, without clearing entire neighbouring forest plots. No terrain edits.
+inline size_t guardCuts(const SrvFeed::PlotRecord* p,size_t n,unsigned width,int guard,
+                        const c5r::heightfield::HeightGrid& g,c5r::farmfields::FarmLayout& clearing) {
+    if(guard<0 || !width || n%width || !(g.sx>0 && g.sy>0)) return 0;
+    const float xx=g.hexToWorld[0]*g.sx,xy=g.hexToWorld[1]*g.sy;
+    const float radius=std::hypot(xx,xy)*.65f;
+    const float base=std::atan2(xy,xx);
+    size_t count=0;
+    for(size_t id=0;id<n;++id) {
+        if(!(p[id].fow&1) || p[id].improvement!=guard) continue;
+        float origin[2],sample[2];
+        c5r::arc::plotToWorldXY(g,int(id%width),int(id/width),origin,sample);
+        ++count;
+        for(int wrap=-1;wrap<=1;++wrap) {
+            if(wrap && (!g.wrapX || (wrap>0 ? id%width!=0 : id%width+1!=width))) continue;
+            c5r::farmfields::FieldPolygon poly;
+            for(int i=0;i<6;++i) {
+                const float a=base+(i+.5f)*1.04719755f;
+                poly.corners.push_back(sample[0]+(radius*std::cos(a)+wrap*float(width)*xx)/g.sx);
+                poly.corners.push_back(sample[1]+(radius*std::sin(a)+wrap*float(width)*xy)/g.sy);
+            }
+            clearing.fields.push_back(std::move(poly));
+        }
+    }
+    return count;
 }
 
 // Keep terrain decorations independent of the optional server farm replacement.

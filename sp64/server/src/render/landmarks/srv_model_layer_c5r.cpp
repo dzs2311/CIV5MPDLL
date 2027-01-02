@@ -47,6 +47,7 @@
 #include "c5r/landmarks/cpumesh.h"
 #include "c5r/landmarks/draw.h"
 #include "c5r/landmarks/river_guard.h"
+#include "srv_guard_id.h"
 #include "c5r/landmarks/inputs.h"
 #include "c5r/landmarks/library.h"
 #include "c5r/landmarks/tap.h"
@@ -280,7 +281,9 @@ public:
 				return std::atoi(ids[0][0].text.c_str());
 			return -1;
 		};
-		spdam::improvement().store(improvementId(o.greatriverFacilities && m_facilityFiles.count("spgr_dam0.gr2"),
+		spguard::improvement().store(improvementId(o.greatriverFacilities && m_facilityFiles.count("spgr_guarda.gr2"),
+            "SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_GUARD'"));
+        spdam::improvement().store(improvementId(o.greatriverFacilities && m_facilityFiles.count("spgr_dam0.gr2"),
 		    "SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_DAM'"));
 		spcanal::improvement().store(improvementId(o.greatriverFacilities && m_facilityFiles.count("spgr_canalastraight.gr2"),
 		    "SELECT CAST(ID AS TEXT) FROM Improvements WHERE Type='IMPROVEMENT_SPGR_CANAL'"));
@@ -2054,6 +2057,7 @@ private:
 		if(pl->generation() != m_grGen)
 		{
 			m_grGen = pl->generation();
+            m_guardLogged.clear();
 			m_grDetail = 0;
 			RNote("models: great river facilities: placer %llu (bridge axis = river section normal; moved %llu kept %llu no_section %llu so far)",
 			      (unsigned long long)m_grGen, (unsigned long long)m_grMoved, (unsigned long long)m_grKept,
@@ -2091,9 +2095,16 @@ private:
                     float input[16],neg[16],pos[16];
                     std::memcpy(input,&s.rows[first+j],sizeof(input));
                     const auto& g=pl->grid;
-                    const auto site=pl->forts.find(g.plot(input[12],input[13]));
+                    const int plot=g.plot(input[12],input[13]);
+                    const auto site=pl->forts.find(plot);
                     float angle=0;
                     const char* kind=site==pl->forts.end()?nullptr:site->second.layout(angle);
+                    auto report=[&](const char* mesh) {
+                        if(plot<0 || !m_guardLogged.insert(plot).second) return;
+                        RNote("SPGR guard (%d,%d) edges=%u wet=%d layout=%s mesh=%s",
+                              plot%g.w,plot/g.w,site==pl->forts.end()?0u:site->second.edges,
+                              site==pl->forts.end()?-1:site->second.wet,kind?kind:"straight",mesh);
+                    };
                     if(kind) {
                         const auto f=m_forts.find(guard::variant(asset.gr2,kind));
                         const float unit=std::hypot(g.xx,g.xy)/64.f;
@@ -2101,10 +2112,12 @@ private:
                             const float x=unit*std::cos(angle),y=unit*std::sin(angle);
                             const float rows[]={x,y,0,0,-y,x,0,0,0,0,unit,0,
                                                 input[12],input[13],input[14],input[15]};
+                            report(m_lib.files()[f->second].gr2.c_str());
                             emit(f->second,0,rows);
                             continue;
                         }
                     }
+                    report(asset.gr2.c_str());
                     const auto pose=pl->place(input);
                     if(pose.moved && pose.scaleX>0) {
                         std::memcpy(neg,pose.rows,sizeof(neg));
@@ -2539,6 +2552,7 @@ private:
     int m_waveBinding=-1;
     RiverModelRegistry m_riverModels;
     std::map<std::string,int> m_forts;
+    std::set<int> m_guardLogged;
     std::array<int,14> m_dam;
     std::array<int,22> m_canal;
 	std::map<int,int> m_riverCulture, m_riverEra;

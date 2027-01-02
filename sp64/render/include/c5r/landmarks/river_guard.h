@@ -26,15 +26,21 @@ struct Site {
     }
     const char* layout(float& angle) const {
         constexpr float step=1.0471975512f;
+        unsigned exits=edges;
         if(wet>=0 && edges && !(edges&(edges-1))) {
-            angle=(wet-1.5f)*step;
-            return "mouth";
+            // Only an opposite upstream edge fits the straight estuary mesh.
+            // Use the two actual openings for a left or right turn at sea.
+            if(edges==(1u<<((wet+3)%6))) {
+                angle=(wet-1.5f)*step;
+                return "mouth";
+            }
+            exits|=1u<<wet;
         }
         for(int d=0;d<6;++d) {
             const unsigned a=1u<<d,b=1u<<((d+2)%6);
             if(edges==(a|b|(1u<<((d+4)%6)))) { angle=(d-1.5f)*step; return "fork"; }
-            if(edges==(a|b)) { angle=(d+1)*step; return "bend"; }
-            if(edges==(a|(1u<<((d+1)%6)))) { angle=(d+.5f)*step; return "sharp"; }
+            if(exits==(a|b)) { angle=(d+1)*step; return "bend"; }
+            if(exits==(a|(1u<<((d+1)%6)))) { angle=(d+.5f)*step; return "sharp"; }
         }
         return nullptr;
     }

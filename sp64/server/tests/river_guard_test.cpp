@@ -47,6 +47,13 @@ int main(int argc,char** argv) {
                 assert(std::cos(3*(yaw+1.5f*step-i*step))>.9999f);
             }
         }
+        for(int gap:{-2,-1,1,2}) {
+            auto mouth=base;
+            add(mouth,(i+gap)*step,true);
+            const char* kind=mouth.layout(yaw);
+            assert(kind && !std::strcmp(kind,std::abs(gap)==1?"sharp":"bend"));
+            assert(std::cos(yaw-(i+gap*.5f)*step)>.9999f);
+        }
         add(base,(i+3)*step,true);
         assert(!std::strcmp(base.layout(yaw),"mouth"));
         assert(std::cos(yaw-(i+1.5f)*step)>.9999f);
