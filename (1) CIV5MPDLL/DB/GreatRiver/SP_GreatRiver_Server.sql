@@ -3,7 +3,7 @@
 -- =====================================================================================================================
 -- These tables configure the SP64 server's Great River visuals and facility ownership. They belong to the MPDLL mod,
 -- not to the Great River add-on. The add-on owns its ArtDefine rows (SP_GreatRiver_ArtDefines.sql); this file owns the
--- ship size tables and the [Renderer] ServerGreatRiverFacilities marker list.
+-- ship size tables and the facility marker and model tables.
 -- =====================================================================================================================
 
 -- SP64 Great River ship size (MPDLL server visual rule, option [Extras] GreatRiverShipScale):
@@ -68,3 +68,20 @@ CREATE TABLE IF NOT EXISTS SP_GreatRiverFacilities (
     PRIMARY KEY (Model)
 );
 INSERT OR IGNORE INTO SP_GreatRiverFacilities (Model) VALUES ('SPGR_Stone.gr2');
+
+-- SP64 facility model schema. GreatRiver supplies the model rows after its facility markers.
+-- Renderer slots follow SP64's layout arrays. Era is a visual slot, not an Eras.ID.
+-- Anchor=1 identifies catalogue assets owned by the game. Only optional
+-- private meshes may opt out of preload. Shared pieces keep native ownership.
+CREATE TABLE IF NOT EXISTS SP_GreatRiverModels (
+ FacilityType TEXT NOT NULL, Slot INTEGER NOT NULL CHECK(Slot>=0),
+ Model TEXT NOT NULL COLLATE NOCASE, Variant TEXT NOT NULL,
+ Era INTEGER NOT NULL, State TEXT NOT NULL,
+ Anchor INTEGER NOT NULL CHECK(Anchor IN (0,1)),
+ Shared INTEGER NOT NULL CHECK(Shared IN (0,1)),
+ Preload INTEGER NOT NULL DEFAULT 1 CHECK(Preload IN (0,1)),
+ CastShadow INTEGER NOT NULL DEFAULT 1 CHECK(CastShadow IN (0,1)),
+ PRIMARY KEY(FacilityType,Slot),
+ CHECK(Anchor=0 OR (Shared=0 AND Preload=1)),
+ CHECK(Shared=0 OR CastShadow=0)
+);
