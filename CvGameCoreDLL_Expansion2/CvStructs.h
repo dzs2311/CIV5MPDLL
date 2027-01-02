@@ -284,6 +284,8 @@ public:
 
 	CvUnit* getUnit(BattleUnitTypes unitType) const;
 	void setUnit(BattleUnitTypes unitType, CvUnit* unit);
+	// A visual-only siege must not fire BattleJoined gameplay hooks.
+	void setFortVisualAttacker(CvUnit* unit) { m_pUnits[BATTLE_UNIT_ATTACKER] = unit; }
 
 	CvCity* getCity(BattleUnitTypes unitType) const;
 	void setCity(BattleUnitTypes unitType, CvCity* pkCity);

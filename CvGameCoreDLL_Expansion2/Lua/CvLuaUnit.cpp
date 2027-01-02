@@ -1672,7 +1672,10 @@ int CvLuaUnit::lGetBridgeCombatPreview(lua_State* L)
 	lua_pushinteger(L, std::min(target->bridgeHP(), damage));
 	lua_pushinteger(L, retaliation);
 	lua_pushboolean(L, ranged);
-	return 3;
+	const int strength = ranged ? unit->GetMaxRangedCombatStrength(NULL, NULL, true, true) :
+		unit->GetMaxAttackStrength(unit->plot(), target, NULL);
+	lua_pushnumber(L, strength / 100.0);
+	return 4;
 }
 
 //bool CanRangeStrikeAt(int iX, int iY)

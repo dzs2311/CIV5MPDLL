@@ -11,7 +11,7 @@
 class CvDllCombatInfo : public ICvCombatInfo1
 {
 public:
-	CvDllCombatInfo(_In_ CvCombatInfo* pCombatInfo);
+	CvDllCombatInfo(_In_ CvCombatInfo* pCombatInfo, PlayerTypes fortOwner = NO_PLAYER);
 	~CvDllCombatInfo();
 
 	void* DLLCALL QueryInterface(GUID guidInterface);
@@ -50,4 +50,5 @@ private:
 
 	unsigned int m_uiRefCount;
 	CvCombatInfo* m_pCombatInfo;
+	PlayerTypes m_fortOwner;
 };

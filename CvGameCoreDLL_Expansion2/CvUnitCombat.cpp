@@ -3863,14 +3863,35 @@ static void StrikeFortBridge(CvUnit& attacker, CvPlot& target, bool ranged)
 {
 	int damage, retaliation;
 	CvUnitCombat::FortBridgeDamage(attacker, target, ranged, true, damage, retaliation);
+	const CvUnit* defender = target.neutralBridgeGuard();
+	const PlayerTypes owner = defender ? defender->getOwner() : target.getOwner();
+	if (owner != NO_PLAYER && !CvPreGame::quickCombat() && target.isActiveVisible(false) &&
+		attacker.plot() && attacker.plot()->isActiveVisible(false) &&
+		!attacker.isInvisible(GC.getGame().getActiveTeam(), false))
+	{
+		CvCombatInfo visual;
+		visual.setFortVisualAttacker(&attacker);
+		visual.setPlot(&target);
+		visual.setVisualizeCombat(true);
+		visual.setAttackIsRanged(ranged);
+		visual.setDefenderRetaliates(!ranged && retaliation > 0);
+		const int loss = std::min(damage, target.bridgeHP());
+		visual.setDamageInflicted(BATTLE_UNIT_ATTACKER, loss);
+		visual.setFinalDamage(BATTLE_UNIT_DEFENDER, target.bridgeMaxHP() - target.bridgeHP() + loss);
+		visual.setDamageInflicted(BATTLE_UNIT_DEFENDER, retaliation);
+		visual.setFinalDamage(BATTLE_UNIT_ATTACKER, std::min(attacker.GetMaxHitPoints(), attacker.getDamage() + retaliation));
+		visual.setAttackerAdvances(!ranged && loss == target.bridgeHP() && !target.getNumUnits() &&
+			attacker.getDamage() + retaliation < attacker.GetMaxHitPoints() && attacker.canMoveInto(target));
+		auto_ptr<ICvCombatInfo1> event(new CvDllCombatInfo(&visual, owner));
+		gDLL->GameplayCityCombat(event.get());
+	}
 	target.damageBridge(damage);
 	if (!ranged)
 	{
 		attacker.setMadeAttack(true);
 		if (retaliation > 0)
 		{
-			const CvUnit* guard = target.neutralBridgeGuard();
-			attacker.changeDamage(retaliation, guard ? guard->getOwner() : target.getOwner());
+			attacker.changeDamage(retaliation, owner);
 		}
 		if (attacker.isDelayedDeath() || attacker.IsDead()) return;
 		if (target.bridgeHP() == 0 && !target.getNumUnits() && attacker.canMoveInto(target))

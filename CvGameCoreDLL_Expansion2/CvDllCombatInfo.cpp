@@ -12,8 +12,56 @@
 #include "CvDllPlot.h"
 #include "CvDllUnit.h"
 
-CvDllCombatInfo::CvDllCombatInfo(CvCombatInfo* pCombatInfo)
-	: m_pCombatInfo(pCombatInfo)
+// Read-only siege target for the engine. No city is created, registered or captured.
+namespace {
+class FortVisualCity final : public ICvCity1
+{
+	CvPlot& plot;
+	PlayerTypes owner;
+	unsigned refs;
+public:
+	FortVisualCity(CvPlot& p, PlayerTypes o) : plot(p), owner(o), refs(1) {}
+	static void* operator new(size_t n) { return CvDllGameContext::Allocate(n); }
+	static void operator delete(void* p) { CvDllGameContext::Free(p); }
+	void* DLLCALL QueryInterface(GUID id) override {
+		if (id != ICvUnknown::GetInterfaceId() && id != ICvCity1::GetInterfaceId()) return NULL;
+		++refs;
+		return this;
+	}
+	void DLLCALL Destroy() override { if (!--refs) delete this; }
+	int DLLCALL GetID() const override { return 0x40000000 + plot.GetPlotIndex(); }
+	PlayerTypes DLLCALL GetOwner() const override { return owner; }
+	TeamTypes DLLCALL GetTeam() const override { return GET_PLAYER(owner).getTeam(); }
+	int DLLCALL GetMaxHitPoints() const override { return plot.bridgeMaxHP(); }
+	int DLLCALL GetX() const override { return plot.getX(); }
+	int DLLCALL GetY() const override { return plot.getY(); }
+	void DLLCALL GetPosition(int& x, int& y) const override { x = GetX(); y = GetY(); }
+	ICvPlot1* DLLCALL Plot() const override { return new CvDllPlot(&plot); }
+	int DLLCALL GetPopulation() const override { return 1; }
+	const char* DLLCALL GetName() const override { return GC.getImprovementInfo(plot.getImprovementType())->GetDescription(); }
+	bool DLLCALL CanBuyPlot(int,int,bool) override { return false; }
+	CitySizeTypes DLLCALL GetCitySizeType() const override { return CITYSIZE_SMALL; }
+	const char* DLLCALL GetCityBombardEffectTag() const override {
+		const CvEraInfo* era = GC.getEraInfo(GET_TEAM(GetTeam()).GetCurrentEra());
+		return era ? era->GetCityBombardEffectTag() : "";
+	}
+	bool DLLCALL IsPuppet() const override { return false; }
+	int DLLCALL GetStrengthValue(bool) const override { return plot.bridgeDefense() * 100; }
+	int DLLCALL FoodDifference(bool) const override { return 0; }
+	int DLLCALL GetFoodTurnsLeft() const override { return 0; }
+	int DLLCALL GetYieldRate(int) const override { return 0; }
+	int DLLCALL GetJONSCulturePerTurn() const override { return 0; }
+	IDInfo DLLCALL GetIDInfo() const override { IDInfo id; id.eOwner = owner; id.iID = GetID(); return id; }
+	bool DLLCALL IsWorkingPlot(ICvPlot1*) const override { return false; }
+	bool DLLCALL CanWork(ICvPlot1*) const override { return false; }
+	ICvPlot1* DLLCALL GetCityPlotFromIndex(int i) const override { return i == 0 ? Plot() : NULL; }
+	FAutoArchive& DLLCALL GetSyncArchive() override { return plot.getSyncArchive(); }
+};
+}
+
+CvDllCombatInfo::CvDllCombatInfo(CvCombatInfo* pCombatInfo, PlayerTypes fortOwner)
+	: m_fortOwner(fortOwner)
+	, m_pCombatInfo(pCombatInfo)
 	, m_uiRefCount(1)
 {
 }
@@ -89,6 +137,8 @@ ICvUnit1* CvDllCombatInfo::GetUnit(BattleUnitTypes unitType) const
 //------------------------------------------------------------------------------
 ICvCity1* CvDllCombatInfo::GetCity(BattleUnitTypes unitType) const
 {
+	if (m_fortOwner != NO_PLAYER && unitType == BATTLE_UNIT_DEFENDER)
+		return new FortVisualCity(*m_pCombatInfo->getPlot(), m_fortOwner);
 	CvCity* pkCity = m_pCombatInfo->getCity(unitType);
 	return (NULL != pkCity)? new CvDllCity(pkCity) : NULL;
 }
